@@ -18,8 +18,8 @@ import WebKit
         SavedPage(url: directory.appending(path: "\(name).html"), title: name, bookmark: bookmark)
     }
 
-    private func makeStore(bookmarks: BookmarkStore = BookmarkStore()) -> TabStore {
-        TabStore(factory: PageFactory(dataStore: .nonPersistent()), bookmarks: bookmarks, session: SessionStore(fileURL: file))
+    private func makeStore(bookmarks: BookmarkStore = BookmarkStore(), saveDelay: Duration = .zero) -> TabStore {
+        TabStore(factory: PageFactory(dataStore: .nonPersistent()), bookmarks: bookmarks, session: SessionStore(fileURL: file, saveDelay: saveDelay))
     }
 
     private func write(_ session: SavedSession) {
@@ -126,6 +126,35 @@ import WebKit
         }
         #expect(saved?.pages.map(\.url) == [page("a").url])
         #expect(saved?.selected == 0)
+    }
+
+    /// 変化を拾ってもすぐには書かず、待っている間の変化はまとめて書く。終了するときなどは待たずに書く。
+    @Test func waitsBeforeWritingAndSaveNowDoesNotWait() async throws {
+        write(SavedSession(pages: [page("a")], selected: 0))
+        let store = makeStore(saveDelay: .seconds(60))
+        store.open(URLRequest(url: page("b").url))
+        store.open(URLRequest(url: page("c").url))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(SessionStore(fileURL: file).load()?.pages.count == 1, "待たずに書いた")
+
+        store.saveSession()
+        #expect(SessionStore(fileURL: file).load()?.pages.map(\.url) == [page("a").url, page("b").url, page("c").url])
+    }
+
+    /// 書き出しの記録に、何が変わったかをサイトの名前で出す。
+    @Test func describesWhatChanged() {
+        let a = SavedPage(url: URL(string: "https://mail.example/inbox")!, title: "a")
+        let b = SavedPage(url: URL(string: "https://docs.example/x")!, title: "b")
+        var moved = a
+        moved.url = URL(string: "https://mail.example/inbox/123")!
+        var stateOnly = b
+        stateOnly.state = Data([1])
+
+        #expect(SessionStore.describeChange(from: nil, to: SavedSession(pages: [a])) == "初めての書き出し")
+        #expect(SessionStore.describeChange(from: SavedSession(pages: [a], selected: 0), to: SavedSession(pages: [a, b], selected: 1))
+            == "タブ 1 → 2 枚、選択")
+        #expect(SessionStore.describeChange(from: SavedSession(pages: [a, b]), to: SavedSession(pages: [moved, stateOnly]))
+            == "mail.example のアドレス、docs.example の履歴の控え")
     }
 
     /// 題名が変わっただけでは書き出さない。題名は次の書き出しに乗る。

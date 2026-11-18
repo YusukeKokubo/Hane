@@ -23,3 +23,11 @@
 ## SwiftUI の中で重いとき
 
 SwiftUI の中で重いときは、Time Profiler の関数名がレイアウトの内部ばかりになり、どの画面の部品かは分からない。そのときは部品を一つずつ `Color.clear` などに差し替えて、同じ操作の間のメインスレッドのサンプル数を比べると早い。Instruments の SwiftUI テンプレートは、attach でも起動からでも（get-task-allow を付けても）更新の表が空だったので頼れない。
+
+## 普段使いで起きたことを後から読む
+
+アプリの区間の印は Instruments を付けている間しか拾えないので、普段使いの最中に重かったことは後から読めない。後から読めるのは二つある。
+
+一つは macOS の診断の記録（`/Library/Logs/DiagnosticReports`）。CPU を使いすぎた（`.cpu_resource.diag`）、ディスクに書きすぎた（`Hane_….diag` の `Event: disk writes`）、固まった（`.hang`、`.spin`）ときに、macOS がその間のスタックを付けて勝手に書く。ページのプロセスの分は `com.apple.WebKit.WebContent_…` の名前で出る。どのタブのものかまでは書かれない。
+
+もう一つはアプリ自身の記録（`AppLog`）の notice。閲覧状態の書き出しは、書くたびに大きさと何が変わったかを出している。notice はディスクに残るので、アプリを起こし直した後でも `/usr/bin/log show --last 1d --predicate 'subsystem == "local.personal.hane" AND process == "Hane"'` で読める（`hanectl app-logs` は今のプロセスの分しか読めない。テストの実行も同じ subsystem で出すので、プロセスの名前でも絞る。zsh では `log` が組み込みの命令に取られるので、置き場ごと書く）。残る期間は記録の量しだいで、数日ほど。

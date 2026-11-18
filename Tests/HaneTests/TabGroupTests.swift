@@ -145,7 +145,7 @@ import WebKit
                     page("lost", group: UUID())],
             selected: 2, groups: [work, hobby], currentGroup: work.id
         ))
-        let store = makeStore(session: SessionStore(fileURL: file))
+        let store = makeStore(session: SessionStore(fileURL: file, saveDelay: .zero))
 
         #expect(store.groups == [work, hobby])
         #expect(store.currentGroupID == work.id)
@@ -167,7 +167,7 @@ import WebKit
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appending(path: "a.html").absoluteString
         try Data(#"{"version":1,"pages":[{"url":"\#(url)","title":"a"}],"selected":0}"#.utf8).write(to: file)
-        let store = makeStore(session: SessionStore(fileURL: file))
+        let store = makeStore(session: SessionStore(fileURL: file, saveDelay: .zero))
         #expect(store.groups.isEmpty)
         #expect(store.tabs.map(\.title) == ["a"])
         #expect(store.sessionSnapshot().groups == nil)
