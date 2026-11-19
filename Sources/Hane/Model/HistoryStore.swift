@@ -190,10 +190,15 @@ final class HistoryStore {
         guard let fileURL else { return }
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Signposts.interval("閲覧履歴の書き出し") {
+            let started = ContinuousClock.now
+            let bytes = try Signposts.interval("閲覧履歴の書き出し") {
                 let file = SavedFile(entries: entries.values.sorted { $0.lastVisit > $1.lastVisit })
-                try JSONEncoder().encode(file).write(to: fileURL, options: .atomic)
+                let data = try JSONEncoder().encode(file)
+                try data.write(to: fileURL, options: .atomic)
+                return data.count
             }
+            // 訪れるたびに全件を書き直すので、件数が増えて重くなっていないかを後から読めるようにする。
+            AppLog.logger.notice("閲覧履歴を書き出しました（\(self.entries.count, privacy: .public)件、\(bytes / 1024, privacy: .public)KB、\(Diagnostics.milliseconds(since: started), privacy: .public)ms）")
         } catch {
             AppLog.logger.error("閲覧履歴を保存できませんでした: \(String(describing: error), privacy: .public)")
         }

@@ -346,6 +346,7 @@ final class Page {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            Diagnostics.pageProcessTerminated(at: webView.url)
             onEvent(.failed("ページを表示するプロセスが終了しました。再読み込みしてください。"))
         }
 

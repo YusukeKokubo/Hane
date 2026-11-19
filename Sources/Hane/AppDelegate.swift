@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         control.start()
         ExternalLinks.install(model: model)
         InstanceMark.install()
+        Diagnostics.start(model: model)
         // 閲覧状態と履歴は変化から少し遅れて書き出すので、
         // 終了直前の変化を取りこぼさないよう最後にもう一度書く。
         NotificationCenter.default.addObserver(

@@ -73,6 +73,7 @@ final class SessionStore {
         }
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let started = ContinuousClock.now
             let bytes = try Signposts.interval("閲覧状態の書き出し") {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -80,10 +81,10 @@ final class SessionStore {
                 try data.write(to: fileURL, options: .atomic)
                 return data.count
             }
-            // 書いた大きさと何が変わったかを残し、書き出しが多すぎたときに後から何がきっかけだったかを読めるようにする
+            // 書いた大きさとかかった時間（メインスレッドで書くので、画面が引っかかる元になっていないか）、何が変わったかを残し、書き出しが多すぎたときに後から何がきっかけだったかを読めるようにする
             // （一度、あるページが閲覧中に書き出しを続けさせ、半日足らずで 2GB 書いていた）。
             // notice はディスクに残るので、アプリを起こし直した後でも `log show` で読める。
-            AppLog.logger.notice("閲覧状態を書き出しました（\(bytes / 1024, privacy: .public)KB）: \(Self.describeChange(from: self.lastSaved, to: session), privacy: .public)")
+            AppLog.logger.notice("閲覧状態を書き出しました（\(bytes / 1024, privacy: .public)KB、\(Diagnostics.milliseconds(since: started), privacy: .public)ms）: \(Self.describeChange(from: self.lastSaved, to: session), privacy: .public)")
             lastSaved = session
         } catch {
             AppLog.logger.error("閲覧状態を保存できませんでした: \(String(describing: error), privacy: .public)")
