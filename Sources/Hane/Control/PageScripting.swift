@@ -245,10 +245,20 @@ final class PageScripting {
         let finish = "return JSON.stringify(__value === undefined ? null : __value);"
         let asExpression = "const __value = await (\(code)\n); \(finish)"
         let asStatements = "const __value = await (async () => {\(code)\n})(); \(finish)"
-        do {
+        // 式として読めないものをページの環境で走らせると、文法エラーがページの error 事象になり、
+        // 中身の潰れた「Script error.」がページの例外として記録に残る。読めるかは切り離した環境で先に確かめる。
+        switch try await scriptValue(PageScripts.parsesAsFunctionBody, ["body": asExpression], on: tab, in: frame) as? String {
+        case "yes":
             return try await script(asExpression, on: tab, in: frame, world: .page)
-        } catch where ControlError.describe(error).contains("SyntaxError") {
+        case "no":
             return try await script(asStatements, on: tab, in: frame, world: .page)
+        default:
+            // CSP で関数を作れないページでは確かめられないので、走らせて確かめる。
+            do {
+                return try await script(asExpression, on: tab, in: frame, world: .page)
+            } catch where ControlError.describe(error).contains("SyntaxError") {
+                return try await script(asStatements, on: tab, in: frame, world: .page)
+            }
         }
     }
 

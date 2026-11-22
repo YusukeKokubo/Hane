@@ -518,6 +518,9 @@ import WebKit
         #expect(await run("eval", "document.title").output == #""T""#)
         #expect(await run("eval", "const n = 2; return { n }").output == #"{"n":2}"#)
         #expect(await run("eval", "undefined").output == "null")
+        #expect(await run("eval", "document.title; 1").output == "null")
+        // 式として読めない字を試しに走らせた跡が、ページの例外として残らない。
+        #expect(!(await run("logs").output.contains("[exception]")))
 
         let failed = await run("eval", "missingFunction()")
         #expect(!failed.ok)

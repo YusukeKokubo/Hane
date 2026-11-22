@@ -337,6 +337,14 @@ enum PageScripts {
     """
 
     /// 本文のテキスト。引数: `limit`（文字数の上限）。
+    /// `body` が async 関数の本体として読めるか（yes / no）。関数を作れないページ（CSP）では unknown。
+    /// 作るだけで走らせないので、ページには何も起きない。
+    static let parsesAsFunctionBody = """
+    const AsyncFunction = (async () => {}).constructor;
+    try { new AsyncFunction(body); return 'yes'; }
+    catch (e) { return e instanceof SyntaxError ? 'no' : 'unknown'; }
+    """
+
     static let text = """
     const body = document.body ? document.body.innerText : '';
     return body.length > limit ? body.slice(0, limit) + '\\n… （以下省略。全' + body.length + '文字）' : body;
