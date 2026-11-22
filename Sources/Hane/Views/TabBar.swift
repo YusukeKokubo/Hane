@@ -149,7 +149,16 @@ private struct TabItem: View {
         .frame(width: width, height: 26)
         .barItemBackground(isSelected ? .selected : .idle, isHovered: isHovered)
         .overlay(alignment: .bottom) {
-            // 裏のタブでも読み込み中かどうかが分かるようにする。
+            // 選ばれているタブは、下端の細い線で今の画面だと示す。
+            if isSelected {
+                Rectangle()
+                    .fill(.tint)
+                    .frame(height: 2)
+                    .padding(.horizontal, 6)
+            }
+        }
+        .overlay(alignment: .top) {
+            // 裏のタブでも読み込み中かどうかが分かるようにする。下端は選択の線と重なるので上端に出す。
             if tab.isLoading {
                 LoadingLine(progress: tab.estimatedProgress)
             }
