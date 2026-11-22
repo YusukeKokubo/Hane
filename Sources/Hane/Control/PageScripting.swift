@@ -142,7 +142,12 @@ final class PageScripting {
             _ = try await script("window.__frameRefs = ranges; return '';", ["ranges": listing.ranges], on: tab)
         }
         if listing.skipped > 0 { listing.lines.append("… ほか \(listing.skipped) 個の要素を省略（snapshot --limit <数> で増やせる）") }
-        if listing.next == 1 { listing.lines.append("（操作できる要素は見つからなかった）") }
+        if listing.next == 1 {
+            // 開いた直後に転送（ログインなど）で移っている最中だと、空っぽに見える。
+            listing.lines.append(tab.isLoading
+                ? "（操作できる要素は見つからなかった。まだ読み込み中なので、`wait` で待ってから取り直すこと）"
+                : "（操作できる要素は見つからなかった。ページが転送などで移っている最中なら、`wait` で待ってから取り直すこと）")
+        }
         return listing.lines.joined(separator: "\n")
     }
 

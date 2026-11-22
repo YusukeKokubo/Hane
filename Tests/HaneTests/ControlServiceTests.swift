@@ -343,6 +343,11 @@ import WebKit
         #expect(await !run("app-logs", "--seconds", "0").ok)
     }
 
+    @Test func emptySnapshotSuggestsWaiting() async throws {
+        try await open(html: "<title>Empty</title><p>nothing to press</p>")
+        #expect(await run("snapshot").output.contains("`wait` で待って"))
+    }
+
     @Test func readsAndOperatesPage() async throws {
         try await open(html: Self.form)
 
