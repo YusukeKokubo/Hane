@@ -59,9 +59,23 @@ final class PageInput {
 
     /// キーを順に送り、画面に出るのを待つ。
     func press(_ specs: [String], on tab: Tab) async throws {
-        let page = try inputPage(of: tab)
         // 先に全部読んでから送る。途中で書き損じが見つかって半端に送らないため。
-        let keys = try specs.map(KeySpec.pageKey(from:))
+        try await send(try specs.map(KeySpec.pageKey(from:)), on: tab)
+    }
+
+    /// 文字列を一文字ずつ、US 配列のキーボードで打つのと同じキーとして送る。
+    func type(_ text: String, on tab: Tab) async throws {
+        let keys = try text.map { character in
+            guard let key = KeySpec.typedKey(for: character) else {
+                throw ControlError("キーで打てない字: \(character)（page-type は英数字と記号、空白、改行だけ。日本語は page-ime で入れる）")
+            }
+            return key
+        }
+        try await send(keys, on: tab)
+    }
+
+    private func send(_ keys: [KeySpec.PageKey], on tab: Tab) async throws {
+        let page = try inputPage(of: tab)
         for key in keys {
             guard page.press(keyCode: key.code, characters: key.characters, ignoringModifiers: key.ignoringModifiers, modifiers: key.modifiers) else {
                 throw ControlError("ページへキーを渡せなかった。")

@@ -105,10 +105,17 @@ public enum ControlHelp {
                              アプリが裏にいると WebKit がポインタの動きを捨てるので、前面にいるとき（HANE_LAUNCH=front）しか効かない。
                              なお page-click は裏でもその位置へポインタを移したことになり、ホバーの表示も変わる
       page-key <キー> [キー…]  キーを押して離す。並べると順に送る。文字のキーでの操作（j, G, g g, f など）が反応する。
-                             キーは key と同じ書き方に、大文字（G は shift+g）と space を加えたもの
-                             例: page-key j、page-key g g、page-key f → page-key s（印を選ぶ）、page-key escape
-                             フォーカスをページへ移してから送る。⌘ 付きでもメニューには行かない（メニューは key）
-                             アプリが裏にいても届き、前には出ない。結果はタブの一覧（x でタブが閉じるなど）
+                             キーは key と同じ書き方（a〜z、0〜9、記号、return、escape、home、end、pageup など）に、
+                             大文字（G は shift+g）と Shift で打つ記号（@ は shift+2、+ は shift+=）を加えたもの
+                             例: page-key j、page-key g g、page-key f → page-key s（印を選ぶ）、page-key shift+return
+                             フォーカスをページへ移してから送る。修飾つき（cmd+z など）はページの keydown には届くが、
+                             メニューには行かず、すべてを選択や取り消すといったブラウザの働きは起きない
+                             （ページが自分で受け持つキーは試せる）。US 配列のキーとして送る
+                             アプリが裏にいても届き、前には出ない。裏にいるときは日本語入力がオンでも入力方式を通らず、
+                             キーの字がそのまま届く（前面で送ると入力方式に変換されるかもしれない）。結果はタブの一覧
+      page-type <文字列>       英数字と記号、空白、改行を一文字ずつ本物のキー（US 配列）として打つ。page-key と同じく届く。
+                             例: page-type /heading（エディタの / の候補）、page-type '@someone'
+                             日本語は打てないので page-ime を使う
 
     プロファイル（Cookie、ブックマーク、閲覧履歴、閲覧状態を分けて持つ。窓一枚に一つずつ出す）
       profiles               プロファイルの一覧。今のもの（命令の相手。最後に前へ出たプロファイルの窓）に *、
@@ -149,7 +156,8 @@ public enum ControlHelp {
                              アプリが自分で描くので、画面収録の権限が要らず、窓が裏にいても撮れる。
                              窓の枠と信号機ボタンは写らない
       key <キー>              ページの外（メニューやバー）へキーを送り、ui の結果を返す
-                             キーは 1〜9, a〜z, up, down, left, right, return, escape, delete, tab, space, ","。
+                             キーは 0〜9, a〜z, 記号（- = [ ] \\ ; ' , . / `）, up, down, left, right, home, end, pageup, pagedown,
+                             return, escape, delete, forwarddelete, tab, space。
                              cmd+ ctrl+ opt+ shift+ を前に付けられる
                              例: key cmd+1（バーの左から1番目）、key ctrl+tab（次のタブ）、
                              key cmd+,（設定の窓を開く）、key cmd+w（タブか、手前の設定の窓を閉じる）

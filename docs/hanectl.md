@@ -14,7 +14,7 @@
 
 ## ページへの本物の入力
 
-`click`、`fill`、`press` はページの中のスクリプトで要素を押したり事象を作ったりするので、ページからは `isTrusted` が false に見える。文字のキーでの操作（`KeyNavigation`）は合成されたキーを無視し、`window.open` を止める仕組みやホバーで開くメニュー、⌥右クリックの要素選び（`ElementPicker`）も、利用者の本物の操作でないと試せない。そこで `page-click`、`page-hover`、`page-key` は、AppKit のマウスとキーの事象を作って Web ビューへ渡す。WebKit はそれを利用者の入力として扱うので、ページには `isTrusted` が true の事象として届く。Web ビューに事象を渡すのは `Page` の受け持ちで、`PageInput` は位置を測って頼むだけにしている。
+`click`、`fill`、`press` はページの中のスクリプトで要素を押したり事象を作ったりするので、ページからは `isTrusted` が false に見える。文字のキーでの操作（`KeyNavigation`）は合成されたキーを無視し、`window.open` を止める仕組みやホバーで開くメニュー、⌥右クリックの要素選び（`ElementPicker`）も、利用者の本物の操作でないと試せない。そこで `page-click`、`page-hover`、`page-key`、`page-type` は、AppKit のマウスとキーの事象を作って Web ビューへ渡す。WebKit はそれを利用者の入力として扱うので、ページには `isTrusted` が true の事象として届く。Web ビューに事象を渡すのは `Page` の受け持ちで、`PageInput` は位置を測って頼むだけにしている。
 
 位置は CSS の画素（表示している範囲の左上から）で、`snapshot` の番号で指せば、ページの中で要素の真ん中を測ってから押す（画面の外なら真ん中へスクロールする）。ページの拡大率は `Page` が掛けて Web ビューの座標に直す。届くのは窓に載って見えている Web ビューだけなので、選択中のタブに限っている。
 

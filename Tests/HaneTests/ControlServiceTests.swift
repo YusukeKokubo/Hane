@@ -511,6 +511,38 @@ import WebKit
         #expect(await run("eval", "--frame", "1", "document.getElementById('out').textContent").output == #""paid 4242 true""#)
     }
 
+    /// page-type は記号も一文字ずつ本物のキーとして打ち、page-key は修飾つきのキーもページへ届ける。
+    @Test func typesSymbolsAndModifiedKeysIntoThePage() async throws {
+        try await open(html: """
+            <title>Type</title><textarea id="t"></textarea>
+            <script>
+            window.keys = [];
+            addEventListener('keydown', e => keys.push((e.shiftKey ? 'S' : '') + (e.metaKey ? 'M' : '') + e.key + (e.isTrusted ? '' : '!')), true);
+            </script>
+            """)
+        let page = try #require(store.selected?.page)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        page.webView.frame = window.contentLayoutRect
+        window.contentView = page.webView
+        _ = await run("snapshot")
+        _ = await run("page-click", "1")
+
+        var response = await run("page-type", "/a @B-1 *0+")
+        #expect(response.ok, "\(response.output)")
+        #expect(await run("eval", "t.value").output == #""/a @B-1 *0+""#)
+        response = await run("page-key", "shift+return", "y", "cmd+a", "end", "z")
+        #expect(response.ok, "\(response.output)")
+        // ⌘ 付きはページの keydown には届くが、メニューの「すべてを選択」は働かない（help に書いてある）。
+        #expect(await run("eval", "t.value").output == #""/a @B-1 *0+\nyz""#)
+        let keys = await run("eval", "keys.join(' ')").output
+        #expect(keys.contains("/ a   S@ SB - 1   S* 0 S+ SEnter y Ma End z"), "\(keys)")
+
+        #expect(await run("page-type", "日本").output.contains("page-ime"))
+        #expect(await !run("page-key", "f13").ok)
+    }
+
     @Test func evaluatesExpressionsAndStatements() async throws {
         try await open(html: "<title>T</title><p>x</p>")
 

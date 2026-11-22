@@ -276,6 +276,12 @@ final class ControlService {
             try await input.press(args, on: try target(options))
             return try "sent \(args.joined(separator: " "))\n" + state.tabs(of: store)
 
+        case "page-type":
+            guard !args.isEmpty else { throw ControlError("打つ文字列がない。例: page-type '/heading'") }
+            let text = args.joined(separator: " ")
+            try await input.type(text, on: try target(options))
+            return try "typed \(text.count) keys\n" + state.tabs(of: store)
+
         case "screenshot":
             return try await input.screenshot(of: try target(options), to: args.first, fullPage: options.fullPage)
 
