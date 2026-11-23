@@ -3,7 +3,7 @@
 // 使い方: real-mouse drag <pid> <ページの高さ> <x1> <y1> <x2> <y2>
 //   座標はページの中の位置（CSS の画素、拡大なし）。pid の実体のいちばん大きな窓の、下端に詰めて置かれたページとして画面の位置に直す。
 //
-// 持ち主のマウスを奪うので、画面の上に札を出して 3 秒数えてから窓を前に出して動かし、終わったらポインタを元の位置へ戻す。
+// 持ち主のマウスを奪うので、画面の真ん中に大きな札を出して 3 秒数えてから窓を前に出して動かし、終わったらポインタを元の位置へ戻す。
 // いきなり前に出ると、持ち主の操作とぶつかるため。
 import AppKit
 
@@ -40,11 +40,13 @@ let to = CGPoint(x: window.minX + numbers[3], y: pageTop + numbers[4])
 
 @MainActor
 final class Notice {
+    static let size = NSSize(width: 640, height: 300)
     let panel: NSPanel
-    let label = NSTextField(labelWithString: "")
+    let big = NSTextField(labelWithString: "")
+    let message = NSTextField(labelWithString: "")
 
     init() {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 96),
+        panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .screenSaver
         panel.ignoresMouseEvents = true
@@ -52,26 +54,30 @@ final class Notice {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let box = NSVisualEffectView(frame: panel.contentView!.bounds)
+        let box = NSVisualEffectView(frame: NSRect(origin: .zero, size: Self.size))
         box.material = .hudWindow
         box.state = .active
         box.wantsLayer = true
-        box.layer?.cornerRadius = 14
-        label.font = .systemFont(ofSize: 22, weight: .semibold)
-        label.alignment = .center
-        label.frame = box.bounds.insetBy(dx: 12, dy: 30)
-        label.autoresizingMask = [.width, .height]
-        box.addSubview(label)
+        box.layer?.cornerRadius = 24
+        big.font = .systemFont(ofSize: 140, weight: .bold)
+        big.alignment = .center
+        big.frame = NSRect(x: 0, y: 90, width: Self.size.width, height: 180)
+        message.font = .systemFont(ofSize: 28, weight: .semibold)
+        message.alignment = .center
+        message.frame = NSRect(x: 20, y: 36, width: Self.size.width - 40, height: 40)
+        box.addSubview(big)
+        box.addSubview(message)
         panel.contentView = box
-        // 持ち主が見ている画面（ポインタのある画面）の上のほうに出す。
+        // 持ち主が見ている画面（ポインタのある画面）の真ん中に、どこを見ていても目に入る大きさで出す。
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!
         let area = screen.visibleFrame
-        panel.setFrameOrigin(NSPoint(x: area.midX - 210, y: area.maxY - 96 - 40))
+        panel.setFrameOrigin(NSPoint(x: area.midX - Self.size.width / 2, y: area.midY - Self.size.height / 2))
     }
 
-    func show(_ text: String) {
-        label.stringValue = text
+    func show(_ bigText: String, _ text: String) {
+        big.stringValue = bigText
+        message.stringValue = text
         panel.orderFrontRegardless()
     }
 }
@@ -84,10 +90,10 @@ func post(_ type: CGEventType, _ point: CGPoint, source: CGEventSource?) {
 func run() async {
     let notice = Notice()
     for n in [3, 2, 1] {
-        notice.show("Hane の確かめでマウスを使います … \(n)")
+        notice.show("\(n)", "Hane の確かめでマウスを使います")
         try? await Task.sleep(for: .seconds(1))
     }
-    notice.show("Hane の確かめでマウスを使っています")
+    notice.show("🖱", "Hane の確かめでマウスを使っています")
     // 別のアプリからの前に出す頼みは macOS が聞き流すことがあるので、System Events に頼む。
     let front = Process()
     front.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
