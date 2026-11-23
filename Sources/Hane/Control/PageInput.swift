@@ -67,7 +67,7 @@ final class PageInput {
     func type(_ text: String, on tab: Tab) async throws {
         let keys = try text.map { character in
             guard let key = KeySpec.typedKey(for: character) else {
-                throw ControlError("キーで打てない字: \(character)（page-type は英数字と記号、空白、改行だけ。日本語は page-ime で入れる）")
+                throw ControlError("キーで打てない字: \(character)（page-type は英数字と記号、空白、改行だけ。日本語は入力方式を通らないので打てない）")
             }
             return key
         }

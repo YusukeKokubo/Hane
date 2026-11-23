@@ -544,7 +544,7 @@ import WebKit
         let keys = await run("eval", "keys.join(' ')").output
         #expect(keys.contains("/ a   S@ SB - 1   S* 0 S+ SEnter y Ma End z"), "\(keys)")
 
-        #expect(await run("page-type", "日本").output.contains("page-ime"))
+        #expect(await run("page-type", "日本").output.contains("キーで打てない字"))
         #expect(await !run("page-key", "f13").ok)
     }
 
