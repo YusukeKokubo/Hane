@@ -93,7 +93,7 @@ func run() async {
         notice.show("\(n)", "Hane の確かめでマウスを使います")
         try? await Task.sleep(for: .seconds(1))
     }
-    notice.show("🖱", "Hane の確かめでマウスを使っています")
+    notice.panel.orderOut(nil)
     // 別のアプリからの前に出す頼みは macOS が聞き流すことがあるので、System Events に頼む。
     let front = Process()
     front.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
