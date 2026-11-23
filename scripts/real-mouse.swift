@@ -84,12 +84,12 @@ final class Notice {
 
     /// 動かしている間は小さくして残し、消えたことで終わったと分かるようにする。
     func shrink(_ text: String) {
-        let size = NSSize(width: 460, height: 72)
+        let size = NSSize(width: 200, height: 36)
         let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
         big.isHidden = true
         message.stringValue = text
-        message.font = .systemFont(ofSize: 22, weight: .semibold)
-        message.frame = NSRect(x: 16, y: (size.height - 30) / 2, width: size.width - 32, height: 30)
+        message.font = .systemFont(ofSize: 14, weight: .semibold)
+        message.frame = NSRect(x: 8, y: (size.height - 20) / 2, width: size.width - 16, height: 20)
         panel.contentView?.frame = NSRect(origin: .zero, size: size)
         panel.setFrame(NSRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height), display: true)
     }
@@ -106,7 +106,7 @@ func run() async {
         notice.show("\(n)", "Hane の確かめでマウスを使います")
         try? await Task.sleep(for: .seconds(1))
     }
-    notice.shrink("Hane の確かめでマウスを使っています")
+    notice.shrink("Hane がマウスを操作中")
     // 別のアプリからの前に出す頼みは macOS が聞き流すことがあるので、System Events に頼む。
     let front = Process()
     front.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
