@@ -207,6 +207,9 @@ private struct LivePages: View {
             ForEach(store.everyTab.filter { $0.page != nil }) { tab in
                 if let page = tab.page {
                     PageView(page: page, isHidden: tab.id != selectedID, focusRequest: store.pageFocusRequest)
+                        // 選んでいるページをいちばん上に置く。AppKit は隠した Web ビューにもドラッグを渡すので、上に重なった裏のタブに
+                        // 取られて、見えているページの中のドラッグ＆ドロップが落とせなかった。入れ替えても Web ビューは窓から外れない。
+                        .zIndex(tab.id == selectedID ? 1 : 0)
                         .id(ObjectIdentifier(page))
                 }
             }
