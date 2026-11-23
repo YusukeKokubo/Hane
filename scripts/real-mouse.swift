@@ -4,6 +4,7 @@
 //   座標はページの中の位置（CSS の画素、拡大なし）。pid の実体のいちばん大きな窓の、下端に詰めて置かれたページとして画面の位置に直す。
 //
 // 持ち主のマウスを奪うので、画面の真ん中に大きな札を出して 3 秒数えてから窓を前に出して動かし、終わったらポインタを元の位置へ戻す。
+// 動かしている間は札を小さくして残し、終わったら消す。
 // いきなり前に出ると、持ち主の操作とぶつかるため。
 import AppKit
 
@@ -80,6 +81,18 @@ final class Notice {
         message.stringValue = text
         panel.orderFrontRegardless()
     }
+
+    /// 動かしている間は小さくして残し、消えたことで終わったと分かるようにする。
+    func shrink(_ text: String) {
+        let size = NSSize(width: 460, height: 72)
+        let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        big.isHidden = true
+        message.stringValue = text
+        message.font = .systemFont(ofSize: 22, weight: .semibold)
+        message.frame = NSRect(x: 16, y: (size.height - 30) / 2, width: size.width - 32, height: 30)
+        panel.contentView?.frame = NSRect(origin: .zero, size: size)
+        panel.setFrame(NSRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height), display: true)
+    }
 }
 
 func post(_ type: CGEventType, _ point: CGPoint, source: CGEventSource?) {
@@ -93,7 +106,7 @@ func run() async {
         notice.show("\(n)", "Hane の確かめでマウスを使います")
         try? await Task.sleep(for: .seconds(1))
     }
-    notice.panel.orderOut(nil)
+    notice.shrink("Hane の確かめでマウスを使っています")
     // 別のアプリからの前に出す頼みは macOS が聞き流すことがあるので、System Events に頼む。
     let front = Process()
     front.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
