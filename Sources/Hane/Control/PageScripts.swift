@@ -167,6 +167,9 @@ enum PageScripts {
         const role = roleOf(el);
         const name = clip(nameOf(el), 80);
         let line = '[' + number + '] ' + role + ' "' + name + '"';
+        // 名前を aria-label などから取り、見えている字と違うときは字も出す。見えている字で探しても見つかるように。
+        const shown = /^(input|textarea|select)$/.test(tag) ? '' : clip(clean(el.innerText), 60);
+        if (shown && shown !== name && !name.includes(shown)) line += '（字: ' + shown + '）';
         if (tag === 'a') line += ' -> ' + clip(el.href, 120);
         if (tag === 'input' || tag === 'textarea') {
           if (el.type === 'checkbox' || el.type === 'radio') line += el.checked ? ' (checked)' : ' (unchecked)';
