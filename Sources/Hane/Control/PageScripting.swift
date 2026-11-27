@@ -59,12 +59,22 @@ final class PageScripting {
     func act(_ action: String, ref: Int, text: String, on tab: Tab) async throws -> String {
         // 以前の読み込み失敗が残っていると、この操作の結果と取り違える。
         tab.dismissFailure()
-        let (reply, _) = try await scriptFollowingFrames(PageScripts.act, ["ref": ref, "action": action, "text": text], on: tab)
+        let (reply, path) = try await scriptFollowingFrames(PageScripts.act, ["ref": ref, "action": action, "text": text], on: tab)
         if let message = reply["error"] as? String {
             throw ControlError(message)
         }
         // クリックや送信でページが切り替わることがあるので、落ち着くまで待つ。
-        return try await settled(tab)
+        let state = try await settled(tab)
+        guard action == "click", await !clickHadEffect(in: path, on: tab) else { return state }
+        return state + "\n（click の後、ページの DOM もフォーカスも変わらなかった。効いていなければ page-click \(ref) を試すこと）"
+    }
+
+    /// 読めなかったとき（フレームが消えたなど）は、何かが変わったとみなす。
+    private func clickHadEffect(in path: [Int], on tab: Tab) async -> Bool {
+        guard let frame = try? await frame(at: path, on: tab),
+              let changed = try? await scriptValue(PageScripts.clickHadEffect, on: tab, in: frame.info) as? Bool
+        else { return true }
+        return changed
     }
 
     /// セレクタに合う要素を、ページの上で隠す。隠した数を返す。

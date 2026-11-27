@@ -273,14 +273,16 @@ final class ControlService {
 
         case "page-key":
             guard !args.isEmpty else { throw ControlError("キーがない。例: page-key j、page-key g g、page-key shift+g") }
-            try await input.press(args, on: try target(options))
-            return try "sent \(args.joined(separator: " "))\n" + state.tabs(of: store)
+            let tab = try target(options)
+            try await input.press(args, on: tab)
+            return "sent \(args.joined(separator: " "))\n" + state.tab(tab)
 
         case "page-type":
             guard !args.isEmpty else { throw ControlError("打つ文字列がない。例: page-type '/heading'") }
             let text = args.joined(separator: " ")
-            try await input.type(text, on: try target(options))
-            return try "typed \(text.count) keys\n" + state.tabs(of: store)
+            let tab = try target(options)
+            try await input.type(text, on: tab)
+            return "typed \(text.count) characters\n" + state.tab(tab)
 
         case "screenshot":
             return try await input.screenshot(of: try target(options), to: args.first, fullPage: options.fullPage)

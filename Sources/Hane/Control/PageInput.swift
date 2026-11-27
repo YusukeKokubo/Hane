@@ -60,25 +60,41 @@ final class PageInput {
     /// キーを順に送り、画面に出るのを待つ。
     func press(_ specs: [String], on tab: Tab) async throws {
         // 先に全部読んでから送る。途中で書き損じが見つかって半端に送らないため。
-        try await send(try specs.map(KeySpec.pageKey(from:)), on: tab)
+        try await send(try specs.map { .key(try KeySpec.pageKey(from: $0)) }, on: tab)
     }
 
-    /// 文字列を一文字ずつ、US 配列のキーボードで打つのと同じキーとして送る。
+    private enum Stroke {
+        case key(KeySpec.PageKey)
+        /// キーで打てない字の続き。入力方式で確定したのと同じく、まとめて入れる。
+        case text(String)
+    }
+
+    /// 文字列を一文字ずつ、US 配列のキーボードで打つのと同じキーとして送る。キーで打てない字（日本語など）は、
+    /// 続く分をまとめて入力方式で確定したのと同じ道で入れる。
     func type(_ text: String, on tab: Tab) async throws {
-        let keys = try text.map { character in
-            guard let key = KeySpec.typedKey(for: character) else {
-                throw ControlError("キーで打てない字: \(character)（page-type は英数字と記号、空白、改行だけ。日本語は入力方式を通らないので打てない）")
+        var strokes: [Stroke] = []
+        for character in text {
+            if let key = KeySpec.typedKey(for: character) {
+                strokes.append(.key(key))
+            } else if case .text(let run) = strokes.last {
+                strokes[strokes.count - 1] = .text(run + String(character))
+            } else {
+                strokes.append(.text(String(character)))
             }
-            return key
         }
-        try await send(keys, on: tab)
+        try await send(strokes, on: tab)
     }
 
-    private func send(_ keys: [KeySpec.PageKey], on tab: Tab) async throws {
+    private func send(_ strokes: [Stroke], on tab: Tab) async throws {
         let page = try inputPage(of: tab)
-        for key in keys {
-            guard page.press(keyCode: key.code, characters: key.characters, ignoringModifiers: key.ignoringModifiers, modifiers: key.modifiers) else {
-                throw ControlError("ページへキーを渡せなかった。")
+        for stroke in strokes {
+            switch stroke {
+            case .key(let key):
+                guard page.press(keyCode: key.code, characters: key.characters, ignoringModifiers: key.ignoringModifiers, modifiers: key.modifiers) else {
+                    throw ControlError("ページへキーを渡せなかった。")
+                }
+            case .text(let text):
+                guard page.insertText(text) else { throw ControlError("ページへ文字を渡せなかった。") }
             }
             try? await Task.sleep(for: .milliseconds(30))
         }

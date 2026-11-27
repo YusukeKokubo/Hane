@@ -62,8 +62,8 @@ enum PageScripts {
     /// 一覧の行、出した要素の数、上限で省いた数、子フレームの名札を返す。
     static let snapshot = childFrames + """
     const selector = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=tab],' +
-      '[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=textbox],[role=searchbox],' +
-      '[role=combobox],[role=option],[contenteditable=""],[contenteditable=true],[onclick],h1,h2,h3';
+      '[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=checkbox],[role=radio],[role=switch],' +
+      '[role=textbox],[role=searchbox],[role=combobox],[role=option],[role=gridcell],[role=treeitem],[contenteditable=""],[contenteditable=true],[onclick],h1,h2,h3';
     const clean = s => (s == null ? '' : String(s)).replace(/\\s+/g, ' ').trim();
     const clip = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
     const visible = el => {
@@ -102,42 +102,82 @@ enum PageScripts {
         clean(el.getAttribute('name')) || clean(el.id);
     };
 
+    // 開いたメニューやダイアログは文書の末尾に足されることが多く、文書の順に並べると上限で切れる。
+    // そこで見えている層（入れ子なら外側）ごとに中の要素を先に出し、後から足された層を手前とみなして先にする。
+    const layerSelector = 'dialog[open],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[aria-modal=true],:popover-open';
+    const layers = Array.from(document.querySelectorAll(layerSelector))
+      .filter(layer => visible(layer) && !(layer.parentElement && layer.parentElement.closest(layerSelector)))
+      .reverse();
+    const groups = layers.map(layer => ({ layer, items: [] }));
+    const rest = { layer: null, items: [] };
+    for (const el of document.querySelectorAll(selector)) {
+      if (!visible(el)) continue;
+      if (el.tagName.toLowerCase() === 'input' && el.type === 'hidden') continue;
+      const group = groups.find(g => g.layer.contains(el)) || rest;
+      group.items.push(el);
+    }
+
     // 番号は通しなので、控えは番号の位置に置く（子フレームの控えは手前が空いた並びになる）。
     const refs = [];
     const lines = [];
     let count = 0;
     let skipped = 0;
-    for (const el of document.querySelectorAll(selector)) {
-      if (!visible(el)) continue;
-      const tag = el.tagName.toLowerCase();
-      if (/^h[1-3]$/.test(tag)) {
-        const heading = clean(el.innerText);
-        if (heading && count < limit) lines.push('#'.repeat(Number(tag[1])) + ' ' + clip(heading, 100));
-        continue;
+    // 名前のない同じ役割の要素が続く所（表のセルなど）は、番号の範囲と数の一行にまとめる。
+    let run = null;
+    const flush = () => {
+      if (!run) return;
+      lines.push(run.from === run.to ? run.line
+        : '[' + run.from + '-' + run.to + '] ' + run.role + ' ""（名前なしが ' + (run.to - run.from + 1) + ' 個）');
+      run = null;
+    };
+    for (const group of groups.concat([rest])) {
+      if (!group.items.length) continue;
+      if (group.layer) {
+        flush();
+        const label = clean(group.layer.getAttribute('aria-label'));
+        if (count < limit) lines.push('（手前の層: ' + (group.layer.getAttribute('role') || group.layer.localName) +
+          (label ? ' "' + clip(label, 60) + '"' : '') + '）');
+      } else if (groups.some(g => g.items.length)) {
+        flush();
+        if (count < limit) lines.push('（ここからページ）');
       }
-      if (tag === 'input' && el.type === 'hidden') continue;
-      if (count >= limit) { skipped++; continue; }
-
-      const number = start + count;
-      refs[number - 1] = el;
-      count++;
-      let line = '[' + number + '] ' + roleOf(el) + ' "' + clip(nameOf(el), 80) + '"';
-      if (tag === 'a') line += ' -> ' + clip(el.href, 120);
-      if (tag === 'input' || tag === 'textarea') {
-        if (el.type === 'checkbox' || el.type === 'radio') line += el.checked ? ' (checked)' : ' (unchecked)';
-        else if (el.type === 'password') line += el.value ? ' value="***"' : '';
-        else if (!['button', 'submit', 'reset', 'image'].includes(el.type) && el.value) {
-          line += ' value="' + clip(clean(el.value), 60) + '"';
+      for (const el of group.items) {
+        const tag = el.tagName.toLowerCase();
+        if (/^h[1-3]$/.test(tag)) {
+          const heading = clean(el.innerText);
+          if (heading && count < limit) { flush(); lines.push('#'.repeat(Number(tag[1])) + ' ' + clip(heading, 100)); }
+          continue;
         }
+        if (count >= limit) { skipped++; continue; }
+
+        const number = start + count;
+        refs[number - 1] = el;
+        count++;
+        const role = roleOf(el);
+        const name = clip(nameOf(el), 80);
+        let line = '[' + number + '] ' + role + ' "' + name + '"';
+        if (tag === 'a') line += ' -> ' + clip(el.href, 120);
+        if (tag === 'input' || tag === 'textarea') {
+          if (el.type === 'checkbox' || el.type === 'radio') line += el.checked ? ' (checked)' : ' (unchecked)';
+          else if (el.type === 'password') line += el.value ? ' value="***"' : '';
+          else if (!['button', 'submit', 'reset', 'image'].includes(el.type) && el.value) {
+            line += ' value="' + clip(clean(el.value), 60) + '"';
+          }
+        }
+        if (tag === 'select') {
+          const chosen = el.selectedOptions[0];
+          line += ' value="' + clip(clean(chosen ? chosen.text : ''), 60) + '"';
+          line += ' options=[' + Array.from(el.options).slice(0, 20).map(o => clean(o.text)).join(' | ') + ']';
+        }
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' (disabled)';
+        const plain = line === '[' + number + '] ' + role + ' ""';
+        if (plain && run && run.role === role) { run.to = number; continue; }
+        flush();
+        if (plain) run = { from: number, to: number, role, line };
+        else lines.push(line);
       }
-      if (tag === 'select') {
-        const chosen = el.selectedOptions[0];
-        line += ' value="' + clip(clean(chosen ? chosen.text : ''), 60) + '"';
-        line += ' options=[' + Array.from(el.options).slice(0, 20).map(o => clean(o.text)).join(' | ') + ']';
-      }
-      if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' (disabled)';
-      lines.push(line);
     }
+    flush();
     window.__refs = refs;
     if (window === window.top) window.__frameRefs = [];
     const frames = childFrames().map(f => {
@@ -166,6 +206,11 @@ enum PageScripts {
     if (action === 'click') {
       el.scrollIntoView({ block: 'center', inline: 'center' });
       if (el.focus) el.focus();
+      // 本物の操作しか受けないページでは何も起きないので、変わったかを見張って `clickHadEffect` で答える。
+      const watch = { changed: false, focus: document.activeElement, url: location.href };
+      watch.observer = new MutationObserver(() => { watch.changed = true; watch.observer.disconnect(); });
+      watch.observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+      window.__clickWatch = watch;
       el.click();
       return '{}';
     }
@@ -188,6 +233,13 @@ enum PageScripts {
     }
 
     if (action === 'fill') {
+      const editable = e => /^(input|textarea|select)$/i.test(e.localName) || e.isContentEditable;
+      if (!editable(el)) {
+        // 番号が入力欄を包む箱（エディタの外枠など）を指していれば、中の入力欄が一つだけのときそれに入れる。
+        const inner = Array.from(el.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable]'))
+          .filter(e => editable(e) && e.getClientRects().length);
+        if (inner.length === 1) el = inner[0];
+      }
       el.scrollIntoView({ block: 'center', inline: 'center' });
       if (el.focus) el.focus();
       const tag = el.tagName.toLowerCase();
@@ -200,6 +252,14 @@ enum PageScripts {
         const proto = tag === 'input' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
         Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
       } else if (el.isContentEditable) {
+        // エディタ（Notion など）は中身の書き換えを受け付けず、入力の事象で自分の状態を作り直す。
+        // 中身を選んで insertText で置き換えると、打ったときと同じ beforeinput / input が出る。
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        if (document.execCommand('insertText', false, text)) return '{}';
         el.textContent = text;
       } else {
         return fail('番号 ' + ref + ' は入力できる要素ではない。');
@@ -220,6 +280,16 @@ enum PageScripts {
       return '{}';
     }
     return fail('未知の操作: ' + action);
+    """
+
+    /// 直前の `act` の click で、ページの DOM・フォーカス・アドレスのどれかが変わったか。見張りはここで外す。
+    /// 見張りがなければ（ページが移った）変わったとみなす。
+    static let clickHadEffect = """
+    const watch = window.__clickWatch;
+    window.__clickWatch = null;
+    if (!watch) return true;
+    watch.observer.disconnect();
+    return watch.changed || document.activeElement !== watch.focus || location.href !== watch.url;
     """
 
     /// 本物の入力を渡す位置を測る。引数: `ref`（0なら `x`, `y` の位置をそのまま使う）, `x`, `y`。

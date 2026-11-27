@@ -539,13 +539,89 @@ import WebKit
         #expect(await run("eval", "t.value").output == #""/a @B-1 *0+""#)
         response = await run("page-key", "shift+return", "y", "cmd+a", "end", "z")
         #expect(response.ok, "\(response.output)")
+        #expect(response.output.contains("* tab "), "\(response.output)")
         // ⌘ 付きはページの keydown には届くが、メニューの「すべてを選択」は働かない（help に書いてある）。
         #expect(await run("eval", "t.value").output == #""/a @B-1 *0+\nyz""#)
         let keys = await run("eval", "keys.join(' ')").output
         #expect(keys.contains("/ a   S@ SB - 1   S* 0 S+ SEnter y Ma End z"), "\(keys)")
 
-        #expect(await run("page-type", "日本").output.contains("キーで打てない字"))
+        #expect(!response.output.contains("\n "), "返事は相手のタブ一行だけ（ほかのタブの題名を出さない）: \(response.output)")
         #expect(await !run("page-key", "f13").ok)
+    }
+
+    /// page-type はキーで打てない字（日本語など）を入力方式で確定したのと同じく入れ、エディタにも届く。
+    @Test func typesTextKeysCannotProduce() async throws {
+        try await open(html: """
+            <meta charset="utf-8"><title>IME</title><div id="e" contenteditable="true" style="height: 40px"></div>
+            <script>
+            window.inputs = [];
+            e.addEventListener('beforeinput', ev => inputs.push(ev.inputType + ':' + ev.isTrusted));
+            </script>
+            """)
+        let page = try #require(store.selected?.page)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        page.webView.frame = window.contentLayoutRect
+        window.contentView = page.webView
+        _ = await run("snapshot")
+        _ = await run("page-click", "1")
+
+        let response = await run("page-type", "prop(タスク) + 1")
+        #expect(response.ok, "\(response.output)")
+        let typed = await run("eval", "e.textContent").output
+        #expect(typed == #""prop(タスク) + 1""#, "\(typed)")
+        #expect(await run("eval", "inputs.includes('insertText:true')").output == "true")
+    }
+
+    /// snapshot は開いているメニューやダイアログの中身を先に出し、名前のない要素の続きは一行にまとめる。
+    @Test func snapshotListsTheFrontLayerFirst() async throws {
+        let cells = String(repeating: #"<div role="button"></div>"#, count: 30)
+        try await open(html: """
+            <meta charset="utf-8"><title>Layers</title><button>Page</button>\(cells)
+            <div role="menu" aria-label="型"><div role="gridcell">数式</div><div role="menuitemcheckbox">数値</div></div>
+            """)
+        let output = await run("snapshot", "--limit", "5").output
+        let lines = output.split(separator: "\n").map(String.init)
+        #expect(lines.dropFirst().first == #"（手前の層: menu "型"）"#, "\(output)")
+        #expect(output.contains(#"[1] gridcell "数式""#), "\(output)")
+        #expect(output.contains(#"[2] menuitemcheckbox "数値""#), "\(output)")
+        #expect(output.contains("（ここからページ）"), "\(output)")
+        #expect(output.contains(#"[4-5] button ""（名前なしが 2 個）"#), "\(output)")
+        #expect(output.contains("ほか 28 個の要素を省略"), "\(output)")
+    }
+
+    /// fill は、エディタ（contenteditable）にも入力の事象を通して入れる。番号が外枠を指していても中の欄に入れる。
+    /// spellcheck の効いた欄では引用符が “ ” に置き換わる（打ったときと同じ）ので、コード向けのエディタと同じく切ってある。
+    @Test func fillsContentEditableEditors() async throws {
+        try await open(html: """
+            <meta charset="utf-8"><title>Editor</title>
+            <div role="button" id="box"><div id="e" contenteditable="true" spellcheck="false">old</div></div>
+            <script>
+            window.inputs = [];
+            e.addEventListener('beforeinput', ev => inputs.push(ev.inputType));
+            </script>
+            """)
+        _ = await run("snapshot")
+        let response = await run("fill", "1", "prop(\"タスク\")")
+        #expect(response.ok, "\(response.output)")
+        let filled = await run("eval", "[e.textContent, inputs.join(' ')]").output
+        #expect(filled == #"["prop(\"タスク\")","insertText"]"#, "\(filled)")
+    }
+
+    /// 合成した click で何も変わらなければ、本物の入力を試すよう添える。
+    @Test func clickWithoutEffectSuggestsPageClick() async throws {
+        try await open(html: """
+            <title>Trusted</title>
+            <button id="real">Real</button><button id="any">Any</button>
+            <script>
+            real.addEventListener('click', e => { if (e.isTrusted) real.textContent = 'done'; });
+            any.addEventListener('click', () => { any.textContent = 'done'; });
+            </script>
+            """)
+        _ = await run("snapshot")
+        #expect(await run("click", "1").output.contains("page-click 1 を試す"))
+        #expect(await !run("click", "2").output.contains("page-click"))
     }
 
     @Test func evaluatesExpressionsAndStatements() async throws {

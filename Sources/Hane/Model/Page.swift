@@ -198,6 +198,14 @@ final class Page {
         return true
     }
 
+    /// 文字列を、入力方式で確定したのと同じ道でページへ入れる。キーで打てない字（日本語など）のため。
+    func insertText(_ text: String) -> Bool {
+        guard canReceiveInput, let window = webView.window else { return false }
+        if window.firstResponder !== webView { window.makeFirstResponder(webView) }
+        webView.insertText(text)
+        return true
+    }
+
     private static func mouseEvent(
         _ type: NSEvent.EventType, at location: NSPoint, modifiers: NSEvent.ModifierFlags, in window: NSWindow
     ) -> NSEvent? {
