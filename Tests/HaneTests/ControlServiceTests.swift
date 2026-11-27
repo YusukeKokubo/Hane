@@ -629,6 +629,7 @@ import WebKit
         try await open(html: """
             <title>Trusted</title>
             <button id="real">Real</button><button id="any">Any</button>
+            <input type="checkbox" id="box">
             <script>
             real.addEventListener('click', e => { if (e.isTrusted) real.textContent = 'done'; });
             any.addEventListener('click', () => { any.textContent = 'done'; });
@@ -637,6 +638,10 @@ import WebKit
         _ = await run("snapshot")
         #expect(await run("click", "1").output.contains("page-click 1 を試す"))
         #expect(await !run("click", "2").output.contains("page-click"))
+        // チェックボックスは DOM が変わらなくても、checked が変われば効いている。
+        let response = await run("click", "3")
+        #expect(response.ok && !response.output.contains("page-click"), "\(response.output)")
+        #expect(await run("eval", "box.checked").output == "true")
     }
 
     /// click でダイアログやメニューが出たら、返事で知らせる。

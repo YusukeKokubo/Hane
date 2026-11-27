@@ -229,10 +229,13 @@ enum PageScripts {
     if (action === 'click') {
       el.scrollIntoView({ block: 'center', inline: 'center' });
       if (el.focus) el.focus();
-      // 本物の操作しか受けないページでは何も起きないので、変わったかを見張って `clickHadEffect` で答える。
-      const watch = { changed: false, focus: document.activeElement, url: location.href, layers: new Set(frontLayers()) };
+      // 本物の操作しか受けないページでは何も起きないので、変わったかを見張って `clickEffect` で答える。
+      // チェックボックスは押しても DOM の属性が変わらないので、checked も見る。
+      const watch = { changed: false, focus: document.activeElement, url: location.href, layers: new Set(frontLayers()),
+                      checked: el.checked };
       watch.observer = new MutationObserver(() => { watch.changed = true; watch.observer.disconnect(); });
       watch.observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+      watch.element = el;
       window.__clickWatch = watch;
       el.click();
       return '{}';
@@ -313,7 +316,8 @@ enum PageScripts {
     if (!watch) return { changed: true, layers: [] };
     watch.observer.disconnect();
     return {
-      changed: watch.changed || document.activeElement !== watch.focus || location.href !== watch.url,
+      changed: watch.changed || document.activeElement !== watch.focus || location.href !== watch.url ||
+        watch.element.checked !== watch.checked,
       layers: frontLayers().filter(layer => !watch.layers.has(layer)).map(layerLabel)
     };
     """
