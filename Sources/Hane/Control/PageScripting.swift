@@ -65,16 +65,15 @@ final class PageScripting {
         }
         // クリックや送信でページが切り替わることがあるので、落ち着くまで待つ。
         let state = try await settled(tab)
-        guard action == "click", await !clickHadEffect(in: path, on: tab) else { return state }
+        guard action == "click" else { return state }
+        // 読めなかったとき（フレームが消えたなど）は、何かが変わったとみなす。
+        let frame = try? await frame(at: path, on: tab)
+        let effect = try? await scriptValue(PageScripts.clickEffect, on: tab, in: frame?.info) as? [String: Any]
+        if let layers = effect?["layers"] as? [String], !layers.isEmpty {
+            return state + "\n（手前の層が出た: " + layers.joined(separator: "、") + "。中身は snapshot の頭に出る）"
+        }
+        guard effect?["changed"] as? Bool == false else { return state }
         return state + "\n（click の後、ページの DOM もフォーカスも変わらなかった。効いていなければ page-click \(ref) を試すこと）"
-    }
-
-    /// 読めなかったとき（フレームが消えたなど）は、何かが変わったとみなす。
-    private func clickHadEffect(in path: [Int], on tab: Tab) async -> Bool {
-        guard let frame = try? await frame(at: path, on: tab),
-              let changed = try? await scriptValue(PageScripts.clickHadEffect, on: tab, in: frame.info) as? Bool
-        else { return true }
-        return changed
     }
 
     /// セレクタに合う要素を、ページの上で隠す。隠した数を返す。

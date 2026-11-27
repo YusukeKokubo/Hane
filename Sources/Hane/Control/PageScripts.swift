@@ -14,6 +14,26 @@ enum PageScripts {
     });
     """
 
+    /// 見えている要素と、手前の層（開いているダイアログやメニュー。入れ子なら外側）。
+    /// 層は後から足されたものを手前とみなして先に並べる。`snapshot` と `act` の click でそろえるため一か所に置く。
+    private static let layers = """
+    const visible = el => {
+      const style = getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none') return false;
+      if (el.getClientRects().length) return true;
+      // display: contents の要素は自分の箱を持たず、子の箱で見える。
+      return style.display === 'contents' && Array.from(el.children).some(visible);
+    };
+    const layerSelector = 'dialog[open],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[aria-modal=true],:popover-open';
+    const frontLayers = () => Array.from(document.querySelectorAll(layerSelector))
+      .filter(layer => visible(layer) && !(layer.parentElement && layer.parentElement.closest(layerSelector)))
+      .reverse();
+    const layerLabel = layer => {
+      const label = (layer.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+      return (layer.getAttribute('role') || layer.localName) + (label ? ' "' + label.slice(0, 60) + '"' : '');
+    };
+    """
+
     /// 主フレームで、番号が子フレームの要素なら、そのフレームへの道筋（子フレームの順番の並び）を返す。引数: `ref`。
     private static let route = """
     if (ref > 0 && window === window.top) {
@@ -60,17 +80,12 @@ enum PageScripts {
 
     /// 操作できる要素と見出しを、番号つきの一覧にする。引数: `start`（最初の番号）, `limit`（まだ出せる要素の数）。
     /// 一覧の行、出した要素の数、上限で省いた数、子フレームの名札を返す。
-    static let snapshot = childFrames + """
+    static let snapshot = childFrames + layers + """
     const selector = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=tab],' +
       '[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=checkbox],[role=radio],[role=switch],' +
       '[role=textbox],[role=searchbox],[role=combobox],[role=option],[role=gridcell],[role=treeitem],[contenteditable=""],[contenteditable=true],[onclick],h1,h2,h3';
     const clean = s => (s == null ? '' : String(s)).replace(/\\s+/g, ' ').trim();
     const clip = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
-    const visible = el => {
-      if (!el.getClientRects().length) return false;
-      const style = getComputedStyle(el);
-      return style.visibility !== 'hidden' && style.display !== 'none';
-    };
     const roleOf = el => {
       const explicit = el.getAttribute('role');
       if (explicit) return explicit;
@@ -103,12 +118,8 @@ enum PageScripts {
     };
 
     // 開いたメニューやダイアログは文書の末尾に足されることが多く、文書の順に並べると上限で切れる。
-    // そこで見えている層（入れ子なら外側）ごとに中の要素を先に出し、後から足された層を手前とみなして先にする。
-    const layerSelector = 'dialog[open],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[aria-modal=true],:popover-open';
-    const layers = Array.from(document.querySelectorAll(layerSelector))
-      .filter(layer => visible(layer) && !(layer.parentElement && layer.parentElement.closest(layerSelector)))
-      .reverse();
-    const groups = layers.map(layer => ({ layer, items: [] }));
+    // そこで手前の層ごとに中の要素を先に出す。
+    const groups = frontLayers().map(layer => ({ layer, items: [] }));
     const rest = { layer: null, items: [] };
     for (const el of document.querySelectorAll(selector)) {
       if (!visible(el)) continue;
@@ -124,6 +135,8 @@ enum PageScripts {
     let skipped = 0;
     // 名前のない同じ役割の要素が続く所（表のセルなど）は、番号の範囲と数の一行にまとめる。
     let run = null;
+    // 名前のない要素が、一覧に出した要素の中にあれば（メニューの項目の中の飾りのボタンなど）、その行の後ろに番号だけ添える。
+    const listed = new Map();
     const flush = () => {
       if (!run) return;
       lines.push(run.from === run.to ? run.line
@@ -134,9 +147,7 @@ enum PageScripts {
       if (!group.items.length) continue;
       if (group.layer) {
         flush();
-        const label = clean(group.layer.getAttribute('aria-label'));
-        if (count < limit) lines.push('（手前の層: ' + (group.layer.getAttribute('role') || group.layer.localName) +
-          (label ? ' "' + clip(label, 60) + '"' : '') + '）');
+        if (count < limit) lines.push('（手前の層: ' + layerLabel(group.layer) + '）');
       } else if (groups.some(g => g.items.length)) {
         flush();
         if (count < limit) lines.push('（ここからページ）');
@@ -171,10 +182,19 @@ enum PageScripts {
         }
         if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' (disabled)';
         const plain = line === '[' + number + '] ' + role + ' ""';
+        if (plain) {
+          let owner;
+          for (let a = el.parentElement; a && !owner; a = a.parentElement) owner = listed.get(a);
+          if (owner) {
+            owner.inner.push(role + ' [' + number + ']');
+            lines[owner.index] = owner.line + '（中に名前なし: ' + owner.inner.join(', ') + '）';
+            continue;
+          }
+        }
         if (plain && run && run.role === role) { run.to = number; continue; }
         flush();
         if (plain) run = { from: number, to: number, role, line };
-        else lines.push(line);
+        else { listed.set(el, { index: lines.length, line, inner: [] }); lines.push(line); }
       }
     }
     flush();
@@ -192,7 +212,7 @@ enum PageScripts {
 
     /// 番号で指した要素を操作する。引数: `ref`（0なら今フォーカスのある要素）, `action`, `text`。
     /// 番号の要素が子フレームにあれば、そこへの道筋（`descend`）を返す。アプリはそのフレームで同じスクリプトを走らせ直す。
-    static let act = childFrames + route + routeFocus + """
+    static let act = childFrames + layers + route + routeFocus + """
     const fail = message => JSON.stringify({ error: message });
     let el;
     if (ref > 0) {
@@ -207,7 +227,7 @@ enum PageScripts {
       el.scrollIntoView({ block: 'center', inline: 'center' });
       if (el.focus) el.focus();
       // 本物の操作しか受けないページでは何も起きないので、変わったかを見張って `clickHadEffect` で答える。
-      const watch = { changed: false, focus: document.activeElement, url: location.href };
+      const watch = { changed: false, focus: document.activeElement, url: location.href, layers: new Set(frontLayers()) };
       watch.observer = new MutationObserver(() => { watch.changed = true; watch.observer.disconnect(); });
       watch.observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
       window.__clickWatch = watch;
@@ -282,14 +302,17 @@ enum PageScripts {
     return fail('未知の操作: ' + action);
     """
 
-    /// 直前の `act` の click で、ページの DOM・フォーカス・アドレスのどれかが変わったか。見張りはここで外す。
-    /// 見張りがなければ（ページが移った）変わったとみなす。
-    static let clickHadEffect = """
+    /// 直前の `act` の click で、ページの DOM・フォーカス・アドレスのどれかが変わったか（`changed`）と、
+    /// 新しく出た手前の層の名札（`layers`）。見張りはここで外す。見張りがなければ（ページが移った）変わったとみなす。
+    static let clickEffect = layers + """
     const watch = window.__clickWatch;
     window.__clickWatch = null;
-    if (!watch) return true;
+    if (!watch) return { changed: true, layers: [] };
     watch.observer.disconnect();
-    return watch.changed || document.activeElement !== watch.focus || location.href !== watch.url;
+    return {
+      changed: watch.changed || document.activeElement !== watch.focus || location.href !== watch.url,
+      layers: frontLayers().filter(layer => !watch.layers.has(layer)).map(layerLabel)
+    };
     """
 
     /// 本物の入力を渡す位置を測る。引数: `ref`（0なら `x`, `y` の位置をそのまま使う）, `x`, `y`。

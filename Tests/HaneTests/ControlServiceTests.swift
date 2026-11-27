@@ -579,16 +579,28 @@ import WebKit
         let cells = String(repeating: #"<div role="button"></div>"#, count: 30)
         try await open(html: """
             <meta charset="utf-8"><title>Layers</title><button>Page</button>\(cells)
-            <div role="menu" aria-label="型"><div role="gridcell">数式</div><div role="menuitemcheckbox">数値</div></div>
+            <div role="menu" aria-label="型"><div role="gridcell">数式<div role="button"></div></div><div role="menuitemcheckbox">数値</div></div>
             """)
         let output = await run("snapshot", "--limit", "5").output
         let lines = output.split(separator: "\n").map(String.init)
         #expect(lines.dropFirst().first == #"（手前の層: menu "型"）"#, "\(output)")
-        #expect(output.contains(#"[1] gridcell "数式""#), "\(output)")
-        #expect(output.contains(#"[2] menuitemcheckbox "数値""#), "\(output)")
+        #expect(output.contains(#"[1] gridcell "数式"（中に名前なし: button [2]）"#), "\(output)")
+        #expect(output.contains(#"[3] menuitemcheckbox "数値""#), "\(output)")
         #expect(output.contains("（ここからページ）"), "\(output)")
-        #expect(output.contains(#"[4-5] button ""（名前なしが 2 個）"#), "\(output)")
-        #expect(output.contains("ほか 28 個の要素を省略"), "\(output)")
+        #expect(output.contains(#"[4] button "Page""#), "\(output)")
+        #expect(output.contains("ほか 29 個の要素を省略"), "\(output)")
+    }
+
+    /// display: contents の要素は自分の箱を持たないが、子が見えていれば一覧に出し、click で押せる。
+    @Test func snapshotListsDisplayContentsElements() async throws {
+        try await open(html: """
+            <meta charset="utf-8"><title>Contents</title>
+            <div role="button" id="discard" style="display: contents"><span>すべての変更を破棄</span></div>
+            <script>discard.addEventListener('click', () => { document.title = 'discarded'; });</script>
+            """)
+        let output = await run("snapshot").output
+        #expect(output.contains(#"[1] button "すべての変更を破棄""#), "\(output)")
+        #expect(await run("click", "1").output.contains("discarded"))
     }
 
     /// fill は、エディタ（contenteditable）にも入力の事象を通して入れる。番号が外枠を指していても中の欄に入れる。
@@ -622,6 +634,25 @@ import WebKit
         _ = await run("snapshot")
         #expect(await run("click", "1").output.contains("page-click 1 を試す"))
         #expect(await !run("click", "2").output.contains("page-click"))
+    }
+
+    /// click でダイアログやメニューが出たら、返事で知らせる。
+    @Test func clickReportsNewFrontLayers() async throws {
+        try await open(html: """
+            <meta charset="utf-8"><title>Menu</title><button id="show">Show</button>
+            <script>
+            show.addEventListener('click', () => {
+              const menu = document.createElement('div');
+              menu.setAttribute('role', 'menu');
+              menu.setAttribute('aria-label', '型');
+              menu.innerHTML = '<div role="menuitem">数式</div>';
+              document.body.append(menu);
+            });
+            </script>
+            """)
+        _ = await run("snapshot")
+        let response = await run("click", "1")
+        #expect(response.output.contains(#"（手前の層が出た: menu "型"。"#), "\(response.output)")
     }
 
     @Test func evaluatesExpressionsAndStatements() async throws {
