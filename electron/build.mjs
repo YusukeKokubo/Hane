@@ -33,4 +33,5 @@ await Promise.all([
 fs.copyFileSync('src/ui/ui.html', 'dist/ui.html');
 // hanectl ui の「作った時刻」。main.cjs は中身が変わらないと書き直されないので、別に残す。
 fs.writeFileSync('dist/build-info.json', JSON.stringify({ time: new Date().toISOString() }));
-fs.copyFileSync('src/ui/ui.css', 'dist/ui.css');
+// ui-sdk の土台の層は、画面のどの指定より先に宣言する決まり。
+fs.writeFileSync('dist/ui.css', fs.readFileSync('node_modules/@ui-sdk/core/dist/layer.css', 'utf8') + fs.readFileSync('src/ui/ui.css', 'utf8'));

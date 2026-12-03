@@ -22,6 +22,8 @@
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
     "@solidjs/web": "2.0.4",
+    "@ui-sdk/core": "0.1.0-beta.24",
+    "@ui-sdk/solid": "0.1.0-beta.24",
     "solid-js": "2.0.4"
   },
   "allowScripts": {
