@@ -1,6 +1,6 @@
 // 窓一枚。窓まわりの画面（ui）を窓いっぱいに敷き、選んでいるタブのページを ui が知らせた枠に重ねる。
 // タブの中身は、まっさら・眠っている（履歴だけ）・生きている（Page）の三つ。表示していないタブは起こさない。
-import { BaseWindow, WebContentsView, type NavigationEntry, type Session } from 'electron';
+import { BaseWindow, WebContentsView, type NavigationEntry, type Session, type WebContents } from 'electron';
 import path from 'node:path';
 import { resolveAddress } from '../shared/address.ts';
 import { uiChannel, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
@@ -213,6 +213,11 @@ export class HaneWindow {
   pageOf(id: string): Page | undefined {
     const content = this.contents.get(id);
     return content?.kind === 'live' ? content.page : undefined;
+  }
+
+  tabIdOf(wc: WebContents): string | undefined {
+    for (const [id, content] of this.contents) if (content.kind === 'live' && content.page.webContents === wc) return id;
+    return undefined;
   }
 
   focusAddress(): void {

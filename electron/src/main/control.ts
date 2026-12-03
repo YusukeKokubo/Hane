@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { resolveAddress } from '../shared/address.ts';
 import { controlSocket, instance } from './instance.ts';
+import { keyNavControl, keyNavHelp } from './keynav/control.ts';
+import type { KeyNav } from './keynav/index.ts';
 import type { HaneWindow } from './window.ts';
 
 export interface ControlContext {
   front(): HaneWindow | undefined;
   buildTime: string;
+  keyNav: KeyNav;
 }
 
 type Reply = string | Promise<string>;
@@ -55,7 +58,8 @@ const help = `命令:
   menu <項目名>            メニューの項目を押す（例: menu 新しいタブ）
   screenshot <保存先>      ページを PNG で撮る
   window-screenshot <保存先>  窓全体（窓まわり＋ページ）を PNG で撮る
-  quit                     終える`;
+  quit                     終える
+${keyNavHelp}`;
 
 function run(context: ControlContext, args: string[]): Reply {
   const [name = 'help', ...rest] = args;
@@ -129,8 +133,11 @@ function run(context: ControlContext, args: string[]): Reply {
       return requirePage(w).webContents.capturePage().then((image) => save(arg, image.toPNG()));
     case 'window-screenshot':
       return windowScreenshot(w).then((png) => save(arg, png));
-    default:
+    default: {
+      const reply = keyNavControl(name, arg, context.keyNav, w);
+      if (reply !== undefined) return reply;
       throw new Error(`知らない命令: ${name}\n${help}`);
+    }
   }
 }
 

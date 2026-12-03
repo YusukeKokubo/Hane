@@ -3,6 +3,7 @@ import { app, session as electronSession } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startControlServer } from './control.ts';
+import { KeyNav } from './keynav/index.ts';
 import { instanceDir, useInstanceDataDir } from './instance.ts';
 import { installMenu } from './menu.ts';
 import { readJSON, writeJSON } from './storage.ts';
@@ -17,6 +18,7 @@ const sessionFile = path.join(instanceDir, 'session.json');
 const windows: HaneWindow[] = [];
 const saved = new Map<HaneWindow, SavedWindow>();
 let quitting = false;
+const keyNav = new KeyNav(path.join(instanceDir, 'settings.json'), () => windows);
 
 function writeSession(): void {
   writeJSON(sessionFile, { version: 1, windows: [...saved.values()] });
@@ -63,10 +65,11 @@ app.on('activate', () => {
 });
 
 void app.whenReady().then(() => {
+  keyNav.attach(electronSession.fromPartition('persist:default'));
   const restored = readJSON<{ windows: SavedWindow[] }>(sessionFile)?.windows ?? [];
   if (restored.length === 0) openWindow();
   for (const data of restored.reverse()) openWindow(data);
   installMenu(front, () => openWindow());
   const buildTime = fs.statSync(__filename).mtime.toLocaleString('ja-JP');
-  startControlServer({ front, buildTime });
+  startControlServer({ front, buildTime, keyNav });
 });
