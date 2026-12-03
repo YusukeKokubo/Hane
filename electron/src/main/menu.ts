@@ -24,6 +24,7 @@ export function installMenu(front: () => HaneWindow | undefined, newWindow: () =
         { label: '新しいタブ', accelerator: 'CmdOrCtrl+T', click: on((w) => w.newTab()) },
         { label: '新しい窓', accelerator: 'CmdOrCtrl+N', click: newWindow },
         { label: 'アドレスを開く', accelerator: 'CmdOrCtrl+L', click: on((w) => w.focusAddress()) },
+        { label: '1Password で入力', accelerator: 'CmdOrCtrl+\\', click: on((w) => w.fillPassword()) },
         { type: 'separator' },
         { label: 'タブを閉じる', accelerator: 'CmdOrCtrl+W', click: on((w) => w.closeTab()) },
       ],
