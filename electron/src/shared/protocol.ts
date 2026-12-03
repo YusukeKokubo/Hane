@@ -65,6 +65,8 @@ export interface UiState {
   canGoBack: boolean;
   canGoForward: boolean;
   passwordFill: PasswordFillView;
+  /** ページ内検索の帯。matches は選んでいるページで見つかった数、active はそのうち今いる所（1 から）。 */
+  find: { open: boolean; text: string; active: number; matches: number };
 }
 
 export interface Rect {
@@ -123,12 +125,20 @@ export type UiCommand =
   /** 最初をこのタブで、残りを隣の裏のタブで開く。 */
   | { type: 'openAll'; urls: string[] }
   /** まっさらなタブに出す提案を尋ねる。 */
-  | { type: 'newTabSuggestions' };
+  | { type: 'newTabSuggestions' }
+  /** ページ内検索の字が変わった。初めから探し直す。 */
+  | { type: 'find'; text: string }
+  | { type: 'findNext'; forward: boolean }
+  | { type: 'findClose' };
 
 /** 本体から ui へ送る知らせ。 */
 export type UiEvent =
   | { type: 'state'; state: UiState }
   | { type: 'focusAddress' }
+  /** ページ内検索の欄へフォーカスを移す。 */
+  | { type: 'focusFind' }
+  /** 本体がページ内検索の字を替えた（⌘E）。打っている字の写しとは別に、欄へ入れ直させる。 */
+  | { type: 'findText'; text: string }
   /** 新しいプロファイルの名前を尋ねる。 */
   | { type: 'askProfileName' }
   /** ブックマークの編集欄を開く。 */

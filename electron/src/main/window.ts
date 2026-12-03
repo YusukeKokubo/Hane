@@ -25,6 +25,9 @@ import { Page } from './page.ts';
 import type { Profile } from './profiles.ts';
 import { PasswordFill } from './password/fill.ts';
 import { fillWorldId } from './password/script.ts';
+
+/** ⌘E で選んだ字を読む world。1Password の world とは分ける。 */
+const findWorldId = 1002;
 import { createOnePasswordCLI } from './password/source.ts';
 
 type Content =
@@ -86,6 +89,8 @@ export class HaneWindow {
   private saveTimer: NodeJS.Timeout | undefined;
   /** 読み込みを頼んだとき、履歴でどこから来た訪問と数えるか。コミットされたときに使って消す。 */
   private readonly visitSources = new Map<string, VisitSource>();
+  /** ページ内検索。字は窓に一つで、タブを替えたら替えた先のページで探し直す。 */
+  private readonly find = { open: false, text: '', active: 0, matches: 0 };
 
   private readonly session: Session;
   private readonly hooks: WindowHooks;
@@ -310,6 +315,16 @@ export class HaneWindow {
       case 'passwordDismiss':
         this.password.dismiss();
         break;
+      case 'find':
+        this.find.text = command.text;
+        this.runFind(true, true);
+        break;
+      case 'findNext':
+        this.findNext(command.forward);
+        break;
+      case 'findClose':
+        this.closeFind();
+        break;
     }
   }
 
@@ -428,6 +443,57 @@ export class HaneWindow {
     );
   }
 
+  /** ⌘F。検索の帯を出して欄へ入る。 */
+  showFind(): void {
+    this.find.open = true;
+    this.ui.webContents.focus();
+    this.send({ type: 'focusFind' });
+    this.emit();
+  }
+
+  /** ⌘G と ⇧⌘G。探す字がまだなければ、帯を出して打たせる。 */
+  findNext(forward: boolean): void {
+    if (!this.find.text) return this.showFind();
+    const first = !this.find.open;
+    this.find.open = true;
+    this.runFind(forward, first);
+  }
+
+  /** ⌘E。ページで選んでいる字を探す字にする。ページの main world の getSelection は差し替えられうるので、隔てた world で読む。 */
+  async findSelection(): Promise<void> {
+    const wc = this.selectedPage()?.webContents;
+    if (!wc) return;
+    const text = String((await wc.executeJavaScriptInIsolatedWorld(findWorldId, [{ code: 'String(getSelection())' }])) ?? '').trim();
+    if (!text) return;
+    this.find.text = text;
+    this.find.open = true;
+    this.send({ type: 'findText', text });
+    this.runFind(true, true);
+  }
+
+  private closeFind(): void {
+    this.find.open = false;
+    this.find.active = this.find.matches = 0;
+    const page = this.selectedPage();
+    // 見つけた所を選んだまま残し、そのままコピーなどができるようにする。
+    page?.webContents.stopFindInPage('keepSelection');
+    page?.webContents.focus();
+    this.emit();
+  }
+
+  /** 選んでいるページで探す。newSession でなければ、前に見つけた所から次へ移る。 */
+  private runFind(forward: boolean, newSession: boolean): void {
+    const wc = this.selectedPage()?.webContents;
+    if (!wc || !this.find.text) {
+      wc?.stopFindInPage('clearSelection');
+      this.find.active = this.find.matches = 0;
+      this.emit();
+      return;
+    }
+    // Electron の findNext は名前と逆で、true が「新しく探し始める」。
+    wc.findInPage(this.find.text, { forward, findNext: newSession });
+  }
+
   focusAddress(): void {
     this.ui.webContents.focus();
     this.send({ type: 'focusAddress' });
@@ -450,6 +516,7 @@ export class HaneWindow {
       canGoBack: selected?.canGoBack ?? false,
       canGoForward: selected?.canGoForward ?? false,
       passwordFill: this.password.view(),
+      find: { ...this.find },
     };
   }
 
@@ -708,6 +775,12 @@ export class HaneWindow {
       this.hooks.history.recordVisit(url, this.visitSources.get(id) ?? 'other');
       this.visitSources.delete(id);
     });
+    page.webContents.on('found-in-page', (_e, result) => {
+      if (page !== this.shown || !this.find.open) return;
+      this.find.matches = result.matches;
+      this.find.active = result.activeMatchOrdinal;
+      this.emit();
+    });
     // 開けなかったとき、次のリンクの移動を打ったものと数えないように。
     page.webContents.on('did-fail-load', () => this.visitSources.delete(id));
     // 裏で開いたページも、見ないまま置かれていれば眠らせる対象にする。
@@ -791,11 +864,13 @@ export class HaneWindow {
     const page = id !== undefined && content && content.kind !== 'blank' ? this.livePage(id) : undefined;
     if (page === this.shown) return;
     if (this.shown) {
+      if (this.find.open) this.shown.webContents.stopFindInPage('clearSelection');
       this.window.contentView.removeChildView(this.shown.view);
       const shownId = this.pageIdOf(this.shown);
       if (shownId !== undefined) this.lastShown.set(shownId, Date.now());
     }
     this.shown = page;
+    if (this.find.open) this.runFind(true, true);
     if (page) {
       page.view.setBounds(this.pageRect);
       this.window.contentView.addChildView(page.view);

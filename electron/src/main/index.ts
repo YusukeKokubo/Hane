@@ -90,6 +90,7 @@ function createProfile(name: string): void {
 function rebuildMenu(): void {
   installMenu({
     front,
+    windows: () => [...windows],
     profiles: () => profiles.map((p) => ({ name: p.name, open: !!p.window, activate: () => openProfile(p) })),
     newProfile: () => front()?.askProfileName(),
     makeDefaultBrowser: () => {
