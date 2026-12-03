@@ -1,0 +1,223 @@
+// hanectl からの命令を受ける。ソケットに一行の JSON（{ args }）が来て、一つの JSON（{ ok, text }）を返す。
+import { Menu, app, nativeImage, screen, type MenuItem, type WebContents } from 'electron';
+import fs from 'node:fs';
+import net from 'node:net';
+import { resolveAddress } from '../shared/address.ts';
+import { controlSocket, instance } from './instance.ts';
+import type { HaneWindow } from './window.ts';
+
+export interface ControlContext {
+  front(): HaneWindow | undefined;
+  buildTime: string;
+}
+
+type Reply = string | Promise<string>;
+
+export function startControlServer(context: ControlContext): void {
+  fs.rmSync(controlSocket, { force: true });
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    socket.on('data', async (chunk) => {
+      buffer += chunk.toString('utf8');
+      const newline = buffer.indexOf('\n');
+      if (newline < 0) return;
+      const { args } = JSON.parse(buffer.slice(0, newline)) as { args: string[] };
+      let reply: { ok: boolean; text: string };
+      try {
+        reply = { ok: true, text: await run(context, args) };
+      } catch (error) {
+        reply = { ok: false, text: error instanceof Error ? error.message : String(error) };
+      }
+      socket.end(JSON.stringify(reply) + '\n');
+    });
+  });
+  server.listen(controlSocket);
+  app.on('will-quit', () => {
+    server.close();
+    fs.rmSync(controlSocket, { force: true });
+  });
+}
+
+const help = `命令:
+  ui                       窓の様子（実体、pid、作った時刻、組、タブ）
+  tabs                     今の組のタブ（* が選んでいるもの）
+  open <URL か語>          選んでいるタブで開き、読み込み終わるまで待つ
+  new [URL]                タブを足す
+  select <番号>            今の組の n 番目のタブを選ぶ
+  close [番号]             タブを閉じる（省くと選んでいるもの）
+  back | forward | reload  戻る・進む・読み込み直す（読み込み終わるまで待つ）
+  text                     ページの本文
+  eval <JS>                ページで JS を走らせて結果を JSON で返す
+  ui-eval <JS>             窓まわりの画面で JS を走らせる
+  groups                   組の一覧（[ ] が今の組）
+  group <名前>             組を切り替える
+  group-new <名前>         組を作って切り替える
+  menu <項目名>            メニューの項目を押す（例: menu 新しいタブ）
+  screenshot <保存先>      ページを PNG で撮る
+  window-screenshot <保存先>  窓全体（窓まわり＋ページ）を PNG で撮る
+  quit                     終える`;
+
+function run(context: ControlContext, args: string[]): Reply {
+  const [name = 'help', ...rest] = args;
+  const arg = rest.join(' ');
+  if (name === 'help') return help;
+  if (name === 'quit') {
+    setImmediate(() => app.quit());
+    return 'quit';
+  }
+  const w = context.front();
+  if (!w) throw new Error('窓がない');
+  switch (name) {
+    case 'ui':
+      return uiText(w, context.buildTime);
+    case 'tabs':
+      return tabsText(w);
+    case 'open': {
+      const url = resolveAddress(arg);
+      if (!url) throw new Error('開く先がない');
+      return waitLoad(w.open(url).webContents).then(() => tabsText(w));
+    }
+    case 'new': {
+      const url = arg ? resolveAddress(arg) : undefined;
+      const page = w.newTab(url ?? undefined);
+      return (page ? waitLoad(page.webContents) : Promise.resolve()).then(() => tabsText(w));
+    }
+    case 'select': {
+      const tab = w.store.visibleTabs()[Number(arg) - 1];
+      if (!tab) throw new Error(`${arg} 番目のタブはない`);
+      w.select(tab.id);
+      return tabsText(w);
+    }
+    case 'close': {
+      const tab = arg ? w.store.visibleTabs()[Number(arg) - 1] : undefined;
+      if (arg && !tab) throw new Error(`${arg} 番目のタブはない`);
+      w.closeTab(tab?.id);
+      return tabsText(w);
+    }
+    case 'back':
+    case 'forward':
+    case 'reload': {
+      const page = requirePage(w);
+      w.command({ type: name });
+      return waitLoad(page.webContents).then(() => tabsText(w));
+    }
+    case 'text':
+      return requirePage(w).webContents.executeJavaScript('document.body?.innerText ?? ""');
+    case 'eval':
+      return requirePage(w).webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
+    case 'ui-eval':
+      return w.ui.webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
+    case 'groups':
+      return groupsText(w);
+    case 'group': {
+      const group = w.store.groups.find((g) => g.name === arg);
+      if (!group) throw new Error(`組「${arg}」はない`);
+      w.command({ type: 'switchGroup', id: group.id });
+      return uiText(w, context.buildTime);
+    }
+    case 'group-new':
+      if (!arg) throw new Error('組の名前がない');
+      w.command({ type: 'addGroup', name: arg });
+      return uiText(w, context.buildTime);
+    case 'menu': {
+      const item = findMenuItem(Menu.getApplicationMenu()?.items ?? [], arg);
+      if (!item) throw new Error(`メニューに「${arg}」がない`);
+      item.click();
+      return new Promise((resolve) => setTimeout(() => resolve(tabsText(w)), 100));
+    }
+    case 'screenshot':
+      return requirePage(w).webContents.capturePage().then((image) => save(arg, image.toPNG()));
+    case 'window-screenshot':
+      return windowScreenshot(w).then((png) => save(arg, png));
+    default:
+      throw new Error(`知らない命令: ${name}\n${help}`);
+  }
+}
+
+function requirePage(w: HaneWindow) {
+  const page = w.selectedPage();
+  if (!page) throw new Error('選んでいるタブにページがない（まっさらなタブ）');
+  return page;
+}
+
+function waitLoad(wc: WebContents, timeout = 30_000): Promise<void> {
+  return new Promise((resolve) => {
+    // 読み込みが始まる前に呼ばれることがあるので、一拍おいてから見る。
+    setTimeout(() => {
+      if (!wc.isLoading()) return resolve();
+      const timer = setTimeout(resolve, timeout);
+      wc.once('did-stop-loading', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    }, 50);
+  });
+}
+
+function findMenuItem(items: MenuItem[], label: string): MenuItem | undefined {
+  for (const item of items) {
+    if (item.label === label) return item;
+    const found = item.submenu ? findMenuItem(item.submenu.items, label) : undefined;
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function save(file: string, png: Buffer): string {
+  if (!file) throw new Error('保存先がない');
+  fs.writeFileSync(file, png);
+  return file;
+}
+
+function groupsText(w: HaneWindow): string {
+  return w.store.groups.map((g) => (g.id === w.store.currentGroupId ? `[${g.name}]` : g.name)).join(' ');
+}
+
+function uiText(w: HaneWindow, buildTime: string): string {
+  return [`実体: ${instance}`, `pid ${process.pid}、作った時刻 ${buildTime}`, `組: ${groupsText(w)}`, tabsText(w)].join('\n');
+}
+
+function tabsText(w: HaneWindow): string {
+  const state = w.state();
+  const visible = state.tabs.filter((t) => t.groupId === state.currentGroupId);
+  if (visible.length === 0) return '（タブなし）';
+  return visible
+    .map((t, i) => {
+      const mark = t.id === state.selectedId ? '*' : ' ';
+      const kind = t.kind === 'live' ? '' : ` (${t.kind === 'blank' ? 'まっさら' : '眠り'})`;
+      return `${mark}${i + 1}. ${t.title}${kind}${t.url ? `  ${t.url}` : ''}`;
+    })
+    .join('\n');
+}
+
+/** 窓まわりの画面とページを別々に撮り、ページを枠の位置へ重ねる。 */
+async function windowScreenshot(w: HaneWindow): Promise<Buffer> {
+  const scale = screen.getDisplayMatching(w.window.getBounds()).scaleFactor;
+  const [width, height] = w.window.getContentSize().map((n) => Math.round(n * scale)) as [number, number];
+  const canvas = Buffer.alloc(width * height * 4, 0xff);
+  const ui = await w.ui.webContents.capturePage();
+  blit(canvas, width, height, ui.toBitmap({ scaleFactor: scale }), ui.getSize(scale).width, 0, 0);
+  const page = w.selectedPage();
+  if (page) {
+    const shot = await page.webContents.capturePage();
+    const size = shot.getSize(scale);
+    const rect = w.pageRect;
+    blit(canvas, width, height, shot.toBitmap({ scaleFactor: scale }), size.width, Math.round(rect.x * scale), Math.round(rect.y * scale));
+  }
+  return nativeImage.createFromBitmap(canvas, { width, height, scaleFactor: scale }).toPNG();
+}
+
+function blit(dst: Buffer, dstWidth: number, dstHeight: number, src: Buffer, srcWidth: number, x: number, y: number): void {
+  const srcHeight = Math.floor(src.length / 4 / srcWidth);
+  for (let row = 0; row < srcHeight && y + row < dstHeight; row++) {
+    const length = Math.min(srcWidth, dstWidth - x) * 4;
+    if (length <= 0) return;
+    for (let i = 0; i < length; i += 4) {
+      const s = row * srcWidth * 4 + i;
+      const d = ((y + row) * dstWidth + x) * 4 + i;
+      const alpha = src[s + 3]! / 255;
+      for (let c = 0; c < 3; c++) dst[d + c] = Math.round(src[s + c]! * alpha + dst[d + c]! * (1 - alpha));
+      dst[d + 3] = 255;
+    }
+  }
+}

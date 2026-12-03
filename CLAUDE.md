@@ -1,5 +1,7 @@
 # Hane
 
+> Electron 版へ乗り換え中（`electron/`、計画は `electron/PLAN.md`）。`electron/` の下を触るときは `electron/CLAUDE.md` に従い、この文書の Swift 向けの決まり（外部ライブラリを使わない、など）は当てはめない。
+
 個人用の軽量Webブラウザ。macOS 26.7以降で動き、画面は SwiftUI、ページは `WKWebView` で組んである。持ち主は一人で、配布はしない。
 
 ## 守ること
