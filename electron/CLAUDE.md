@@ -44,7 +44,7 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
   - `window.ts`（窓一枚。画面を窓いっぱいに敷き、選んでいるタブのページを画面が知らせた枠 `pageRect` に重ねる。一覧などページに重なるものを出す間は `overlay` で画面を手前に出す。眠らせる・閉じたタブを戻す・右クリックのメニューもここ）、`page.ts`（`WebContentsView` 一つ。大きさを指定した window.open は opener つきの小窓で開く）。
   - `menu.ts`、`downloads.ts`（アプリ全体で一つ）、`adblock/`（`@ghostery/adblocker-electron`。二つ目のセッションで ipc の口が重なるのを index.ts で避けている）、`keynav/`、`password/`（op CLI）、`history/`（履歴の読み書き。プロファイルごと）。
   - `control.ts` と `control/`（hanectl の命令。ページの読み書きは `control/pageCommands.ts`、仕様の文面は `control/help.ts`）。
-- `src/preload` — `ui.ts`（画面に `window.hane` だけを渡す）、`keynav.ts`、`adblock/`（ページのセッションの preload。isolated world）。
+- `src/preload` — `ui.ts`（画面に `window.hane` だけを渡す）、`keynav.ts`、`adblock/`（ページのセッションの preload。isolated world）、`passkey.ts`（パスキーの頼みをすぐ断る。Electron は答えずに待たせ続けるため。いちばん上のフレームだけ）。
 - `src/ui` — 窓まわりの画面（React）。`TabBar.tsx`（ブックマーク・組の切り替え・組の固定・タブ。ドラッグで行き来）、`AddressBar.tsx`、`GroupSwitcher.tsx`（バーに並べた組の名前と、組の一覧）、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`。ページに重なるものは `useOverlay` を使う。
 - `src/hanectl` — 命令を送るだけの CLI。
 - `scripts/` — `bundle.sh`、`package.mjs`。

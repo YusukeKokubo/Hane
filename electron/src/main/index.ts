@@ -43,6 +43,7 @@ function prepareSession(profile: Profile): void {
   enableAdBlock(profile.session);
   keyNav.attach(profile.session);
   downloads.attach(profile.session);
+  profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-passkey.cjs') });
 }
 
 /** プロファイルの窓を開く。開いていれば前に出す。 */
