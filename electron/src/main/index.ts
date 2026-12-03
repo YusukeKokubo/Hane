@@ -1,5 +1,5 @@
 // 入口。実体ごとの置き場を決め、プロファイルを読み、終えたときに開いていた窓を戻し、外部操作の口を開く。
-import { app } from 'electron';
+import { app, powerMonitor } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveAddress } from '../shared/address.ts';
@@ -54,6 +54,7 @@ function openProfile(profile: Profile): HaneWindow {
   const w = new HaneWindow({ profile, downloads }, profile.savedWindow(), {
     save: (data) => profile.saveWindow(data),
     createProfile,
+    history: profile.history.store,
     focused(window) {
       windows.splice(windows.indexOf(window), 1);
       windows.unshift(window);
@@ -116,6 +117,7 @@ app.on('before-quit', () => {
   quitting = true;
   saveProfileList();
   for (const w of windows) w.saveNow();
+  for (const p of profiles) p.history.saveNow();
 });
 app.on('window-all-closed', () => {
   // macOS の作法どおり、窓を全部閉じても終えない。
@@ -138,5 +140,14 @@ void app.whenReady().then(() => {
   for (const url of pendingURLs.splice(0)) openExternal(url);
   const built = JSON.parse(fs.readFileSync(path.join(__dirname, 'build-info.json'), 'utf8')) as { time: string };
   const buildTime = new Date(built.time).toLocaleString('ja-JP');
+  // 席を離れている間は見ていた時間を数えない。知らせを受けて切り替えるだけで、タイマーは使わない。
+  const away = () => {
+    for (const p of profiles) p.history.store.view(undefined);
+  };
+  const back = () => front()?.refreshViewing();
+  powerMonitor.on('lock-screen', away);
+  powerMonitor.on('suspend', away);
+  powerMonitor.on('unlock-screen', back);
+  powerMonitor.on('resume', back);
   startControlServer({ front, buildTime, keyNav });
 });

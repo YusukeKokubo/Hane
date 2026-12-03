@@ -12,8 +12,10 @@ import {
   type WebContents,
 } from 'electron';
 import path from 'node:path';
-import { resolveAddress, searchURL } from '../shared/address.ts';
+import { isSearch, resolveAddress, searchURL } from '../shared/address.ts';
 import type { Bookmark } from '../shared/bookmarks.ts';
+import type { HistoryStore, VisitSource } from '../shared/history.ts';
+import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
 import { TabStore, type TabStoreData } from '../shared/tabs.ts';
 import { instance } from './instance.ts';
@@ -47,6 +49,7 @@ export interface SavedWindow {
 export interface WindowHooks {
   save(data: SavedWindow): void;
   createProfile(name: string): void;
+  history: HistoryStore;
   focused(window: HaneWindow): void;
   closed(window: HaneWindow): void;
 }
@@ -80,6 +83,8 @@ export class HaneWindow {
   /** 生きているページが最後に画面から外れた時刻。眠らせるかを決めるのに使う。 */
   private readonly lastShown = new Map<string, number>();
   private saveTimer: NodeJS.Timeout | undefined;
+  /** 読み込みを頼んだとき、履歴でどこから来た訪問と数えるか。コミットされたときに使って消す。 */
+  private readonly visitSources = new Map<string, VisitSource>();
 
   private readonly session: Session;
   private readonly hooks: WindowHooks;
@@ -124,7 +129,11 @@ export class HaneWindow {
     this.window.contentView.addChildView(this.ui);
     this.layoutUi();
     this.window.on('resize', () => this.layoutUi());
-    this.window.on('focus', () => hooks.focused(this));
+    this.window.on('focus', () => {
+      hooks.focused(this);
+      this.viewingChanged();
+    });
+    this.window.on('blur', () => hooks.history.view(undefined));
     this.window.on('close', () => this.saveNow());
     this.window.on('closed', () => {
       for (const content of this.contents.values()) if (content.kind === 'live') content.page.destroy();
@@ -147,6 +156,27 @@ export class HaneWindow {
       case 'navigate': {
         const url = resolveAddress(command.text);
         if (url) this.open(url);
+        break;
+      }
+      case 'openURL':
+        this.open(command.url, 'other');
+        break;
+      case 'openAll': {
+        const [first, ...rest] = command.urls;
+        const from = this.store.selectedId();
+        // 隣へ順に差し込むので、後ろから開く。
+        for (const url of rest.reverse()) this.newTab(url, { after: from, select: false });
+        if (first) this.open(first, 'other');
+        break;
+      }
+      case 'suggest':
+        this.send({ type: 'suggestions', seq: command.seq, items: this.hooks.history.suggest(command.text) });
+        break;
+      case 'newTabSuggestions': {
+        const now = Date.now();
+        const marks = new Set(this.store.bookmarks.bookmarks.map((b) => b.url));
+        const data = makeNewTab(this.hooks.history.entries.values(), now, -new Date(now).getTimezoneOffset() * 60, (u) => marks.has(u));
+        this.send({ type: 'newTabSuggestions', data });
         break;
       }
       case 'newTab':
@@ -260,6 +290,7 @@ export class HaneWindow {
     if (!opened) return;
     if (opened.created) {
       this.contents.set(opened.pageId, { kind: 'blank' });
+      this.visitSources.set(opened.pageId, 'bookmark');
       void this.livePage(opened.pageId).load(this.store.bookmarks.get(bookmarkId)!.url);
     }
     this.afterSelection();
@@ -280,10 +311,11 @@ export class HaneWindow {
     if (id !== undefined && this.store.groupOf(id) !== undefined) this.pinTab(id, pinned);
   }
 
-  /** 選んでいるタブで開く。タブがなければ足す。 */
-  open(url: string): Page {
+  /** 選んでいるタブで開く。タブがなければ足す。打って開くものは検索結果を除いて「打った」と数える。 */
+  open(url: string, source: VisitSource = isSearch(url) ? 'other' : 'typed'): Page {
     const id = this.store.selectedId();
-    if (id === undefined) return this.newTab(url)!;
+    if (id === undefined) return this.newTab(url, { source })!;
+    this.visitSources.set(id, source);
     const page = this.livePage(id);
     void page.load(url);
     this.showSelected();
@@ -292,9 +324,10 @@ export class HaneWindow {
   }
 
   /** 今の組にタブを足して選ぶ。url を省くとまっさらなタブ。 */
-  newTab(url?: string, options: { after?: string; select?: boolean } = {}): Page | undefined {
+  newTab(url?: string, options: { after?: string; select?: boolean; source?: VisitSource } = {}): Page | undefined {
     const id = newId();
     this.contents.set(id, { kind: 'blank' });
+    if (options.source) this.visitSources.set(id, options.source);
     this.store.add(id, options);
     let page: Page | undefined;
     if (url) {
@@ -315,6 +348,7 @@ export class HaneWindow {
     const created = this.store.activateBarItem(n, newId());
     if (created !== undefined) {
       this.contents.set(created, { kind: 'blank' });
+      this.visitSources.set(created, 'bookmark');
       void this.livePage(created).load(this.store.bookmarkOfPage(created)!.url);
     }
     this.afterSelection();
@@ -516,7 +550,7 @@ export class HaneWindow {
     );
     if (params.linkURL) {
       section([
-        { label: 'リンクを新しいタブで開く', click: () => this.newTab(params.linkURL, { after: id, select: false }) },
+        { label: 'リンクを新しいタブで開く', click: () => this.newTab(params.linkURL, { after: id, select: false, source: 'link' }) },
         { label: 'リンクのアドレスをコピー', click: () => clipboard.writeText(params.linkURL) },
       ]);
     }
@@ -578,13 +612,27 @@ export class HaneWindow {
     if (content?.kind === 'live') return content.page;
     const page = new Page(this.session, {
       onChange: () => {
+        const info = page.info();
+        this.hooks.history.setTitle(info.url, info.title);
         this.learnFavicon(id);
         this.changed();
       },
-      onOpen: (url, disposition) => this.newTab(url, { after: id, select: disposition !== 'background-tab' }),
+      onOpen: (url, disposition) => this.newTab(url, { after: id, select: disposition !== 'background-tab', source: 'link' }),
       onContextMenu: (params) => this.pageMenu(id, page, params),
     });
     this.contents.set(id, { kind: 'live', page });
+    // 眠りから起こす復元の移動は、訪問として数えない。
+    let skipVisit = content?.kind === 'asleep';
+    page.webContents.on('did-navigate', (_e, url) => {
+      if (skipVisit) {
+        skipVisit = false;
+        return;
+      }
+      this.hooks.history.recordVisit(url, this.visitSources.get(id) ?? 'other');
+      this.visitSources.delete(id);
+    });
+    // 開けなかったとき、次のリンクの移動を打ったものと数えないように。
+    page.webContents.on('did-fail-load', () => this.visitSources.delete(id));
     // 裏で開いたページも、見ないまま置かれていれば眠らせる対象にする。
     this.lastShown.set(id, Date.now());
     if (content?.kind === 'asleep') void page.restore(content.entries, content.index);
@@ -636,6 +684,7 @@ export class HaneWindow {
 
   private dropContent(id: string): void {
     this.lastShown.delete(id);
+    this.visitSources.delete(id);
     const content = this.contents.get(id);
     this.contents.delete(id);
     if (content?.kind !== 'live') return;
@@ -685,7 +734,19 @@ export class HaneWindow {
     this.ui.setBounds({ x: 0, y: 0, width: width!, height: height! });
   }
 
+  /** 窓が前にいるあいだ、選んでいるページを「見ているページ」として履歴へ伝える。変わったときにだけ呼ばれる。 */
+  private viewingChanged(): void {
+    if (this.window.isDestroyed() || !this.window.isFocused()) return;
+    this.hooks.history.view(this.selectedPage()?.info().url || undefined);
+  }
+
+  /** 外から（画面のロック解除など）見ているページを数え直させる。 */
+  refreshViewing(): void {
+    this.viewingChanged();
+  }
+
   private changed(): void {
+    this.viewingChanged();
     this.emit();
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.saveNow(), 1000);

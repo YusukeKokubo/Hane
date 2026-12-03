@@ -8,6 +8,7 @@ import { convertSwift } from '../shared/swiftImport.ts';
 import { TabStore } from '../shared/tabs.ts';
 import { instance, instanceDir } from './instance.ts';
 import { readJSON, writeJSON } from './storage.ts';
+import { HistoryFile } from './history/index.ts';
 import type { HaneWindow, SavedWindow } from './window.ts';
 
 export interface ProfileInfo {
@@ -30,6 +31,7 @@ export class Profile {
   readonly dir: string;
   readonly session: Session;
   readonly bookmarks: BookmarkStore;
+  readonly history: HistoryFile;
   window: HaneWindow | undefined;
   /** 窓を一度も保存していないとき、Swift 版から引き継いだ組。 */
   private readonly importedWindow: SavedWindow | undefined;
@@ -39,6 +41,7 @@ export class Profile {
     this.name = info.name;
     this.dir = path.join(instanceDir, 'profiles', info.id);
     this.session = electronSession.fromPartition(info.id === 'default' ? 'persist:default' : `persist:profile-${info.id}`);
+    this.history = new HistoryFile(this.dir, info.swiftDir);
     const saved = readJSON<{ bookmarks: Bookmark[] }>(this.file('bookmarks.json'));
     if (saved) {
       this.bookmarks = new BookmarkStore(saved.bookmarks);
