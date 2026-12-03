@@ -3,6 +3,7 @@ import { Menu, app, nativeImage, screen, type MenuItem, type WebContents } from 
 import fs from 'node:fs';
 import net from 'node:net';
 import { resolveAddress } from '../shared/address.ts';
+import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, instance } from './instance.ts';
 import { hoistTab } from './control/args.ts';
@@ -54,8 +55,8 @@ const help = `命令:
   close [番号]             タブを閉じる（省くと選んでいるもの）
   back | forward | reload  戻る・進む・読み込み直す（読み込み終わるまで待つ）
   ui-eval <JS>             窓まわりの画面で JS を走らせる
-  groups                   組の一覧（[ ] が今の組）
-  group <名前>             組を切り替える
+  groups                   組の一覧（[ ] が今の組、^ がバーに並べている組）
+  group <名前>             組を切り替える（「グループなし」で組に入っていないタブ）
   group-new <名前>         組を作って切り替える
   menu <項目名>            メニューの項目を押す（例: menu 新しいタブ）
   screenshot <保存先>      ページを PNG で撮る
@@ -126,14 +127,14 @@ function run(context: ControlContext, args: string[]): Reply {
     case 'groups':
       return groupsText(w);
     case 'group': {
-      const group = w.store.groups.find((g) => g.name === arg);
-      if (!group) throw new Error(`組「${arg}」はない`);
-      w.command({ type: 'switchGroup', id: group.id });
+      const id = arg === UNGROUPED_NAME ? UNGROUPED : w.store.groups.find((g) => g.name === arg)?.id;
+      if (id === undefined) throw new Error(`組「${arg}」はない`);
+      w.command({ type: 'switchGroup', id });
       return uiText(w, context.buildTime);
     }
     case 'group-new':
       if (!arg) throw new Error('組の名前がない');
-      w.command({ type: 'addGroup', name: arg });
+      w.command({ type: 'createGroup', name: arg });
       return uiText(w, context.buildTime);
     case 'menu': {
       const item = findMenuItem(Menu.getApplicationMenu()?.items ?? [], arg);
@@ -188,8 +189,15 @@ function save(file: string, png: Buffer): string {
   return file;
 }
 
+const UNGROUPED_NAME = 'グループなし';
+
 function groupsText(w: HaneWindow): string {
-  return w.store.groups.map((g) => (g.id === w.store.currentGroupId ? `[${g.name}]` : g.name)).join(' ');
+  return [{ id: UNGROUPED, name: UNGROUPED_NAME, showsInBar: false }, ...w.store.groups]
+    .map((g) => {
+      const name = `${g.showsInBar ? '^' : ''}${g.name}`;
+      return g.id === w.store.currentGroupId ? `[${name}]` : name;
+    })
+    .join(' ');
 }
 
 function uiText(w: HaneWindow, buildTime: string): string {

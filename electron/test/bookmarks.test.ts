@@ -24,9 +24,10 @@ test('組の固定とどの組でも並ぶものの間で動かす', () => {
   assert.equal(s.get('x')!.groupId, undefined);
 });
 
-test('消えた組の固定は、どの組でも並ぶものに戻す', () => {
+test('解いた組の固定は、グループなしの固定にする', () => {
   const s = new BookmarkStore([b('a'), b('x', 'dev'), b('y', 'ops')]);
   s.ungroup(new Set(['dev']));
-  assert.deepEqual(ids(s), ['a', 'x']);
+  assert.deepEqual(ids(s), ['a']);
+  assert.deepEqual(ids(s, ''), ['x']);
   assert.deepEqual(ids(s, 'ops'), ['y']);
 });

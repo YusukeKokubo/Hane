@@ -2,14 +2,20 @@
 //
 // ページは二つの置き場に分かれる。普通のタブ（tabs）と、ブックマークからその場で開いたページ（bookmarkPages）。
 // 後者はブックマークに結びつき、閉じてもブックマークは残る。開いていないブックマークはページを持たない。
-// 普通のタブは全部の組を通した一列に並べ、バーには今の組のものだけを出す。
+// 普通のタブは全部の組を通した一列に並べ、バーには今の組のものだけを出す。組に入っていないタブ（グループなし）は
+// UNGROUPED の置き場に入る。groups には入らないが、組と同じく出したり固定を持ったりできる。
 // ブックマークは、どの組でも並ぶものと、その組を出しているときだけ並ぶ組の固定がある（BookmarkStore）。
 // 選択は組ごとに覚え、今の組で見えているページ（その組の普通のタブか、その組で並ぶブックマークのページ）だけを指す。
 import { BookmarkStore, type Bookmark } from './bookmarks.ts';
 
+/** 組に入っていないタブの置き場。ブックマークの groupId がこれなら、グループなしの固定。 */
+export const UNGROUPED = '';
+
 export interface Group {
   id: string;
   name: string;
+  /** 名前をバーに並べて一押しで移れるようにするか。並べない組は切り替えの一覧から選ぶ。 */
+  showsInBar: boolean;
 }
 
 export interface TabEntry {
@@ -36,17 +42,17 @@ export class TabStore {
 
   constructor(data: TabStoreData, bookmarks = new BookmarkStore()) {
     this.bookmarks = bookmarks;
-    this.groups = data.groups.map((g) => ({ ...g }));
+    data = withoutStandInGroup(data, bookmarks);
+    this.groups = data.groups.map((g) => ({ ...g, showsInBar: g.showsInBar ?? false }));
     this.tabs = data.tabs.filter((t) => this.hasGroup(t.groupId)).map((t) => ({ ...t }));
-    this.currentGroupId = this.hasGroup(data.currentGroupId) ? data.currentGroupId : data.groups[0]!.id;
+    this.currentGroupId = this.hasGroup(data.currentGroupId) ? data.currentGroupId : UNGROUPED;
     this.bookmarkPages = new Map(Object.entries(data.bookmarkPages ?? {}).filter(([b]) => bookmarks.get(b)));
     this.selectedByGroup = new Map(Object.entries(data.selectedByGroup));
     this.repairSelection();
   }
 
-  static empty(newId: () => string, groupName = 'general', bookmarks?: BookmarkStore): TabStore {
-    const id = newId();
-    return new TabStore({ groups: [{ id, name: groupName }], tabs: [], currentGroupId: id, selectedByGroup: {} }, bookmarks);
+  static empty(bookmarks?: BookmarkStore): TabStore {
+    return new TabStore({ groups: [], tabs: [], currentGroupId: UNGROUPED, selectedByGroup: {} }, bookmarks);
   }
 
   toJSON(): TabStoreData {
@@ -73,6 +79,15 @@ export class TabStore {
 
   selectedId(): string | undefined {
     return this.selectedByGroup.get(this.currentGroupId);
+  }
+
+  get currentGroup(): Group | undefined {
+    return this.groups.find((g) => g.id === this.currentGroupId);
+  }
+
+  /** その置き場の普通のタブ。 */
+  tabsIn(groupId: string): TabEntry[] {
+    return this.tabs.filter((t) => t.groupId === groupId);
   }
 
   groupOf(tabId: string): string | undefined {
@@ -258,9 +273,11 @@ export class TabStore {
 
   // MARK: 組
 
-  addGroup(id: string, name: string): void {
-    this.groups.push({ id, name });
-    this.currentGroupId = id;
+  /** 組を作って出す。moving に普通のタブを渡せば、そのタブを連れて移る。 */
+  addGroup(id: string, name: string, moving?: string): void {
+    this.groups.push({ id, name, showsInBar: false });
+    if (moving !== undefined && this.groupOf(moving) !== undefined) this.moveToGroup(moving, id, true);
+    else this.switchGroup(id);
   }
 
   renameGroup(id: string, name: string): void {
@@ -268,27 +285,68 @@ export class TabStore {
     if (group) group.name = name;
   }
 
+  /** 組を出す（UNGROUPED はグループなし）。選択はその組で前に選んでいたもの。 */
   switchGroup(id: string): void {
     if (this.hasGroup(id)) this.currentGroupId = id;
   }
 
-  /** 組を消す。中のタブの id を返す（ページを閉じるのは呼ぶ側）。組の固定はどの組でも並ぶものに戻す。最後の一つは消さない。 */
-  removeGroup(id: string): string[] {
-    if (this.groups.length <= 1) return [];
-    const closed = this.tabs.filter((t) => t.groupId === id).map((t) => t.id);
-    this.tabs = this.tabs.filter((t) => t.groupId !== id);
-    this.groups = this.groups.filter((g) => g.id !== id);
-    this.selectedByGroup.delete(id);
-    this.bookmarks.ungroup(new Set([id]));
-    if (this.currentGroupId === id) this.currentGroupId = this.groups[0]!.id;
+  /**
+   * 普通のタブをほかの置き場の末尾へ移す。following なら移った先を出してそのタブを選ぶ。
+   * ついて行かずに今の組で選んでいたタブを移したなら、閉じたときと同じく隣を選ぶ。
+   */
+  moveToGroup(tabId: string, groupId: string, following = false): void {
+    const entry = this.tabs.find((t) => t.id === tabId);
+    if (!entry || entry.groupId === groupId || !this.hasGroup(groupId)) return;
+    const source = entry.groupId;
+    const siblings = this.tabsIn(source);
+    const position = siblings.indexOf(entry);
+    this.tabs = [...this.tabs.filter((t) => t !== entry), { id: tabId, groupId }];
+    if (following) {
+      this.currentGroupId = groupId;
+      this.selectedByGroup.set(groupId, tabId);
+    } else if (this.selectedByGroup.get(source) === tabId) {
+      const next = siblings[position + 1] ?? siblings[position - 1];
+      if (next) this.selectedByGroup.set(source, next.id);
+      else this.selectedByGroup.delete(source);
+    }
     this.repairSelection();
-    return closed;
+  }
+
+  /** 組の並びを変える。before の組の前へ、省くと末尾へ。バーに並べた名前もこの順に出る。 */
+  moveGroup(id: string, before?: string): void {
+    const group = this.groups.find((g) => g.id === id);
+    if (!group || id === before) return;
+    const others = this.groups.filter((g) => g !== group);
+    const at = before === undefined ? -1 : others.findIndex((g) => g.id === before);
+    others.splice(at < 0 ? others.length : at, 0, group);
+    this.groups = others;
+  }
+
+  setShowsInBar(id: string, shows: boolean): void {
+    const group = this.groups.find((g) => g.id === id);
+    if (group) group.showsInBar = shows;
+  }
+
+  /** 組を解く。中のタブは閉じずにグループなしの後ろへ移し、組の固定もグループなしの固定にする。出していた組ならグループなしを出す。 */
+  removeGroup(id: string): void {
+    if (!this.groups.some((g) => g.id === id)) return;
+    const moved = this.tabsIn(id);
+    this.tabs = [...this.tabs.filter((t) => t.groupId !== id), ...moved.map((t) => ({ id: t.id, groupId: UNGROUPED }))];
+    this.groups = this.groups.filter((g) => g.id !== id);
+    this.bookmarks.ungroup(new Set([id]));
+    const selected = this.selectedByGroup.get(id);
+    this.selectedByGroup.delete(id);
+    if (this.currentGroupId === id) {
+      this.currentGroupId = UNGROUPED;
+      if (selected !== undefined) this.selectedByGroup.set(UNGROUPED, selected);
+    }
+    this.repairSelection();
   }
 
   // MARK: 内側
 
   private hasGroup(id: string): boolean {
-    return this.groups.some((g) => g.id === id);
+    return id === UNGROUPED || this.groups.some((g) => g.id === id);
   }
 
   /** ページがその組で見えているか。その組の普通のタブか、その組で並ぶブックマークのページ。 */
@@ -307,4 +365,22 @@ export class TabStore {
       else this.selectedByGroup.delete(groupId);
     }
   }
+}
+
+/**
+ * 組がなかった頃の版は、組に入っていないタブの代わりに「general」という組を一つ作っていた。
+ * その形で保存されたもの（組が一つだけで、バーに出すかの印がない）は、グループなしへ戻す。
+ */
+function withoutStandInGroup(data: TabStoreData, bookmarks: BookmarkStore): TabStoreData {
+  const only: { id: string; name: string; showsInBar?: boolean } | undefined = data.groups[0];
+  if (!only || data.groups.length > 1 || only.showsInBar !== undefined || only.name !== 'general') return data;
+  const key = (id: string) => (id === only.id ? UNGROUPED : id);
+  for (const b of bookmarks.bookmarks) if (b.groupId === only.id) b.groupId = UNGROUPED;
+  return {
+    ...data,
+    groups: [],
+    tabs: data.tabs.map((t) => ({ ...t, groupId: key(t.groupId) })),
+    currentGroupId: key(data.currentGroupId),
+    selectedByGroup: Object.fromEntries(Object.entries(data.selectedByGroup).map(([g, p]) => [key(g), p])),
+  };
 }

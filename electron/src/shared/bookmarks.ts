@@ -1,4 +1,4 @@
-// ブックマークの並び。どの組でも並ぶもの（groupId なし）と、組ごとの固定（groupId あり）を一列で持つ。
+// ブックマークの並び。どの組でも並ぶもの（groupId なし）と、組ごとの固定（groupId あり。'' はグループなしの固定）を一列で持つ。
 // プロファイルに一つで、窓のタブの並び（TabStore）とは別に保存する。
 export interface Bookmark {
   id: string;
@@ -49,9 +49,9 @@ export class BookmarkStore {
     this.insert(bookmark, before);
   }
 
-  /** 消えた組の固定は、どの組でも並ぶものにする（ブックマークは消さない）。 */
+  /** 解いた組の固定は、グループなし（''）の固定にする（ブックマークは消さない）。 */
   ungroup(groupIds: Set<string>): void {
-    for (const b of this.bookmarks) if (b.groupId !== undefined && groupIds.has(b.groupId)) delete b.groupId;
+    for (const b of this.bookmarks) if (b.groupId !== undefined && groupIds.has(b.groupId)) b.groupId = '';
   }
 
   private insert(bookmark: Bookmark, before?: string): void {

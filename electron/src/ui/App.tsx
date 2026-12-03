@@ -3,10 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Suggestion } from '../shared/history.ts';
 import type { NewTabData } from '../shared/historyNewTab.ts';
-import type { UiState } from '../shared/protocol.ts';
+import type { GroupNaming, UiState } from '../shared/protocol.ts';
 import { AddressBar } from './AddressBar.tsx';
 import { BookmarkEditor } from './BookmarkEditor.tsx';
 import { DownloadsButton } from './Downloads.tsx';
+import { GroupNamer } from './GroupNamer.tsx';
 import { ProfileNamer } from './ProfileNamer.tsx';
 import { NewTabView } from './NewTabView.tsx';
 import { TabBar } from './TabBar.tsx';
@@ -19,6 +20,7 @@ export function App() {
   const [addressFocus, setAddressFocus] = useState(0);
   const [editing, setEditing] = useState<string>();
   const [namingProfile, setNamingProfile] = useState(false);
+  const [namingGroup, setNamingGroup] = useState<GroupNaming>();
   const [suggestions, setSuggestions] = useState<{ seq: number; items: Suggestion[] }>();
   const [newTab, setNewTab] = useState<NewTabData>();
 
@@ -28,6 +30,7 @@ export function App() {
       else if (event.type === 'focusAddress') setAddressFocus((n) => n + 1);
       else if (event.type === 'editBookmark') setEditing(event.id);
       else if (event.type === 'askProfileName') setNamingProfile(true);
+      else if (event.type === 'askGroupName') setNamingGroup(event.naming);
       else if (event.type === 'suggestions') setSuggestions({ seq: event.seq, items: event.items });
       else if (event.type === 'newTabSuggestions') setNewTab(event.data);
     });
@@ -40,7 +43,7 @@ export function App() {
 
   return (
     <div className="window">
-      <TabBar state={state} />
+      <TabBar state={state} askName={setNamingGroup} />
       <div className="toolbar">
         <button disabled={!state.canGoBack} title="戻る (⌘[)" onClick={() => send({ type: 'back' })}>
           ‹
@@ -59,11 +62,11 @@ export function App() {
         )}
         <AddressBar url={selected?.url ?? ''} tabId={selected?.id} focusRequest={addressFocus} suggestions={suggestions} />
         <DownloadsButton downloads={state.downloads} />
-        {state.profile !== 'default' && <span className="profile-badge" title="プロファイル">{state.profile}</span>}
         <PasswordFillButton fill={state.passwordFill} enabled={!!selected && selected.kind !== 'blank'} />
       </div>
       <PageSlot blank={!selected || selected.kind === 'blank'} tabId={selected?.id} newTab={newTab} />
       {namingProfile && <ProfileNamer onClose={() => setNamingProfile(false)} />}
+      {namingGroup && <GroupNamer naming={namingGroup} onClose={() => setNamingGroup(undefined)} />}
       {editingBookmark && <BookmarkEditor bookmark={editingBookmark} onClose={() => setEditing(undefined)} />}
     </div>
   );

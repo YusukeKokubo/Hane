@@ -23,8 +23,13 @@ export interface BookmarkView {
   favicon?: string;
   /** そこから開いているページ。開いていなければなし。 */
   pageId?: string;
+  /** 開いているページがブックマークのアドレスから離れていれば、そのページの題名。 */
+  away?: string;
   loading: boolean;
 }
+
+/** 組の名前を尋ねる用件。作るときは、moving のタブを連れて移る。 */
+export type GroupNaming = { kind: 'create'; moving?: string; tabTitle?: string } | { kind: 'rename'; id: string; name: string };
 
 /** 1Password で入れる操作の様子。候補が複数あるときは一覧を出し、入れられなかったときは理由を出す。 */
 export type PasswordFillView =
@@ -49,6 +54,7 @@ export interface UiState {
   /** アプリ全体のダウンロード。新しいものが先。 */
   downloads: DownloadView[];
   groups: Group[];
+  /** 今出している組。'' はグループなし。 */
   currentGroupId: string;
   tabs: TabView[];
   /** 今の組でバーに並べるブックマーク。shared はどの組でも並ぶもの、pinned は今の組の固定。 */
@@ -95,9 +101,13 @@ export type UiCommand =
   | { type: 'reload' }
   | { type: 'stop' }
   | { type: 'switchGroup'; id: string }
-  | { type: 'addGroup'; name: string }
+  /** 組を作って出す。moving のタブがあれば連れて移る。 */
+  | { type: 'createGroup'; name: string; moving?: string }
   | { type: 'renameGroup'; id: string; name: string }
   | { type: 'removeGroup'; id: string }
+  | { type: 'moveGroup'; id: string; before?: string }
+  | { type: 'setShowsInBar'; id: string; shows: boolean }
+  | { type: 'groupMenu'; id: string }
   /** ページを置く枠。画面の配置を決めるのは ui なので、ui が測って知らせる。 */
   | { type: 'pageRect'; rect: Rect }
   /** 画面がページの上に重なるもの（一覧やポップオーバー）を出している間は、ui をページより手前に出す。 */
@@ -123,6 +133,8 @@ export type UiEvent =
   | { type: 'askProfileName' }
   /** ブックマークの編集欄を開く。 */
   | { type: 'editBookmark'; id: string }
+  /** 組の名前を打つ欄を出す（右クリックのメニューから頼まれたとき）。 */
+  | { type: 'askGroupName'; naming: GroupNaming }
   | { type: 'suggestions'; seq: number; items: Suggestion[] }
   | { type: 'newTabSuggestions'; data: NewTabData };
 

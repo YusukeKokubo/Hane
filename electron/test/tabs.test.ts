@@ -1,12 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TabStore } from '../src/shared/tabs.ts';
+import { TabStore, UNGROUPED } from '../src/shared/tabs.ts';
 
-function store() {
-  let n = 0;
-  const s = TabStore.empty(() => `g${n++}`);
-  return s;
-}
+const store = () => TabStore.empty();
 const ids = (s: TabStore) => s.visibleTabs().map((t) => t.id);
 
 test('足したタブは今の組の末尾に並び、選ばれる', () => {
@@ -38,7 +34,7 @@ test('組を切り替えるとバーにはその組のタブだけが並び、�
   s.addGroup('dev', 'Dev');
   assert.deepEqual(ids(s), []);
   s.add('x');
-  s.switchGroup('g0');
+  s.switchGroup(UNGROUPED);
   assert.deepEqual(ids(s), ['a', 'b']);
   assert.equal(s.selectedId(), 'a');
   s.select('x');
@@ -63,14 +59,71 @@ test('書き出して読み戻しても同じ並びと選択になる', () => {
   assert.deepEqual(back.toJSON(), s.toJSON());
 });
 
-test('組を消すと中のタブを返し、ほかの組へ移る。最後の組は消さない', () => {
+test('組を解くと中のタブはグループなしの後ろへ移り、選んでいたタブのままグループなしを出す', () => {
   const s = store();
   s.add('a');
   s.addGroup('dev', 'Dev');
   s.add('x');
-  assert.deepEqual(s.removeGroup('dev'), ['x']);
-  assert.equal(s.currentGroupId, 'g0');
-  assert.deepEqual(s.removeGroup('g0'), []);
+  s.add('y');
+  s.select('x');
+  s.removeGroup('dev');
+  assert.equal(s.currentGroupId, UNGROUPED);
+  assert.deepEqual(ids(s), ['a', 'x', 'y']);
+  assert.equal(s.selectedId(), 'x');
+  assert.equal(s.groups.length, 0);
+});
+
+test('タブを連れて組を作ると、その組を出してタブを選び、元の組では最後のタブを選ぶ', () => {
+  const s = store();
+  ['a', 'b', 'c'].forEach((id) => s.add(id));
+  s.select('b');
+  s.addGroup('dev', 'Dev', 'b');
+  assert.equal(s.currentGroupId, 'dev');
+  assert.deepEqual(ids(s), ['b']);
+  assert.equal(s.selectedId(), 'b');
+  s.switchGroup(UNGROUPED);
+  assert.deepEqual(ids(s), ['a', 'c']);
+  assert.equal(s.selectedId(), 'c');
+});
+
+test('ついて行かずにタブをほかの組へ移すと、今の組では隣を選ぶ', () => {
+  const s = store();
+  s.addGroup('dev', 'Dev');
+  s.switchGroup(UNGROUPED);
+  ['a', 'b', 'c'].forEach((id) => s.add(id));
+  s.select('b');
+  s.moveToGroup('b', 'dev');
+  assert.equal(s.currentGroupId, UNGROUPED);
+  assert.deepEqual(ids(s), ['a', 'c']);
+  assert.equal(s.selectedId(), 'c');
+  assert.deepEqual(s.tabsIn('dev').map((t) => t.id), ['b']);
+});
+
+test('組を並べ替え、バーに出すかを切り替える', () => {
+  const s = store();
+  s.addGroup('a', 'A');
+  s.addGroup('b', 'B');
+  s.addGroup('c', 'C');
+  s.moveGroup('c', 'a');
+  assert.deepEqual(s.groups.map((g) => g.id), ['c', 'a', 'b']);
+  s.moveGroup('c');
+  assert.deepEqual(s.groups.map((g) => g.id), ['a', 'b', 'c']);
+  assert.equal(s.groups[0]!.showsInBar, false);
+  s.setShowsInBar('a', true);
+  assert.equal(s.groups[0]!.showsInBar, true);
+});
+
+test('組がなかった頃の「general」一つだけの保存は、グループなしへ戻す', () => {
+  const bookmarks = new BookmarkStore([{ id: 'pin', title: 'p', url: 'https://p.example/', groupId: 'gen' }]);
+  const s = new TabStore(
+    { groups: [{ id: 'gen', name: 'general' }] as never, tabs: [{ id: 'a', groupId: 'gen' }], currentGroupId: 'gen', selectedByGroup: { gen: 'a' } },
+    bookmarks,
+  );
+  assert.equal(s.groups.length, 0);
+  assert.equal(s.currentGroupId, UNGROUPED);
+  assert.deepEqual(ids(s), ['a']);
+  assert.equal(s.selectedId(), 'a');
+  assert.equal(bookmarks.get('pin')!.groupId, UNGROUPED);
 });
 
 test('次・前のタブへ回り込んで移る', () => {
@@ -85,14 +138,13 @@ test('次・前のタブへ回り込んで移る', () => {
 import { BookmarkStore } from '../src/shared/bookmarks.ts';
 
 function withBookmarks() {
-  let n = 0;
   const bookmarks = new BookmarkStore([
     { id: 'shared', title: 's', url: 'https://s.example/' },
   ]);
-  const s = TabStore.empty(() => `g${n++}`, 'general', bookmarks);
+  const s = TabStore.empty(bookmarks);
   s.addGroup('dev', 'Dev');
   bookmarks.add({ id: 'pin', title: 'p', url: 'https://p.example/', groupId: 'dev' });
-  s.switchGroup('g0');
+  s.switchGroup(UNGROUPED);
   return s;
 }
 
@@ -148,14 +200,14 @@ test('選んでいる組の固定をほかの組へ動かすと、選択は普�
   s.switchGroup('dev');
   s.add('d');
   s.openBookmark('pin', 'p1');
-  s.moveBookmark('pin', 'g0');
+  s.moveBookmark('pin', UNGROUPED);
   assert.equal(s.selectedId(), 'd');
 });
 
-test('組を消すと、その組の固定はどの組でも並ぶものになる', () => {
+test('組を解くと、その組の固定はグループなしの固定になる', () => {
   const s = withBookmarks();
   s.removeGroup('dev');
-  assert.deepEqual(s.visibleBookmarks().shared.map((b) => b.id), ['shared', 'pin']);
+  assert.deepEqual(s.visibleBookmarks(), { shared: [s.bookmarks.get('shared')], pinned: [s.bookmarks.get('pin')] });
 });
 
 test('前後への移動とバーの番号は、開いているブックマークも含めて見える順で数える', () => {
@@ -179,8 +231,8 @@ test('閉じたタブは元の組の元の位置へ戻り、選ばれる', () =>
   s.add('a');
   s.add('b');
   s.switchGroup('dev');
-  s.restoreTab('x', 'g0', 1);
-  assert.equal(s.currentGroupId, 'g0');
+  s.restoreTab('x', UNGROUPED, 1);
+  assert.equal(s.currentGroupId, UNGROUPED);
   assert.deepEqual(s.visibleTabs().map((t) => t.id), ['a', 'x', 'b']);
   assert.equal(s.selectedId(), 'x');
   s.restoreTab('y', 'gone', 9);

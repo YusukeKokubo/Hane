@@ -4,6 +4,7 @@ import {
   BaseWindow,
   Menu,
   clipboard,
+  nativeTheme,
   type ContextMenuParams,
   WebContentsView,
   type MenuItemConstructorOptions,
@@ -17,7 +18,7 @@ import type { Bookmark } from '../shared/bookmarks.ts';
 import type { HistoryStore, VisitSource } from '../shared/history.ts';
 import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
-import { TabStore, type TabStoreData } from '../shared/tabs.ts';
+import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
 import { instance } from './instance.ts';
 import type { Downloads } from './downloads.ts';
 import { Page } from './page.ts';
@@ -98,7 +99,7 @@ export class HaneWindow {
     this.session = context.profile.session;
     this.hooks = hooks;
     const bookmarks = context.profile.bookmarks;
-    this.store = saved ? new TabStore(saved.store, bookmarks) : TabStore.empty(newId, 'general', bookmarks);
+    this.store = saved ? new TabStore(saved.store, bookmarks) : TabStore.empty(bookmarks);
     for (const id of this.store.allPageIds()) {
       const tab = saved?.tabs[id];
       this.contents.set(id, tab && tab.entries.length > 0 ? { kind: 'asleep', ...tab } : { kind: 'blank' });
@@ -115,7 +116,8 @@ export class HaneWindow {
       minHeight: 320,
       titleBarStyle: 'hiddenInset',
       trafficLightPosition: { x: 12, y: 12 },
-      backgroundColor: '#ffffff',
+      // 画面が描けるまでの地。画面の地（ui.css の --toolbar）と同じ色にして、開いた瞬間に白く光らないようにする。
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f1f' : '#ffffff',
       show: false,
     });
     this.ui = new WebContentsView({
@@ -201,10 +203,20 @@ export class HaneWindow {
       case 'pinTab':
         this.pinTab(command.id, command.pinned, command.before);
         break;
-      case 'unpinBookmark':
-        this.store.removeBookmark(command.id, command.before);
+      case 'unpinBookmark': {
+        // 開いていないブックマークをタブの並びへ運んだときも、そのアドレスのタブを裏で開いて残す。
+        const url = this.store.bookmarks.get(command.id)?.url;
+        if (this.store.removeBookmark(command.id, command.before) === undefined && url) {
+          const id = newId();
+          this.contents.set(id, { kind: 'blank' });
+          this.visitSources.set(id, 'bookmark');
+          this.store.add(id, { select: false });
+          this.command({ type: 'move', id, before: command.before });
+          void this.livePage(id).load(url);
+        }
         this.bookmarksChanged();
         break;
+      }
       case 'moveBookmark':
         this.store.moveBookmark(command.id, command.pinned ? this.store.currentGroupId : undefined, command.before);
         this.bookmarksChanged();
@@ -250,19 +262,36 @@ export class HaneWindow {
         break;
       case 'switchGroup':
         this.store.switchGroup(command.id);
-        this.afterSelection();
+        this.afterGroupChange();
         break;
-      case 'addGroup':
-        this.store.addGroup(newId(), command.name);
-        this.afterSelection();
+      case 'createGroup': {
+        const name = command.name.trim();
+        if (!name) break;
+        this.store.addGroup(newId(), name, command.moving);
+        this.afterGroupChange();
         break;
-      case 'renameGroup':
-        this.store.renameGroup(command.id, command.name);
+      }
+      case 'renameGroup': {
+        const name = command.name.trim();
+        if (name) this.store.renameGroup(command.id, name);
         this.changed();
         break;
+      }
       case 'removeGroup':
-        for (const id of this.store.removeGroup(command.id)) this.dropContent(id);
-        this.afterSelection();
+        this.store.removeGroup(command.id);
+        this.profile.saveBookmarks();
+        this.afterGroupChange();
+        break;
+      case 'moveGroup':
+        this.store.moveGroup(command.id, command.before);
+        this.changed();
+        break;
+      case 'setShowsInBar':
+        this.store.setShowsInBar(command.id, command.shows);
+        this.changed();
+        break;
+      case 'groupMenu':
+        this.groupMenu(command.id);
         break;
       case 'pageRect':
         this.pageRect = command.rect;
@@ -467,7 +496,8 @@ export class HaneWindow {
     const pageId = this.store.pageOfBookmark(bookmark.id);
     const content = pageId === undefined ? undefined : this.contents.get(pageId);
     const info = content?.kind === 'live' ? content.page.info() : undefined;
-    return { ...bookmark, favicon: bookmark.favicon ?? info?.favicon, pageId, loading: info?.loading ?? false };
+    const away = info && !sameDestination(info.url, bookmark.url) ? info.title || info.url : undefined;
+    return { ...bookmark, favicon: bookmark.favicon ?? info?.favicon, pageId, away, loading: info?.loading ?? false };
   }
 
   /** ブックマークのページが、ブックマークと同じオリジンでアイコンを示したら覚える（開いていないときにも出すため）。 */
@@ -490,11 +520,48 @@ export class HaneWindow {
   }
 
   private tabMenu(id: string): void {
+    const tab = this.tabView(id, this.store.currentGroupId);
+    const canPin = tab.url !== '';
+    const others = this.store.groups.filter((g) => g.id !== this.store.currentGroupId);
     this.popup([
-      { label: 'ブックマークにする', click: () => this.pinTab(id, false) },
-      { label: 'この組に固定', click: () => this.pinTab(id, true) },
+      // 組を作っていなければ固定の置き場を分ける意味がないので、一つだけ出す。
+      ...(this.store.groups.length === 0
+        ? [{ label: 'タブを固定', enabled: canPin, click: () => this.pinTab(id, false) }]
+        : [
+            { label: 'このグループに固定', enabled: canPin, click: () => this.pinTab(id, true) },
+            { label: 'すべてのグループに固定', enabled: canPin, click: () => this.pinTab(id, false) },
+          ]),
+      {
+        label: 'グループへ移す',
+        submenu: [
+          ...(this.store.currentGroupId !== UNGROUPED
+            ? ([
+                { label: 'グループから外す', click: () => this.moveToGroup(id, UNGROUPED) },
+                { type: 'separator' },
+              ] satisfies MenuItemConstructorOptions[])
+            : []),
+          ...others.map((g) => ({ label: g.name, click: () => this.moveToGroup(id, g.id) })),
+          ...(others.length > 0 ? ([{ type: 'separator' }] satisfies MenuItemConstructorOptions[]) : []),
+          {
+            label: '新しいグループへ移す…',
+            click: () => this.send({ type: 'askGroupName', naming: { kind: 'create', moving: id, tabTitle: tab.title } }),
+          },
+        ],
+      },
       { type: 'separator' },
       { label: 'タブを閉じる', click: () => this.closeTab(id) },
+    ]);
+  }
+
+  /** バーに並べた組の名前の右クリック。 */
+  private groupMenu(id: string): void {
+    const group = this.store.groups.find((g) => g.id === id);
+    if (!group) return;
+    this.popup([
+      { label: group.showsInBar ? 'バーから外す' : 'バーに出す', click: () => this.command({ type: 'setShowsInBar', id, shows: !group.showsInBar }) },
+      { label: '名前を変える…', click: () => this.send({ type: 'askGroupName', naming: { kind: 'rename', id, name: group.name } }) },
+      { type: 'separator' },
+      { label: 'グループを解く（タブはグループなしへ）', click: () => this.command({ type: 'removeGroup', id }) },
     ]);
   }
 
@@ -503,37 +570,47 @@ export class HaneWindow {
     if (!bookmark) return;
     const pageId = this.store.pageOfBookmark(id);
     const page = pageId === undefined ? undefined : this.pageOf(pageId);
+    const away = this.bookmarkView(bookmark).away !== undefined;
+    let host = bookmark.title;
+    try {
+      host = new URL(bookmark.url).host || host;
+    } catch {}
     this.popup([
-      { label: '編集…', click: () => this.send({ type: 'editBookmark', id }) },
-      ...(pageId !== undefined
-        ? ([
-            { label: 'ブックマークのアドレスへ戻る', enabled: !!page, click: () => void page?.load(bookmark.url) },
-            {
-              label: '今のページのアドレスに付け替える',
-              enabled: !!page,
-              click: () => {
-                const url = page?.info().url;
-                if (url) this.store.bookmarks.update(id, { url });
-                this.bookmarksChanged();
-              },
-            },
-            { label: 'ページを閉じる', click: () => this.closeTab(pageId) },
-          ] satisfies MenuItemConstructorOptions[])
-        : []),
-      { type: 'separator' },
-      bookmark.groupId === undefined
-        ? { label: 'この組に固定する', click: () => this.command({ type: 'moveBookmark', id, pinned: true }) }
-        : { label: 'どの組でも並べる', click: () => this.command({ type: 'moveBookmark', id, pinned: false }) },
-      { label: 'ブックマークを外してタブに戻す', click: () => this.command({ type: 'unpinBookmark', id }) },
+      { label: '名前を編集…', click: () => this.send({ type: 'editBookmark', id }) },
+      // バーはアイコンだけで戻すボタンを置かないので、戻す手はここに出す。
+      { label: `${host} に戻す`, enabled: away, click: () => void page?.load(bookmark.url) },
       {
-        label: 'ブックマークを消す',
+        label: 'アドレスを今のページにする',
+        enabled: away,
         click: () => {
-          const pageId = this.store.removeBookmark(id);
-          if (pageId !== undefined) this.closeTab(pageId);
+          const url = page?.info().url;
+          if (url) this.store.bookmarks.update(id, { url });
+          this.bookmarksChanged();
+        },
+      },
+      { type: 'separator' },
+      { label: 'ページを閉じる', enabled: pageId !== undefined, click: () => pageId !== undefined && this.closeTab(pageId) },
+      { type: 'separator' },
+      ...(bookmark.groupId !== undefined
+        ? [{ label: 'すべてのグループに固定', click: () => this.command({ type: 'moveBookmark', id, pinned: false }) }]
+        : this.store.groups.length > 0
+          ? [{ label: 'このグループだけに固定', click: () => this.command({ type: 'moveBookmark', id, pinned: true }) }]
+          : []),
+      // 開いているページは消さずに普通のタブへ戻るので、そのときは固定を外すと言う。
+      {
+        label: pageId === undefined ? '削除' : '固定を外す',
+        click: () => {
+          this.store.removeBookmark(id);
           this.bookmarksChanged();
         },
       },
     ]);
+  }
+
+  /** 普通のタブをほかの組へ移す。今の組から消えるので、選んでいたなら選び直す。 */
+  private moveToGroup(tabId: string, groupId: string): void {
+    this.store.moveToGroup(tabId, groupId);
+    this.afterGroupChange();
   }
 
   /** ページの右クリックのメニュー。⌥右クリックは広告ブロックの要素選びがページの中で受けるので、ここへは来ない。 */
@@ -695,6 +772,12 @@ export class HaneWindow {
     content.page.destroy();
   }
 
+  /** 組を出し替えたあと。一枚もタブがない組なら、空のタブを開く。 */
+  private afterGroupChange(): void {
+    if (this.store.selectedId() === undefined) this.newTab();
+    else this.afterSelection();
+  }
+
   private afterSelection(): void {
     this.showSelected();
     this.sleepIdlePages();
@@ -764,4 +847,10 @@ export class HaneWindow {
   private send(event: UiEvent): void {
     this.ui.webContents.send(uiChannel.event, event);
   }
+}
+
+/** フラグメントと末尾の / を除いて同じ行き先か。 */
+function sameDestination(a: string, b: string): boolean {
+  const normalize = (url: string) => url.replace(/#.*$/, '').replace(/\/$/, '');
+  return normalize(a) === normalize(b);
 }

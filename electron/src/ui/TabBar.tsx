@@ -1,34 +1,34 @@
-// タブバー。左から、どの組でも並ぶブックマーク、組の切り替え、今の組の固定、普通のタブ。
+// タブバー。左にどの組でも並ぶブックマーク、仕切りを挟んで組の切り替え、その右に今の組の固定と普通のタブが並ぶ。
 // ブックマークとタブはドラッグで行き来でき、タブをブックマークの並びへ落とすと固定、逆は固定を外す。
-import { useState, type DragEvent } from 'react';
-import type { BookmarkView, TabView, UiState } from '../shared/protocol.ts';
-import { draggedItem, dropSide, isOurDrag, startDrag } from './drag.ts';
+import { useEffect, useRef } from 'react';
+import type { BookmarkView, GroupNaming, TabView, UiState } from '../shared/protocol.ts';
+import { titleEmoji } from '../shared/titleEmoji.ts';
+import { useDropTarget, startDrag, type DragItem } from './drag.ts';
 import { GroupSwitcher } from './GroupSwitcher.tsx';
+import { GlobeIcon, PersonIcon, PlusIcon, XIcon } from './icons.tsx';
 
 const send = (...args: Parameters<typeof window.hane.send>) => window.hane.send(...args);
 
-export function TabBar({ state }: { state: UiState }) {
-  const [dragging, setDragging] = useState(false);
+export function TabBar({ state, askName }: { state: UiState; askName: (naming: GroupNaming) => void }) {
   const visible = state.tabs.filter((t) => t.groupId === state.currentGroupId);
   const { shared, pinned } = state.bookmarks;
+  const newTabDrop = useDropTarget((item) => dropOnTabs(item, undefined));
 
   return (
-    <div className={`tabbar${dragging ? ' dragging' : ''}`} onDragStart={() => setDragging(true)} onDragEnd={() => setDragging(false)}>
-      <BookmarkRow bookmarks={shared} pinned={false} selectedId={state.selectedId} />
-      <GroupSwitcher groups={state.groups} currentId={state.currentGroupId} tabs={state.tabs} />
-      <BookmarkRow bookmarks={pinned} pinned={true} selectedId={state.selectedId} />
-      <div className="tabs">
-        {visible.map((tab, i) => (
-          <Tab key={tab.id} tab={tab} next={visible[i + 1]?.id} selected={tab.id === state.selectedId} />
-        ))}
-        <button
-          className="new-tab"
-          title="新しいタブ (⌘T)"
-          onClick={() => send({ type: 'newTab' })}
-          onDragOver={(e) => isOurDrag(e) && e.preventDefault()}
-          onDrop={(e) => dropOnTabs(e, undefined)}
-        >
-          +
+    <div className="tabbar">
+      <WindowLabel instance={state.instance} profile={state.profile} />
+      <BookmarkStrip bookmarks={shared} pinned={false} selectedId={state.selectedId} />
+      <GroupSwitcher state={state} askName={askName} />
+      <BookmarkStrip bookmarks={pinned} pinned={true} selectedId={state.selectedId} />
+      <div className="tabs-area">
+        {/* 入りきらないときは、まずタブを縮め、最小の幅まで縮めても足りなければ横に流す。新規タブのボタンは流れの外に置く。 */}
+        <div className="tabs">
+          {visible.map((tab) => (
+            <Tab key={tab.id} tab={tab} selected={tab.id === state.selectedId} />
+          ))}
+        </div>
+        <button className={`new-tab${newTabDrop.className}`} title="新規タブ (⌘T)" onClick={() => send({ type: 'newTab' })} {...newTabDrop.handlers}>
+          <PlusIcon />
         </button>
       </div>
     </div>
@@ -36,59 +36,38 @@ export function TabBar({ state }: { state: UiState }) {
 }
 
 /** 普通のタブの並びへの落とし込み。タブなら並べ替え、ブックマークなら固定を外してタブに戻す。 */
-function dropOnTabs(event: DragEvent, before: string | undefined): void {
-  const item = draggedItem(event);
-  if (!item) return;
-  event.preventDefault();
+function dropOnTabs(item: DragItem, before: string | undefined): void {
   if (item.kind === 'tab') send({ type: 'move', id: item.id, before });
-  else send({ type: 'unpinBookmark', id: item.id, before });
+  else if (item.kind === 'bookmark') send({ type: 'unpinBookmark', id: item.id, before });
 }
 
 /** ブックマークの並びへの落とし込み。タブなら固定、ブックマークなら並べ替え（置き場の移動も）。 */
-function dropOnBookmarks(event: DragEvent, pinned: boolean, before: string | undefined): void {
-  const item = draggedItem(event);
-  if (!item) return;
-  event.preventDefault();
+function dropOnBookmarks(item: DragItem, pinned: boolean, before: string | undefined): void {
   if (item.kind === 'tab') send({ type: 'pinTab', id: item.id, pinned, before });
-  else send({ type: 'moveBookmark', id: item.id, pinned, before });
+  else if (item.kind === 'bookmark') send({ type: 'moveBookmark', id: item.id, pinned, before });
 }
 
-/** 落とす位置の印。要素の前か後ろに線を出す。 */
-function useDropMark() {
-  const [mark, setMark] = useState<'before' | 'after'>();
-  return {
-    className: mark ? ` drop-${mark}` : '',
-    side: mark,
-    handlers: {
-      onDragOver(e: DragEvent) {
-        if (!isOurDrag(e)) return;
-        e.preventDefault();
-        setMark(dropSide(e));
-      },
-      onDragLeave() {
-        setMark(undefined);
-      },
-    },
-    clear: () => setMark(undefined),
-  };
-}
+function Tab({ tab, selected }: { tab: TabView; selected: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const drop = useDropTarget((item) => dropOnTabs(item, tab.id));
+  const emoji = titleEmoji(tab.title);
 
-function Tab({ tab, next, selected }: { tab: TabView; next?: string; selected: boolean }) {
-  const drop = useDropMark();
+  // 流しているときは、選んだタブが見えるところまで送る。
+  useEffect(() => {
+    if (selected) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [selected]);
+
   return (
     <div
+      ref={ref}
       role="tab"
       aria-selected={selected}
+      aria-label={tab.title}
       className={`tab${selected ? ' selected' : ''}${drop.className}`}
-      title={`${tab.title}\n${tab.url}`}
+      title={tab.url || tab.title}
       draggable
       onDragStart={(e) => startDrag(e, { kind: 'tab', id: tab.id })}
       {...drop.handlers}
-      onDrop={(e) => {
-        const before = dropSide(e) === 'before' ? tab.id : next;
-        drop.clear();
-        dropOnTabs(e, before);
-      }}
       onMouseDown={(e) => {
         if (e.button === 0) send({ type: 'select', id: tab.id });
       }}
@@ -100,49 +79,53 @@ function Tab({ tab, next, selected }: { tab: TabView; next?: string; selected: b
         send({ type: 'tabMenu', id: tab.id });
       }}
     >
-      <Icon loading={tab.loading} favicon={tab.favicon} />
-      <span className="title">{tab.title || tab.url || '新しいタブ'}</span>
-      <button className="close" title="閉じる (⌘W)" onMouseDown={(e) => e.stopPropagation()} onClick={() => send({ type: 'close', id: tab.id })}>
-        ×
+      {/* 新しいタブには行き先がないので出さない。 */}
+      {tab.url && <Favicon favicon={tab.favicon} emoji={emoji?.emoji} />}
+      <span className="title">{emoji?.rest ?? tab.title}</span>
+      <button className="close" title="タブを閉じる" onMouseDown={(e) => e.stopPropagation()} onClick={() => send({ type: 'close', id: tab.id })}>
+        <XIcon />
       </button>
+      {/* 裏のタブでも読み込み中かどうかが分かるようにする。下端は選択の線と重なるので上端に出す。 */}
+      {tab.loading && <span className="loading-line top" />}
     </div>
   );
 }
 
-function BookmarkRow({ bookmarks, pinned, selectedId }: { bookmarks: BookmarkView[]; pinned: boolean; selectedId?: string }) {
+function BookmarkStrip({ bookmarks, pinned, selectedId }: { bookmarks: BookmarkView[]; pinned: boolean; selectedId?: string }) {
+  const end = useDropTarget((item) => dropOnBookmarks(item, pinned, undefined));
   return (
-    <div
-      className={`bookmarks ${pinned ? 'pinned' : 'shared'}${bookmarks.length === 0 ? ' empty' : ''}`}
-      onDragOver={(e) => isOurDrag(e) && e.preventDefault()}
-      onDrop={(e) => dropOnBookmarks(e, pinned, undefined)}
-      title={bookmarks.length === 0 ? (pinned ? 'タブを落とすと、この組に固定' : 'タブを落とすと、どの組でも並ぶブックマーク') : undefined}
-    >
-      {bookmarks.map((b, i) => (
-        <BookmarkItem key={b.id} bookmark={b} next={bookmarks[i + 1]?.id} pinned={pinned} selected={b.pageId !== undefined && b.pageId === selectedId} />
+    <div className="bookmarks">
+      {bookmarks.map((b) => (
+        <BookmarkChip key={b.id} bookmark={b} pinned={pinned} selected={b.pageId !== undefined && b.pageId === selectedId} />
       ))}
+      {/* 末尾への落とし先を兼ねる仕切り。ブックマークがまだなくても、ここへタブを落とせば最初の1件になる。 */}
+      <div
+        className={`strip-end${bookmarks.length === 0 ? ' empty' : ''}${end.className}`}
+        title={bookmarks.length === 0 ? (pinned ? 'タブを落とすと、このグループに固定' : 'タブを落とすと、すべてのグループに固定') : undefined}
+        {...end.handlers}
+      >
+        {bookmarks.length > 0 && <span className="divider" />}
+      </div>
     </div>
   );
 }
 
-function BookmarkItem({ bookmark, next, pinned, selected }: { bookmark: BookmarkView; next?: string; pinned: boolean; selected: boolean }) {
-  const drop = useDropMark();
-  const open = bookmark.pageId !== undefined;
+function BookmarkChip({ bookmark, pinned, selected }: { bookmark: BookmarkView; pinned: boolean; selected: boolean }) {
+  const drop = useDropTarget((item) => dropOnBookmarks(item, pinned, bookmark.id));
+  const state = selected ? ' selected' : bookmark.pageId !== undefined ? ' live' : '';
+  // Chrome や Arc の固定タブと同じく、アイコンだけで場所を取らない。名前は指したときの説明に回す。
+  // ページを開いていても名前の方を見るのは、ページがほかへ移っても固定が何かを見失わないため。
   return (
     <div
       role="tab"
       aria-selected={selected}
-      className={`bookmark${selected ? ' selected' : ''}${open ? ' open' : ''}${drop.className}`}
+      aria-label={bookmark.title}
+      className={`bookmark${state}${drop.className}`}
       data-bookmark={bookmark.id}
-      title={`${bookmark.title}\n${bookmark.url}`}
+      title={bookmark.away ? `${bookmark.title} / ${bookmark.away}` : bookmark.title}
       draggable
       onDragStart={(e) => startDrag(e, { kind: 'bookmark', id: bookmark.id })}
       {...drop.handlers}
-      onDrop={(e) => {
-        e.stopPropagation();
-        const before = dropSide(e) === 'before' ? bookmark.id : next;
-        drop.clear();
-        dropOnBookmarks(e, pinned, before);
-      }}
       onMouseDown={(e) => {
         if (e.button === 0) send({ type: 'openBookmark', id: bookmark.id });
       }}
@@ -151,14 +134,35 @@ function BookmarkItem({ bookmark, next, pinned, selected }: { bookmark: Bookmark
         send({ type: 'bookmarkMenu', id: bookmark.id });
       }}
     >
-      <Icon loading={bookmark.loading} favicon={bookmark.favicon} />
-      <span className="title">{bookmark.title}</span>
+      <span className="favicon-wrap">
+        <Favicon favicon={bookmark.favicon} emoji={titleEmoji(bookmark.title)?.emoji} />
+        {/* ブックマークのアドレスから離れていることだけは、アイコンの上で分かるようにする。 */}
+        {bookmark.away && <span className="away-dot" />}
+      </span>
+      {bookmark.loading && <span className="loading-line bottom" />}
     </div>
   );
 }
 
-function Icon({ loading, favicon }: { loading: boolean; favicon?: string }) {
-  if (loading) return <span className="spinner" />;
-  if (favicon) return <img className="favicon" src={favicon} draggable={false} />;
-  return <span className="favicon placeholder" />;
+/** サイトのアイコン。まだ取っていないサイトでは地球儀で場所を取っておき、題名の位置をそろえる。題名の頭の絵文字があればそれを先に出す。 */
+function Favicon({ favicon, emoji }: { favicon?: string; emoji?: string }) {
+  if (emoji) return <span className="favicon emoji">{emoji}</span>;
+  if (favicon) return <img className="favicon" src={favicon} draggable={false} alt="" />;
+  return (
+    <span className="favicon placeholder">
+      <GlobeIcon />
+    </span>
+  );
+}
+
+/** どの実体の、どのプロファイルの窓か。普段使いの実体の標準のプロファイルでは出さない。 */
+function WindowLabel({ instance, profile }: { instance: string; profile: string }) {
+  const label = [instance === 'default' ? undefined : instance, profile === 'default' ? undefined : profile].filter(Boolean).join(' / ');
+  if (!label) return null;
+  return (
+    <span className="window-label">
+      <PersonIcon />
+      {label}
+    </span>
+  );
 }
