@@ -189,6 +189,18 @@ export class TabStore {
     return undefined;
   }
 
+  /** 閉じたタブを戻す。組の中の index 番目へ置いて選ぶ。組が消えていれば今の組の末尾へ。 */
+  restoreTab(id: string, groupId: string, index: number): void {
+    const group = this.hasGroup(groupId) ? groupId : this.currentGroupId;
+    this.currentGroupId = group;
+    const siblings = this.tabs.filter((t) => t.groupId === group);
+    const target = siblings[index];
+    const last = siblings.at(-1);
+    const at = target ? this.tabs.indexOf(target) : last ? this.tabs.indexOf(last) + 1 : this.tabs.length;
+    this.tabs.splice(at, 0, { id, groupId: group });
+    this.selectedByGroup.set(group, id);
+  }
+
   // MARK: ブックマーク
 
   /**

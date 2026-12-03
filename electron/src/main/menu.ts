@@ -23,6 +23,7 @@ export function installMenu(front: () => HaneWindow | undefined, newWindow: () =
         { label: '1Password で入力', accelerator: 'CmdOrCtrl+\\', click: on((w) => w.fillPassword()) },
         { type: 'separator' },
         { label: 'タブを閉じる', accelerator: 'CmdOrCtrl+W', click: on((w) => w.closeTab()) },
+        { label: '閉じたタブを開き直す', accelerator: 'Shift+CmdOrCtrl+T', click: on((w) => w.reopenClosedTab()) },
       ],
     },
     { role: 'editMenu' },

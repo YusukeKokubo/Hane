@@ -98,7 +98,7 @@ export class KeyNav {
           w.newTab(request.url, { after: id, select: false });
           break;
         case 'reopenClosedTab':
-          // 閉じたタブを戻す操作は「タブの手触り」の段で入る。そこで w に足して、ここから呼ぶ。
+          w.reopenClosedTab();
           break;
       }
       return;

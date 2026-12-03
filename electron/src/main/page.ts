@@ -1,5 +1,5 @@
 // WebContentsView を一つ持つページ。変化はまとめて onChange で知らせる。
-import { WebContentsView, type NavigationEntry, type Session } from 'electron';
+import { WebContentsView, type ContextMenuParams, type NavigationEntry, type Session } from 'electron';
 
 export interface PageInfo {
   url: string;
@@ -14,6 +14,7 @@ export interface PageHooks {
   onChange(): void;
   /** ページが新しい窓を開こうとした。タブで開くかどうかは窓が決める。 */
   onOpen(url: string, disposition: string): void;
+  onContextMenu(params: ContextMenuParams): void;
 }
 
 export class Page {
@@ -38,7 +39,13 @@ export class Page {
       this.favicon = icons[0];
       changed();
     });
+    wc.on('context-menu', (_e, params) => hooks.onContextMenu(params));
     wc.setWindowOpenHandler(({ url, disposition }) => {
+      // 大きさを指定して開かれた窓（ログインや支払いの小窓）は、開いたページと window.opener でつながっている
+      // 必要があるので、Electron に小窓として開かせる。それ以外はタブで開く。
+      if (disposition === 'new-window') {
+        return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { session, sandbox: true } } };
+      }
       hooks.onOpen(url, disposition);
       return { action: 'deny' };
     });

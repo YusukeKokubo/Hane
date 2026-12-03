@@ -173,3 +173,16 @@ test('前後への移動とバーの番号は、開いているブックマー�
   s.activateBarItem(9, 'unused');
   assert.equal(s.selectedId(), 'b');
 });
+
+test('閉じたタブは元の組の元の位置へ戻り、選ばれる', () => {
+  const s = withBookmarks();
+  s.add('a');
+  s.add('b');
+  s.switchGroup('dev');
+  s.restoreTab('x', 'g0', 1);
+  assert.equal(s.currentGroupId, 'g0');
+  assert.deepEqual(s.visibleTabs().map((t) => t.id), ['a', 'x', 'b']);
+  assert.equal(s.selectedId(), 'x');
+  s.restoreTab('y', 'gone', 9);
+  assert.deepEqual(s.visibleTabs().map((t) => t.id), ['a', 'x', 'b', 'y']);
+});

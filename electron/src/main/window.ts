@@ -3,6 +3,8 @@
 import {
   BaseWindow,
   Menu,
+  clipboard,
+  type ContextMenuParams,
   WebContentsView,
   type MenuItemConstructorOptions,
   type NavigationEntry,
@@ -10,7 +12,7 @@ import {
   type WebContents,
 } from 'electron';
 import path from 'node:path';
-import { resolveAddress } from '../shared/address.ts';
+import { resolveAddress, searchURL } from '../shared/address.ts';
 import type { Bookmark, BookmarkStore } from '../shared/bookmarks.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
 import { TabStore, type TabStoreData } from '../shared/tabs.ts';
@@ -49,6 +51,18 @@ export interface WindowHooks {
 
 const newId = () => crypto.randomUUID();
 
+/** 画面から外れてこれだけ経ったタブは、次に選択が変わったときに眠らせてページのプロセスを返す（ミリ秒）。 */
+const sleepDelay = 30 * 60 * 1000;
+/** 閉じたタブを開き直せる数。控えに履歴が入るので、際限なく溜めない。 */
+const closedTabLimit = 20;
+
+interface ClosedTab {
+  saved: SavedTab;
+  groupId?: string;
+  index: number;
+  bookmarkId?: string;
+}
+
 export class HaneWindow {
   readonly window: BaseWindow;
   readonly ui: WebContentsView;
@@ -59,6 +73,9 @@ export class HaneWindow {
   private readonly password = new PasswordFill(createOnePasswordCLI(), () => this.emit());
   private shown: Page | undefined;
   private emitQueued = false;
+  private readonly closedTabs: ClosedTab[] = [];
+  /** 生きているページが最後に画面から外れた時刻。眠らせるかを決めるのに使う。 */
+  private readonly lastShown = new Map<string, number>();
   private saveTimer: NodeJS.Timeout | undefined;
 
   private readonly session: Session;
@@ -286,6 +303,7 @@ export class HaneWindow {
 
   closeTab(id = this.store.selectedId()): void {
     if (id === undefined) return;
+    this.remember(id);
     this.store.close(id);
     this.dropContent(id);
     this.afterSelection();
@@ -300,6 +318,11 @@ export class HaneWindow {
   pageOf(id: string): Page | undefined {
     const content = this.contents.get(id);
     return content?.kind === 'live' ? content.page : undefined;
+  }
+
+  private pageIdOf(page: Page): string | undefined {
+    for (const [id, content] of this.contents) if (content.kind === 'live' && content.page === page) return id;
+    return undefined;
   }
 
   tabIdOf(wc: WebContents): string | undefined {
@@ -341,19 +364,27 @@ export class HaneWindow {
     };
   }
 
+  /** 閉じたタブを開き直す（⌘⇧T）。ブックマークのページだったなら、ブックマークへ結び直す。 */
+  reopenClosedTab(): void {
+    const closed = this.closedTabs.pop();
+    if (!closed) return;
+    const id = newId();
+    this.contents.set(id, { kind: 'asleep', ...closed.saved });
+    const attached =
+      closed.bookmarkId !== undefined &&
+      this.store.pageOfBookmark(closed.bookmarkId) === undefined &&
+      this.store.openBookmark(closed.bookmarkId, id) !== undefined;
+    if (!attached) this.store.restoreTab(id, closed.groupId ?? this.store.currentGroupId, closed.index);
+    this.afterSelection();
+  }
+
   saveNow(): void {
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
     const tabs: Record<string, SavedTab> = {};
-    for (const [id, content] of this.contents) {
-      if (content.kind === 'asleep') {
-        const { kind: _, ...saved } = content;
-        tabs[id] = saved;
-      } else if (content.kind === 'live') {
-        const info = content.page.info();
-        const history = content.page.history();
-        if (history.entries.length > 0) tabs[id] = { ...history, title: info.title, url: info.url, favicon: info.favicon };
-      }
+    for (const id of this.contents.keys()) {
+      const saved = this.savedTab(id);
+      if (saved) tabs[id] = saved;
     }
     const bounds = this.window.isDestroyed() ? undefined : this.window.getNormalBounds();
     this.hooks.save({ store: this.store.toJSON(), tabs, bounds });
@@ -434,6 +465,58 @@ export class HaneWindow {
     ]);
   }
 
+  /** ページの右クリックのメニュー。⌥右クリックは広告ブロックの要素選びがページの中で受けるので、ここへは来ない。 */
+  private pageMenu(id: string, page: Page, params: ContextMenuParams): void {
+    const wc = page.webContents;
+    const items: MenuItemConstructorOptions[] = [];
+    const section = (more: MenuItemConstructorOptions[]) => {
+      if (more.length === 0) return;
+      if (items.length > 0) items.push({ type: 'separator' });
+      items.push(...more);
+    };
+    section(
+      params.dictionarySuggestions.map((word) => ({ label: word, click: () => wc.replaceMisspelling(word) })),
+    );
+    if (params.linkURL) {
+      section([
+        { label: 'リンクを新しいタブで開く', click: () => this.newTab(params.linkURL, { after: id, select: false }) },
+        { label: 'リンクのアドレスをコピー', click: () => clipboard.writeText(params.linkURL) },
+      ]);
+    }
+    if (params.mediaType === 'image' && params.srcURL) {
+      section([
+        { label: '画像を新しいタブで開く', click: () => this.newTab(params.srcURL, { after: id, select: false }) },
+        { label: '画像をコピー', click: () => wc.copyImageAt(params.x, params.y) },
+        { label: '画像のアドレスをコピー', click: () => clipboard.writeText(params.srcURL) },
+      ]);
+    }
+    if (params.isEditable) {
+      section([{ role: 'undo', label: '取り消す' }, { role: 'redo', label: 'やり直す' }]);
+      section([
+        { role: 'cut', label: '切り取り' },
+        { role: 'copy', label: 'コピー' },
+        { role: 'paste', label: 'ペースト' },
+        { role: 'selectAll', label: 'すべてを選択' },
+      ]);
+    } else if (params.selectionText.trim()) {
+      const text = params.selectionText.trim();
+      const short = text.length > 20 ? `${text.slice(0, 20)}…` : text;
+      section([
+        { role: 'copy', label: 'コピー' },
+        { label: `「${short}」を検索`, click: () => this.newTab(searchURL(text), { after: id }) },
+      ]);
+    }
+    if (!params.linkURL && !params.isEditable && !params.selectionText.trim() && params.mediaType === 'none') {
+      section([
+        { label: '戻る', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+        { label: '進む', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+        { label: '読み込み直す', click: () => wc.reload() },
+      ]);
+    }
+    section([{ label: '要素を調べる', click: () => wc.inspectElement(params.x, params.y) }]);
+    this.popup(items);
+  }
+
   private popup(template: MenuItemConstructorOptions[]): void {
     Menu.buildFromTemplate(template).popup({ window: this.window });
   }
@@ -462,13 +545,60 @@ export class HaneWindow {
         this.changed();
       },
       onOpen: (url, disposition) => this.newTab(url, { after: id, select: disposition !== 'background-tab' }),
+      onContextMenu: (params) => this.pageMenu(id, page, params),
     });
     this.contents.set(id, { kind: 'live', page });
+    // 裏で開いたページも、見ないまま置かれていれば眠らせる対象にする。
+    this.lastShown.set(id, Date.now());
     if (content?.kind === 'asleep') void page.restore(content.entries, content.index);
     return page;
   }
 
+  /** ページの控え。まっさらなタブや、行き先のないページはなし。 */
+  private savedTab(id: string): SavedTab | undefined {
+    const content = this.contents.get(id);
+    if (content?.kind === 'asleep') {
+      const { kind: _, ...saved } = content;
+      return saved;
+    }
+    if (content?.kind !== 'live') return undefined;
+    const info = content.page.info();
+    const history = content.page.history();
+    return history.entries.length > 0 ? { ...history, title: info.title, url: info.url, favicon: info.favicon } : undefined;
+  }
+
+  /** 閉じるページの控えを取っておく。 */
+  private remember(id: string): void {
+    const saved = this.savedTab(id);
+    if (!saved) return;
+    const groupId = this.store.groupOf(id);
+    const index = groupId === undefined ? 0 : this.store.tabs.filter((t) => t.groupId === groupId).findIndex((t) => t.id === id);
+    this.closedTabs.push({ saved, groupId, index, bookmarkId: this.store.bookmarkOfPage(id)?.id });
+    if (this.closedTabs.length > closedTabLimit) this.closedTabs.shift();
+  }
+
+  /**
+   * しばらく画面に出していないページを眠らせ、履歴だけ残してプロセスを返す。決めるのは選択が変わったときだけで、タイマーは使わない。
+   * 読み込み中のもの、音を出しているもの、カメラや画面を使っているものは眠らせない。
+   */
+  private sleepIdlePages(): void {
+    const now = Date.now();
+    for (const [id, content] of this.contents) {
+      if (content.kind !== 'live' || content.page === this.shown) continue;
+      const shown = this.lastShown.get(id);
+      if (shown === undefined || now - shown < sleepDelay) continue;
+      const wc = content.page.webContents;
+      if (wc.isLoading() || wc.isCurrentlyAudible() || wc.isBeingCaptured()) continue;
+      const saved = this.savedTab(id);
+      if (!saved) continue;
+      this.contents.set(id, { kind: 'asleep', ...saved });
+      this.lastShown.delete(id);
+      content.page.destroy();
+    }
+  }
+
   private dropContent(id: string): void {
+    this.lastShown.delete(id);
     const content = this.contents.get(id);
     this.contents.delete(id);
     if (content?.kind !== 'live') return;
@@ -481,6 +611,7 @@ export class HaneWindow {
 
   private afterSelection(): void {
     this.showSelected();
+    this.sleepIdlePages();
     this.changed();
   }
 
@@ -490,7 +621,11 @@ export class HaneWindow {
     const content = id === undefined ? undefined : this.contents.get(id);
     const page = id !== undefined && content && content.kind !== 'blank' ? this.livePage(id) : undefined;
     if (page === this.shown) return;
-    if (this.shown) this.window.contentView.removeChildView(this.shown.view);
+    if (this.shown) {
+      this.window.contentView.removeChildView(this.shown.view);
+      const shownId = this.pageIdOf(this.shown);
+      if (shownId !== undefined) this.lastShown.set(shownId, Date.now());
+    }
     this.shown = page;
     if (page) {
       page.view.setBounds(this.pageRect);
