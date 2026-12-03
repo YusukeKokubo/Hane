@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>フォーム</title>
+<h1>フォームの試し</h1>
+<form id="f" onsubmit="event.preventDefault(); document.getElementById('out').textContent = 'sent:' + document.getElementById('q').value">
+  <input id="q" placeholder="検索" aria-label="検索語">
+  <select id="s"><option>りんご</option><option>みかん</option></select>
+  <label><input type="checkbox" id="c"> 同意</label>
+  <button id="go" type="submit">送信</button>
+</form>
+<button id="later" onclick="setTimeout(() => { const d = document.createElement('div'); d.id = 'late'; d.textContent = '遅れて出た'; document.body.append(d); }, 500)">あとで出す</button>
+<button id="err" onclick="console.error('えらー'); setTimeout(() => { throw new Error('ぼん') }, 0)">エラー</button>
+<p id="out"></p>
+<p id="keys"></p>
+<script>
+  addEventListener('keydown', (e) => { document.getElementById('keys').textContent += `[${e.key}|${e.isTrusted}]`; });
+  console.log('起動した');
+</script>
+<iframe id="inner" title="中" src="frame.html" width="300" height="120"></iframe>

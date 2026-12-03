@@ -77,6 +77,8 @@ function Tab({ tab, next, selected }: { tab: TabView; next?: string; selected: b
   const drop = useDropMark();
   return (
     <div
+      role="tab"
+      aria-selected={selected}
       className={`tab${selected ? ' selected' : ''}${drop.className}`}
       title={`${tab.title}\n${tab.url}`}
       draggable
@@ -127,6 +129,8 @@ function BookmarkItem({ bookmark, next, pinned, selected }: { bookmark: Bookmark
   const open = bookmark.pageId !== undefined;
   return (
     <div
+      role="tab"
+      aria-selected={selected}
       className={`bookmark${selected ? ' selected' : ''}${open ? ' open' : ''}${drop.className}`}
       data-bookmark={bookmark.id}
       title={`${bookmark.title}\n${bookmark.url}`}

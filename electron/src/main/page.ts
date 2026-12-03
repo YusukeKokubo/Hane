@@ -1,5 +1,7 @@
 // WebContentsView を一つ持つページ。変化はまとめて onChange で知らせる。
 import { WebContentsView, type ContextMenuParams, type NavigationEntry, type Session } from 'electron';
+import { PageLog, watchPage } from './control/log.ts';
+import { instance } from './instance.ts';
 
 export interface PageInfo {
   url: string;
@@ -20,12 +22,15 @@ export interface PageHooks {
 export class Page {
   readonly view: WebContentsView;
   private favicon: string | undefined;
+  /** hanectl logs 用の記録。console は開発用の実体だけで溜める。 */
+  readonly log = new PageLog();
 
   constructor(session: Session, hooks: PageHooks) {
     this.view = new WebContentsView({
       webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const wc = this.view.webContents;
+    watchPage(wc, this.log, instance !== 'default');
     const changed = () => hooks.onChange();
     wc.on('did-start-loading', changed);
     wc.on('did-stop-loading', changed);
