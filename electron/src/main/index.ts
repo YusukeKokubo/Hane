@@ -3,6 +3,7 @@ import { app, session as electronSession } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { enableAdBlock } from './adblock/index.ts';
 import { BookmarkStore, type Bookmark } from '../shared/bookmarks.ts';
 import { convertSwift } from '../shared/swiftImport.ts';
 import { TabStore } from '../shared/tabs.ts';
@@ -107,6 +108,8 @@ app.on('activate', () => {
 });
 
 void app.whenReady().then(() => {
+  // ページを読ませる前にブロックを効かせる（窓を作るとタブのページが読み込みを始める）。
+  enableAdBlock(electronSession.fromPartition('persist:default'));
   loadBookmarks();
   keyNav.attach(electronSession.fromPartition('persist:default'));
   const restored = readJSON<{ windows: SavedWindow[] }>(sessionFile)?.windows ?? [];

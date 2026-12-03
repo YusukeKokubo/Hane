@@ -3,6 +3,7 @@ import { Menu, app, nativeImage, screen, type MenuItem, type WebContents } from 
 import fs from 'node:fs';
 import net from 'node:net';
 import { resolveAddress } from '../shared/address.ts';
+import { adblockText } from './adblock/index.ts';
 import { controlSocket, instance } from './instance.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
 import type { KeyNav } from './keynav/index.ts';
@@ -58,6 +59,7 @@ const help = `命令:
   menu <項目名>            メニューの項目を押す（例: menu 新しいタブ）
   screenshot <保存先>      ページを PNG で撮る
   window-screenshot <保存先>  窓全体（窓まわり＋ページ）を PNG で撮る
+  adblock                  広告ブロックの様子（ルールの数、準備ができているか、止めた通信、隠した要素）
   quit                     終える
 ${keyNavHelp}`;
 
@@ -111,6 +113,8 @@ function run(context: ControlContext, args: string[]): Reply {
       return requirePage(w).webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
     case 'ui-eval':
       return w.ui.webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
+    case 'adblock':
+      return adblockText(w.selectedPage()?.webContents.getURL());
     case 'groups':
       return groupsText(w);
     case 'group': {
