@@ -2,6 +2,7 @@
 import { app, session as electronSession } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { enableAdBlock } from './adblock/index.ts';
 import { startControlServer } from './control.ts';
 import { instanceDir, useInstanceDataDir } from './instance.ts';
 import { installMenu } from './menu.ts';
@@ -63,6 +64,8 @@ app.on('activate', () => {
 });
 
 void app.whenReady().then(() => {
+  // ページを読ませる前にブロックを効かせる（窓を作るとタブのページが読み込みを始める）。
+  enableAdBlock(electronSession.fromPartition('persist:default'));
   const restored = readJSON<{ windows: SavedWindow[] }>(sessionFile)?.windows ?? [];
   if (restored.length === 0) openWindow();
   for (const data of restored.reverse()) openWindow(data);
