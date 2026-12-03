@@ -24,6 +24,13 @@ export interface BookmarkView {
   loading: boolean;
 }
 
+/** 1Password で入れる操作の様子。候補が複数あるときは一覧を出し、入れられなかったときは理由を出す。 */
+export type PasswordFillView =
+  | { kind: 'idle' }
+  | { kind: 'working' }
+  | { kind: 'failed'; message: string }
+  | { kind: 'choosing'; items: { id: string; title: string; detail: string }[] };
+
 export interface UiState {
   instance: string;
   groups: Group[];
@@ -36,6 +43,7 @@ export interface UiState {
   selected?: TabView;
   canGoBack: boolean;
   canGoForward: boolean;
+  passwordFill: PasswordFillView;
 }
 
 export interface Rect {
@@ -73,7 +81,11 @@ export type UiCommand =
   /** ページを置く枠。画面の配置を決めるのは ui なので、ui が測って知らせる。 */
   | { type: 'pageRect'; rect: Rect }
   /** 画面がページの上に重なるもの（一覧やポップオーバー）を出している間は、ui をページより手前に出す。 */
-  | { type: 'overlay'; on: boolean };
+  | { type: 'overlay'; on: boolean }
+  /** 1Password で入れる（⌘\ と鍵のボタン）。 */
+  | { type: 'passwordFill' }
+  | { type: 'passwordChoose'; id: string }
+  | { type: 'passwordDismiss' };
 
 /** 本体から ui へ送る知らせ。 */
 export type UiEvent =

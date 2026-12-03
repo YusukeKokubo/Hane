@@ -16,6 +16,9 @@ import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, 
 import { TabStore, type TabStoreData } from '../shared/tabs.ts';
 import { instance } from './instance.ts';
 import { Page } from './page.ts';
+import { PasswordFill } from './password/fill.ts';
+import { fillWorldId } from './password/script.ts';
+import { createOnePasswordCLI } from './password/source.ts';
 
 type Content =
   | { kind: 'blank' }
@@ -53,6 +56,7 @@ export class HaneWindow {
   private readonly contents = new Map<string, Content>();
   pageRect: Rect = { x: 0, y: 0, width: 0, height: 0 };
   private overlay = false;
+  private readonly password = new PasswordFill(createOnePasswordCLI(), () => this.emit());
   private shown: Page | undefined;
   private emitQueued = false;
   private saveTimer: NodeJS.Timeout | undefined;
@@ -197,6 +201,15 @@ export class HaneWindow {
         this.overlay = command.on;
         this.stackViews();
         break;
+      case 'passwordFill':
+        this.fillPassword();
+        break;
+      case 'passwordChoose':
+        void this.password.choose(command.id);
+        break;
+      case 'passwordDismiss':
+        this.password.dismiss();
+        break;
     }
   }
 
@@ -294,6 +307,17 @@ export class HaneWindow {
     return undefined;
   }
 
+  /** ⌘\。値は isolated world から入れ、ページの main world には何も残さない。 */
+  fillPassword(): void {
+    const wc = this.selectedPage()?.webContents;
+    void this.password.start(
+      wc && {
+        url: () => wc.getURL(),
+        run: (code) => wc.executeJavaScriptInIsolatedWorld(fillWorldId, [{ code }]),
+      },
+    );
+  }
+
   focusAddress(): void {
     this.ui.webContents.focus();
     this.send({ type: 'focusAddress' });
@@ -313,6 +337,7 @@ export class HaneWindow {
       selected: selectedId === undefined ? undefined : this.tabView(selectedId, this.store.groupOf(selectedId) ?? this.store.currentGroupId),
       canGoBack: selected?.canGoBack ?? false,
       canGoForward: selected?.canGoForward ?? false,
+      passwordFill: this.password.view(),
     };
   }
 

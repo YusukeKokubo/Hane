@@ -5,6 +5,7 @@ import type { UiState } from '../shared/protocol.ts';
 import { AddressBar } from './AddressBar.tsx';
 import { BookmarkEditor } from './BookmarkEditor.tsx';
 import { TabBar } from './TabBar.tsx';
+import { PasswordFillButton } from './PasswordFill.tsx';
 
 const send = (...args: Parameters<typeof window.hane.send>) => window.hane.send(...args);
 
@@ -46,6 +47,7 @@ export function App() {
           </button>
         )}
         <AddressBar url={selected?.url ?? ''} tabId={selected?.id} focusRequest={addressFocus} />
+        <PasswordFillButton fill={state.passwordFill} enabled={!!selected && selected.kind !== 'blank'} />
       </div>
       <PageSlot blank={!selected || selected.kind === 'blank'} />
       {editingBookmark && <BookmarkEditor bookmark={editingBookmark} onClose={() => setEditing(undefined)} />}
