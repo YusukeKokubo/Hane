@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { UiState } from '../shared/protocol.ts';
 import { AddressBar } from './AddressBar.tsx';
 import { BookmarkEditor } from './BookmarkEditor.tsx';
+import { DownloadsButton } from './Downloads.tsx';
+import { ProfileNamer } from './ProfileNamer.tsx';
 import { TabBar } from './TabBar.tsx';
 import { PasswordFillButton } from './PasswordFill.tsx';
 
@@ -13,12 +15,14 @@ export function App() {
   const [state, setState] = useState<UiState>();
   const [addressFocus, setAddressFocus] = useState(0);
   const [editing, setEditing] = useState<string>();
+  const [namingProfile, setNamingProfile] = useState(false);
 
   useEffect(() => {
     window.hane.onEvent((event) => {
       if (event.type === 'state') setState(event.state);
       else if (event.type === 'focusAddress') setAddressFocus((n) => n + 1);
       else if (event.type === 'editBookmark') setEditing(event.id);
+      else if (event.type === 'askProfileName') setNamingProfile(true);
     });
   }, []);
 
@@ -47,9 +51,12 @@ export function App() {
           </button>
         )}
         <AddressBar url={selected?.url ?? ''} tabId={selected?.id} focusRequest={addressFocus} />
+        <DownloadsButton downloads={state.downloads} />
+        {state.profile !== 'default' && <span className="profile-badge" title="プロファイル">{state.profile}</span>}
         <PasswordFillButton fill={state.passwordFill} enabled={!!selected && selected.kind !== 'blank'} />
       </div>
       <PageSlot blank={!selected || selected.kind === 'blank'} />
+      {namingProfile && <ProfileNamer onClose={() => setNamingProfile(false)} />}
       {editingBookmark && <BookmarkEditor bookmark={editingBookmark} onClose={() => setEditing(undefined)} />}
     </div>
   );

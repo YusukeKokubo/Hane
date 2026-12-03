@@ -13,4 +13,6 @@ await Promise.all([
   build({ ...common, entryPoints: ['src/ui/index.tsx'], outfile: 'dist/ui.js', platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, minify: true }),
 ]);
 fs.copyFileSync('src/ui/ui.html', 'dist/ui.html');
+// hanectl ui の「作った時刻」。main.cjs は中身が変わらないと書き直されないので、別に残す。
+fs.writeFileSync('dist/build-info.json', JSON.stringify({ time: new Date().toISOString() }));
 fs.copyFileSync('src/ui/ui.css', 'dist/ui.css');

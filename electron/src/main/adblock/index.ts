@@ -78,8 +78,16 @@ export function enableAdBlock(session: Session): void {
       return;
     }
   }
-  engine?.enableBlockingInSession(session);
-  enabledSessions++;
+  if (engine && !engine.isBlockingEnabled(session)) {
+    // 部品はセッションごとに ipcMain.handle で口を開くので、二つ目のプロファイルで同じ口が重なって投げる。
+    // 口の答えはどのセッションでも同じエンジンが返すだけなので、前のものを外してから当てる。
+    if (enabledSessions > 0) {
+      ipcMain.removeHandler('@ghostery/adblocker/inject-cosmetic-filters');
+      ipcMain.removeHandler('@ghostery/adblocker/is-mutation-observer-enabled');
+    }
+    engine.enableBlockingInSession(session);
+    enabledSessions++;
+  }
 }
 
 function registerHandlers(): void {

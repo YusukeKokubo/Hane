@@ -2,7 +2,14 @@
 import { Menu, type MenuItemConstructorOptions } from 'electron';
 import type { HaneWindow } from './window.ts';
 
-export function installMenu(front: () => HaneWindow | undefined, newWindow: () => void): void {
+export interface MenuContext {
+  front(): HaneWindow | undefined;
+  profiles(): { name: string; open: boolean; activate(): void }[];
+  newProfile(): void;
+  makeDefaultBrowser(): void;
+}
+
+export function installMenu({ front, profiles, newProfile, makeDefaultBrowser }: MenuContext): void {
   const on = (action: (w: HaneWindow) => void) => () => {
     const w = front();
     if (w) action(w);
@@ -13,12 +20,32 @@ export function installMenu(front: () => HaneWindow | undefined, newWindow: () =
     click: on((w) => w.activateBarItem(i + 1)),
   }));
   const template: MenuItemConstructorOptions[] = [
-    { role: 'appMenu' },
+    {
+      role: 'appMenu',
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { label: '既定のブラウザにする', click: makeDefaultBrowser },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
     {
       label: 'ファイル',
       submenu: [
         { label: '新しいタブ', accelerator: 'CmdOrCtrl+T', click: on((w) => w.newTab()) },
-        { label: '新しい窓', accelerator: 'CmdOrCtrl+N', click: newWindow },
+        {
+          label: 'プロファイル',
+          submenu: [
+            ...profiles().map((p) => ({ label: p.name, type: 'checkbox' as const, checked: p.open, click: p.activate })),
+            { type: 'separator' as const },
+            { label: '新しいプロファイル…', accelerator: 'CmdOrCtrl+N', click: newProfile },
+          ],
+        },
         { label: 'アドレスを開く', accelerator: 'CmdOrCtrl+L', click: on((w) => w.focusAddress()) },
         { label: '1Password で入力', accelerator: 'CmdOrCtrl+\\', click: on((w) => w.fillPassword()) },
         { type: 'separator' },

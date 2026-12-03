@@ -1,121 +1,142 @@
-// 入口。実体ごとの置き場を決め、窓を戻し、外部操作の口を開く。
-import { app, session as electronSession } from 'electron';
+// 入口。実体ごとの置き場を決め、プロファイルを読み、終えたときに開いていた窓を戻し、外部操作の口を開く。
+import { app } from 'electron';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { resolveAddress } from '../shared/address.ts';
 import { enableAdBlock } from './adblock/index.ts';
-import { BookmarkStore, type Bookmark } from '../shared/bookmarks.ts';
-import { convertSwift } from '../shared/swiftImport.ts';
-import { TabStore } from '../shared/tabs.ts';
 import { startControlServer } from './control.ts';
-import { instance, instanceDir, useInstanceDataDir } from './instance.ts';
+import { Downloads } from './downloads.ts';
+import { instanceDir, useInstanceDataDir } from './instance.ts';
 import { KeyNav } from './keynav/index.ts';
 import { installMenu } from './menu.ts';
-import { readJSON, writeJSON } from './storage.ts';
-import { HaneWindow, type SavedWindow } from './window.ts';
+import { Profile, loadProfiles, saveProfiles, type ProfileInfo } from './profiles.ts';
+import { HaneWindow } from './window.ts';
 
 useInstanceDataDir();
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 }
 
-const sessionFile = path.join(instanceDir, 'session.json');
-const bookmarksFile = path.join(instanceDir, 'bookmarks.json');
-let bookmarks: BookmarkStore;
-/** 初めて起動したとき、Swift 版から引き継いだ組。最初の窓に入れる。 */
-let importedGroups: SavedWindow | undefined;
-
-/**
- * 初めての起動（bookmarks.json がない）なら、Swift 版のブックマークと組を引き継ぐ。
- * 普段使いの実体だけが Swift 版の普段使いのデータを読む。HANE_IMPORT_SWIFT で読む置き場を指せる（確かめ用）。
- */
-function loadBookmarks(): void {
-  const saved = readJSON<{ bookmarks: Bookmark[] }>(bookmarksFile);
-  if (saved) {
-    bookmarks = new BookmarkStore(saved.bookmarks);
-    return;
-  }
-  const from =
-    process.env.HANE_IMPORT_SWIFT ??
-    (instance === 'default' ? path.join(os.homedir(), 'Library', 'Application Support', 'Hane') : undefined);
-  const imported = from
-    ? convertSwift(readJSON(path.join(from, 'bookmarks.json')), readJSON(path.join(from, 'session.json')))
-    : undefined;
-  bookmarks = new BookmarkStore(imported?.bookmarks);
-  if (imported && imported.groups.length > 0) {
-    const store = new TabStore({
-      groups: imported.groups,
-      tabs: [],
-      currentGroupId: imported.currentGroupId ?? imported.groups[0]!.id,
-      selectedByGroup: {},
-    });
-    importedGroups = { store: store.toJSON(), tabs: {} };
-  }
-  saveBookmarks();
-}
-
-function saveBookmarks(): void {
-  writeJSON(bookmarksFile, { version: 1, bookmarks: bookmarks.bookmarks });
-}
+/** 前に出た順。先頭が今の窓。 */
 const windows: HaneWindow[] = [];
-const saved = new Map<HaneWindow, SavedWindow>();
+const profiles: Profile[] = [];
 let quitting = false;
 const keyNav = new KeyNav(path.join(instanceDir, 'settings.json'), () => windows);
-
-function writeSession(): void {
-  writeJSON(sessionFile, { version: 1, windows: [...saved.values()] });
-}
+const downloads = new Downloads(() => {
+  for (const w of windows) w.refresh();
+});
+/** 起動を終える前に届いたリンク（既定のブラウザとして開かれたとき）。 */
+const pendingURLs: string[] = [];
 
 function front(): HaneWindow | undefined {
   return windows[0];
 }
 
-function openWindow(data?: SavedWindow): HaneWindow {
-  const session = electronSession.fromPartition('persist:default');
-  const w = new HaneWindow(session, bookmarks, data, {
-    saveBookmarks,
-    save(windowData) {
-      saved.set(w, windowData);
-      writeSession();
-    },
+function saveProfileList(): void {
+  // 終えるときに開いていた窓は、次に起動したとき戻す。
+  const open = profiles.filter((p) => p.window).map((p) => p.id);
+  saveProfiles(profiles, open.length > 0 || !quitting ? open : []);
+}
+
+/** ページのセッションへ、広告ブロック・キー操作・ダウンロードを当てる。ページを読ませる前に呼ぶ。 */
+function prepareSession(profile: Profile): void {
+  enableAdBlock(profile.session);
+  keyNav.attach(profile.session);
+  downloads.attach(profile.session);
+}
+
+/** プロファイルの窓を開く。開いていれば前に出す。 */
+function openProfile(profile: Profile): HaneWindow {
+  if (profile.window) {
+    profile.window.window.focus();
+    return profile.window;
+  }
+  const w = new HaneWindow({ profile, downloads }, profile.savedWindow(), {
+    save: (data) => profile.saveWindow(data),
+    createProfile,
     focused(window) {
       windows.splice(windows.indexOf(window), 1);
       windows.unshift(window);
     },
     closed(window) {
       windows.splice(windows.indexOf(window), 1);
-      // 終えるときに閉じた窓は次に戻すので残す。手で閉じた窓は戻さない。
-      if (!quitting) {
-        saved.delete(window);
-        writeSession();
-      }
+      profile.window = undefined;
+      if (!quitting) saveProfileList();
     },
   });
+  profile.window = w;
   windows.unshift(w);
+  saveProfileList();
   return w;
 }
 
+function createProfile(name: string): void {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  const existing = profiles.find((p) => p.name === trimmed);
+  if (existing) {
+    openProfile(existing);
+    return;
+  }
+  const profile = new Profile({ id: crypto.randomUUID(), name: trimmed });
+  prepareSession(profile);
+  profiles.push(profile);
+  openProfile(profile);
+  rebuildMenu();
+}
+
+function rebuildMenu(): void {
+  installMenu({
+    front,
+    profiles: () => profiles.map((p) => ({ name: p.name, open: !!p.window, activate: () => openProfile(p) })),
+    newProfile: () => front()?.askProfileName(),
+    makeDefaultBrowser: () => {
+      app.setAsDefaultProtocolClient('http');
+      app.setAsDefaultProtocolClient('https');
+    },
+  });
+}
+
+/** 外から来たリンクを、今の窓の新しいタブで開く。窓がなければ最後に使ったプロファイルの窓を開く。 */
+function openExternal(url: string): void {
+  const resolved = resolveAddress(url);
+  if (!resolved) return;
+  const w = front() ?? openProfile(profiles[0]!);
+  w.newTab(resolved);
+  w.window.focus();
+}
+
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  if (app.isReady()) openExternal(url);
+  else pendingURLs.push(url);
+});
 app.on('second-instance', () => front()?.window.focus());
 app.on('before-quit', () => {
   quitting = true;
+  saveProfileList();
   for (const w of windows) w.saveNow();
 });
 app.on('window-all-closed', () => {
   // macOS の作法どおり、窓を全部閉じても終えない。
 });
 app.on('activate', () => {
-  if (windows.length === 0) openWindow();
+  if (windows.length === 0) openProfile(profiles[0]!);
 });
 
 void app.whenReady().then(() => {
-  // ページを読ませる前にブロックを効かせる（窓を作るとタブのページが読み込みを始める）。
-  enableAdBlock(electronSession.fromPartition('persist:default'));
-  loadBookmarks();
-  keyNav.attach(electronSession.fromPartition('persist:default'));
-  const restored = readJSON<{ windows: SavedWindow[] }>(sessionFile)?.windows ?? [];
-  if (restored.length === 0) openWindow(importedGroups);
-  for (const data of restored.reverse()) openWindow(data);
-  installMenu(front, () => openWindow());
-  const buildTime = fs.statSync(__filename).mtime.toLocaleString('ja-JP');
+  const { profiles: infos, lastWindows } = loadProfiles();
+  // 引き継ぎは初めて開くときに一度だけなので、どのプロファイルも先に作っておく。
+  for (const info of infos as ProfileInfo[]) {
+    const profile = new Profile(info);
+    prepareSession(profile);
+    profiles.push(profile);
+  }
+  const reopen = lastWindows.map((id) => profiles.find((p) => p.id === id)).filter((p) => p !== undefined);
+  for (const profile of (reopen.length > 0 ? reopen : [profiles[0]!]).reverse()) openProfile(profile);
+  rebuildMenu();
+  for (const url of pendingURLs.splice(0)) openExternal(url);
+  const built = JSON.parse(fs.readFileSync(path.join(__dirname, 'build-info.json'), 'utf8')) as { time: string };
+  const buildTime = new Date(built.time).toLocaleString('ja-JP');
   startControlServer({ front, buildTime, keyNav });
 });

@@ -31,8 +31,21 @@ export type PasswordFillView =
   | { kind: 'failed'; message: string }
   | { kind: 'choosing'; items: { id: string; title: string; detail: string }[] };
 
+export interface DownloadView {
+  id: string;
+  filename: string;
+  path: string;
+  received: number;
+  total: number;
+  state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+}
+
 export interface UiState {
   instance: string;
+  /** この窓のプロファイルの名前。 */
+  profile: string;
+  /** アプリ全体のダウンロード。新しいものが先。 */
+  downloads: DownloadView[];
   groups: Group[];
   currentGroupId: string;
   tabs: TabView[];
@@ -67,6 +80,11 @@ export type UiCommand =
   | { type: 'unpinBookmark'; id: string; before?: string }
   | { type: 'moveBookmark'; id: string; pinned: boolean; before?: string }
   | { type: 'editBookmark'; id: string; title: string; url: string }
+  | { type: 'downloadOpen'; id: string }
+  | { type: 'downloadReveal'; id: string }
+  | { type: 'downloadCancel'; id: string }
+  | { type: 'downloadsClear' }
+  | { type: 'createProfile'; name: string }
   /** 右クリックのメニュー。本体が出す。 */
   | { type: 'tabMenu'; id: string }
   | { type: 'bookmarkMenu'; id: string }
@@ -91,6 +109,8 @@ export type UiCommand =
 export type UiEvent =
   | { type: 'state'; state: UiState }
   | { type: 'focusAddress' }
+  /** 新しいプロファイルの名前を尋ねる。 */
+  | { type: 'askProfileName' }
   /** ブックマークの編集欄を開く。 */
   | { type: 'editBookmark'; id: string };
 

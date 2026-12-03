@@ -13,11 +13,13 @@ import {
 } from 'electron';
 import path from 'node:path';
 import { resolveAddress, searchURL } from '../shared/address.ts';
-import type { Bookmark, BookmarkStore } from '../shared/bookmarks.ts';
+import type { Bookmark } from '../shared/bookmarks.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
 import { TabStore, type TabStoreData } from '../shared/tabs.ts';
 import { instance } from './instance.ts';
+import type { Downloads } from './downloads.ts';
 import { Page } from './page.ts';
+import type { Profile } from './profiles.ts';
 import { PasswordFill } from './password/fill.ts';
 import { fillWorldId } from './password/script.ts';
 import { createOnePasswordCLI } from './password/source.ts';
@@ -44,7 +46,7 @@ export interface SavedWindow {
 
 export interface WindowHooks {
   save(data: SavedWindow): void;
-  saveBookmarks(): void;
+  createProfile(name: string): void;
   focused(window: HaneWindow): void;
   closed(window: HaneWindow): void;
 }
@@ -81,9 +83,15 @@ export class HaneWindow {
   private readonly session: Session;
   private readonly hooks: WindowHooks;
 
-  constructor(session: Session, bookmarks: BookmarkStore, saved: SavedWindow | undefined, hooks: WindowHooks) {
-    this.session = session;
+  readonly profile: Profile;
+  private readonly downloads: Downloads;
+
+  constructor(context: { profile: Profile; downloads: Downloads }, saved: SavedWindow | undefined, hooks: WindowHooks) {
+    this.profile = context.profile;
+    this.downloads = context.downloads;
+    this.session = context.profile.session;
     this.hooks = hooks;
+    const bookmarks = context.profile.bookmarks;
     this.store = saved ? new TabStore(saved.store, bookmarks) : TabStore.empty(newId, 'general', bookmarks);
     for (const id of this.store.allPageIds()) {
       const tab = saved?.tabs[id];
@@ -176,6 +184,21 @@ export class HaneWindow {
         this.bookmarksChanged();
         break;
       }
+      case 'downloadOpen':
+        this.downloads.open(command.id);
+        break;
+      case 'downloadReveal':
+        this.downloads.reveal(command.id);
+        break;
+      case 'downloadCancel':
+        this.downloads.cancel(command.id);
+        break;
+      case 'downloadsClear':
+        this.downloads.clear();
+        break;
+      case 'createProfile':
+        this.hooks.createProfile(command.name);
+        break;
       case 'tabMenu':
         this.tabMenu(command.id);
         break;
@@ -352,6 +375,8 @@ export class HaneWindow {
     const { shared, pinned } = this.store.visibleBookmarks();
     return {
       instance,
+      profile: this.profile.name,
+      downloads: this.downloads.views(),
       groups: this.store.groups,
       currentGroupId: this.store.currentGroupId,
       tabs: this.store.tabs.map((t) => this.tabView(t.id, t.groupId)),
@@ -376,6 +401,17 @@ export class HaneWindow {
       this.store.openBookmark(closed.bookmarkId, id) !== undefined;
     if (!attached) this.store.restoreTab(id, closed.groupId ?? this.store.currentGroupId, closed.index);
     this.afterSelection();
+  }
+
+  /** 本体のほかの所（ダウンロードなど）が変わったので、画面へ写しを送り直す。 */
+  refresh(): void {
+    this.emit();
+  }
+
+  /** 新しいプロファイルの名前を画面に尋ねさせる。 */
+  askProfileName(): void {
+    this.ui.webContents.focus();
+    this.send({ type: 'askProfileName' });
   }
 
   saveNow(): void {
@@ -410,11 +446,11 @@ export class HaneWindow {
       return;
     }
     this.store.bookmarks.update(bookmark.id, { favicon: info.favicon });
-    this.hooks.saveBookmarks();
+    this.profile.saveBookmarks();
   }
 
   private bookmarksChanged(): void {
-    this.hooks.saveBookmarks();
+    this.profile.saveBookmarks();
     this.afterSelection();
   }
 

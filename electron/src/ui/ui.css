@@ -120,3 +120,24 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .password-panel.failure { padding: 12px; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; }
 .password-panel.failure p { margin: 0; align-self: stretch; }
 .password-panel.failure button { padding: 4px 16px; border-radius: 5px; background: var(--accent); color: #fff; }
+
+/* ダウンロード */
+.downloads { position: relative; }
+.downloads > button { position: relative; width: 28px; height: 28px; border-radius: 6px; font-size: 15px; color: var(--muted); overflow: hidden; }
+.downloads > button:hover { background: #0001; }
+.downloads .progress { position: absolute; left: 0; bottom: 2px; height: 2px; background: var(--accent); }
+.downloads-panel {
+  position: absolute; top: 32px; right: 0; z-index: 11; width: 320px; max-height: 420px; overflow: auto; padding: 4px;
+  background: #fff; border-radius: 8px; box-shadow: 0 6px 24px #0003, 0 0 0 0.5px #0003;
+}
+.download { padding: 6px 8px; border-radius: 5px; }
+.download:hover { background: #0000000a; }
+.download .name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.download .detail { font-size: 11px; color: var(--muted); }
+.download.cancelled .name, .download.interrupted .name { color: var(--muted); }
+.download .actions { display: flex; gap: 4px; margin-top: 3px; }
+.download .actions button { padding: 2px 8px; border-radius: 4px; background: #0000000d; font-size: 11px; }
+.downloads-panel hr { border: none; border-top: 1px solid #0001; margin: 4px 0; }
+.downloads-panel .clear { width: 100%; padding: 5px 8px; border-radius: 5px; text-align: left; color: var(--muted); }
+.downloads-panel .clear:hover { background: #0000000d; }
+.profile-badge { padding: 2px 8px; border-radius: 10px; background: #0a66d81a; color: var(--accent); font-weight: 600; white-space: nowrap; }

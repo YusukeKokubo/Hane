@@ -18,8 +18,13 @@ export class KeyNav {
   }
 
   /** ページのセッションへ preload を入れ、頼みの口を開く。 */
+  private listening = false;
+
+  /** プロファイルのセッションごとに呼ぶ。頼みの口はアプリ全体で一つなので、一度だけ開く。 */
   attach(session: Session): void {
     session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-keynav.cjs') });
+    if (this.listening) return;
+    this.listening = true;
     ipcMain.handle(keyNavChannel.hello, (e) => {
       if (!this.isMainFrame(e)) return false;
       if (!this.asked.has(e.sender)) {
