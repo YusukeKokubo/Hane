@@ -139,13 +139,16 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .blank-page { background: var(--surface); display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 14px; }
 
 /* ポップオーバー */
-.popover.alert { left: 50%; top: 90px; width: 300px; margin-left: -150px; gap: 10px; }
-.popover.alert h3 { margin: 0; font-size: 13px; }
+.popover.alert { inset: 90px 0 auto; margin: 0 auto; width: 300px; gap: 10px; }
+.popover.profile-namer { inset: 80px 0 auto; margin: 0 auto; }
+.popover.alert .title { margin: 0; font-size: 13px; }
 .popover.alert p { margin: 0; color: var(--muted); }
 .popover {
-  position: fixed; z-index: 11; width: 320px; padding: 12px; display: grid; gap: 8px;
+  position: fixed; margin: 0; border: none; color: var(--text); width: 320px; padding: 12px; display: grid; gap: 8px;
   background: var(--surface); border-radius: 10px; box-shadow: 0 8px 30px #0003, 0 0 0 0.5px rgb(var(--ink) / 0.2);
 }
+.popover .fields { display: grid; gap: 8px; }
+.popover::backdrop { background: transparent; }
 .popover label { display: grid; gap: 3px; color: var(--muted); }
 .popover input { padding: 5px 8px; font: inherit; color: var(--text); border: 1px solid rgb(var(--ink) / 0.2); border-radius: 5px; }
 .popover .buttons { display: flex; justify-content: flex-end; gap: 6px; }
@@ -161,10 +164,10 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
   position: absolute; top: 32px; right: 0; z-index: 11; width: 300px; padding: 4px;
   background: var(--surface); border-radius: 8px; box-shadow: 0 6px 24px #0003, 0 0 0 0.5px rgb(var(--ink) / 0.2);
 }
-.password-panel.choices button { display: flex; flex-direction: column; width: 100%; padding: 6px 8px; border-radius: 5px; text-align: left; }
-.password-panel.choices button.selected { background: var(--accent); color: #fff; }
+.password-panel.choices .choice { display: flex; outline: none; cursor: default; flex-direction: column; width: 100%; padding: 6px 8px; border-radius: 5px; text-align: left; }
+.password-panel.choices .choice:focus, .password-panel.choices .choice[data-highlighted] { background: var(--accent); color: #fff; }
 .password-panel .detail { font-size: 11px; color: var(--muted); }
-.password-panel button.selected .detail { color: #fffc; }
+.password-panel .choice:focus .detail, .password-panel .choice[data-highlighted] .detail { color: #fffc; }
 .password-panel.failure { padding: 12px; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; }
 .password-panel.failure p { margin: 0; align-self: stretch; }
 .password-panel.failure button { padding: 4px 16px; border-radius: 5px; background: var(--accent); color: #fff; }
@@ -175,7 +178,7 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .downloads > button:hover { background: rgb(var(--ink) / 0.07); }
 .downloads .progress { position: absolute; left: 0; bottom: 2px; height: 2px; background: var(--accent); }
 .downloads-panel {
-  position: absolute; top: 32px; right: 0; z-index: 11; width: 320px; max-height: 420px; overflow: auto; padding: 4px;
+  margin: 0; border: none; color: var(--text); width: 320px; max-height: min(420px, var(--available-height)); overflow: auto; padding: 4px;
   background: var(--surface); border-radius: 8px; box-shadow: 0 6px 24px #0003, 0 0 0 0.5px rgb(var(--ink) / 0.2);
 }
 .download { padding: 6px 8px; border-radius: 5px; }
@@ -192,14 +195,14 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 
 /* アドレスバーの候補 */
 .suggestions {
-  position: absolute; z-index: 11; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 4px; list-style: none;
+  margin: 0; border: none; color: var(--text); width: var(--anchor-width); max-height: var(--available-height); overflow-y: auto; padding: 4px;
   background: var(--surface); border-radius: 10px; box-shadow: 0 8px 30px #0003, 0 0 0 0.5px rgb(var(--ink) / 0.2);
 }
-.suggestions li { display: flex; gap: 10px; align-items: baseline; padding: 5px 10px; border-radius: 6px; }
-.suggestions li.picked { background: var(--accent); color: #fff; }
-.suggestions .title { flex: 0 1 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.suggestions .url { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
-.suggestions li.picked .url { color: #ffffffcc; }
+.suggestion { display: flex; gap: 10px; align-items: baseline; padding: 5px 10px; border-radius: 6px; }
+.suggestion[data-highlighted] { background: var(--accent); color: #fff; }
+.suggestion .title { flex: 0 1 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.suggestion .url { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+.suggestion[data-highlighted] .url { color: #ffffffcc; }
 
 /* まっさらなタブ */
 .newtab { height: 100%; overflow-y: auto; background: var(--page); }

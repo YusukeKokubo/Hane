@@ -31,7 +31,8 @@ Solid 2.0 は React とも Solid 1.x とも書き方が違う。書く前に、�
 - 本体から丸ごと届く `UiState` は、`App` の store へ id で突き合わせて流し込む（`reconcile`）。部品は props をばらさずに `props.state.x` で読む。
 - `solid-js`、`@solidjs/web`、`@solidjs/compiler` は版を固定してある。上げるときは三つをそろえる（変換器とランタイムの版が合わないと、イベントの付け方が食い違って押しても何も起きない）。
 - `aria-selected` や `draggable` は `'true'`/`'false'` の文字で渡す。真偽値だと属性があるかないかになる。
-- メニューや一覧のキー操作・フォーカス・ARIA は ui-sdk（`@ui-sdk/solid`、`@ui-sdk/core`）に任せる。今は組の切り替えの一覧が Menu。使う前に `node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md` を読み、部品ごとの手引きは `node_modules/@ui-sdk/solid/docs/components/` を見る。まだ beta なので版を固定してあり、上げるときは二つをそろえて触って確かめる。Menu 一つで画面の JS が 200KB ほど増えた（ほとんどが core。部品を足すほど共有される）。
+- 一覧・候補・欄のキー操作、フォーカス、ARIA は ui-sdk（`@ui-sdk/solid`、`@ui-sdk/core`）に任せる。組の切り替えは Menu、アドレスバーは Autocomplete、1Password の候補は Listbox、名前の欄は Dialog、ブックマークの編集欄とダウンロードの一覧は Popover。使う前に `node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md` を読み、部品ごとの手引きは `node_modules/@ui-sdk/solid/docs/components/` を見る。まだ beta なので版を固定してあり、上げるときは二つをそろえて触って確かめる。画面の JS は ui-sdk で 101KB から 395KB に増えた（ほとんどが core）。
+- hanectl で裏にいる窓を触ると、`focus()` しても focus の出来事が届かない。ui-sdk の一覧はそれでフォーカスの位置を数えるので、確かめでは `FocusEvent('focus')` や `focusin` を手で流す。
 
 ## 動かして確かめる
 

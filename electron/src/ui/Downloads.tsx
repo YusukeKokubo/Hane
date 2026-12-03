@@ -1,6 +1,7 @@
 // ダウンロードの一覧。一つでもあればツールバーにボタンを出し、押すと一覧が開く。
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
 import type { DownloadView } from '../shared/protocol.ts';
+import { Popover, PopoverContent, PopoverTrigger } from '@ui-sdk/solid/popover';
 import { useOverlay } from './useOverlay.ts';
 
 const send = (...args: Parameters<typeof window.hane.send>) => window.hane.send(...args);
@@ -14,15 +15,14 @@ export function DownloadsButton(props: { downloads: DownloadView[] }) {
   return (
     <Show when={props.downloads.length > 0}>
       <div class="downloads">
-        <button title="ダウンロード" onClick={() => setOpen((o) => !o)}>
-          ↓
-          <Show when={active().length > 0}>
-            <span class="progress" style={{ width: `${Math.round(progress() * 100)}%` }} />
-          </Show>
-        </button>
-        <Show when={open()}>
-          <div class="backdrop" onMouseDown={() => setOpen(false)} />
-          <div class="downloads-panel">
+        <Popover open={open()} onOpenChange={(next) => setOpen(next)}>
+          <PopoverTrigger title="ダウンロード" aria-label="ダウンロード">
+            ↓
+            <Show when={active().length > 0}>
+              <span class="progress" style={{ width: `${Math.round(progress() * 100)}%` }} />
+            </Show>
+          </PopoverTrigger>
+          <PopoverContent class="downloads-panel" aria-label="ダウンロード" side="bottom" align="end" sideOffset={4}>
             <For each={props.downloads}>
               {(d) => (
                 <div class={['download', d.state]} onDblClick={() => send({ type: 'downloadOpen', id: d.id })}>
@@ -48,8 +48,8 @@ export function DownloadsButton(props: { downloads: DownloadView[] }) {
             <button class="clear" onClick={() => send({ type: 'downloadsClear' })}>
               終わったものを一覧から消す
             </button>
-          </div>
-        </Show>
+          </PopoverContent>
+        </Popover>
       </div>
     </Show>
   );

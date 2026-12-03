@@ -1,5 +1,6 @@
 // 1Password で入れる鍵のボタン。待っている間は回り、候補が複数のときの一覧と、入れられなかったときの理由をここから出す。
-import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js';
+import { createMemo, For, Match, onSettled, Show, Switch } from 'solid-js';
+import { createListboxController, Listbox, ListboxItem } from '@ui-sdk/solid/listbox';
 import type { PasswordFillView } from '../shared/protocol.ts';
 import { useOverlay } from './useOverlay.ts';
 
@@ -35,36 +36,41 @@ export function PasswordFillButton(props: { fill: PasswordFillView; enabled: boo
 }
 
 function Choices(props: { items: { id: string; title: string; detail: string }[] }) {
-  const [selected, setSelected] = createSignal(0);
+  const list = createListboxController();
   onSettled(() => {
-    // 矢印キーで選び、Return で入れる。
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowDown') setSelected((n) => Math.min(n + 1, props.items.length - 1));
-      else if (e.key === 'ArrowUp') setSelected((n) => Math.max(n - 1, 0));
-      else if (e.key === 'Enter') send({ type: 'passwordChoose', id: props.items[selected()]!.id });
-      else if (e.key === 'Escape') send({ type: 'passwordDismiss' });
-      else return;
-      e.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    // 一覧を出したら、画面にキーが届くようにしてもらう。
+    // 一覧を出したら、画面にキーが届くようにしてもらい、先頭の候補にフォーカスを置く。
     window.focus();
-    return () => window.removeEventListener('keydown', onKey);
+    const first = props.items[0];
+    if (first) list.highlight(first.id);
+    list.focus();
   });
 
+  // 矢印・頭文字・Return での選び方は ui-sdk の Listbox に任せ、選んだら入れてもらう。
   return (
-    <div class="password-panel choices">
+    <Listbox
+      class="password-panel choices"
+      aria-label="1Password のログイン"
+      activation="manual"
+      value={null}
+      controller={list}
+      onValueChange={(id, details) => {
+        if (details.reason === 'item-press' && id) send({ type: 'passwordChoose', id });
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') send({ type: 'passwordDismiss' });
+      }}
+    >
       <For each={props.items}>
-        {(item, i) => (
-          <button class={{ selected: i() === selected() }} onMouseEnter={() => setSelected(i())} onClick={() => send({ type: 'passwordChoose', id: item.id })}>
+        {(item) => (
+          <ListboxItem class="choice" value={item.id} label={item.title}>
             <span>{item.title}</span>
             <Show when={item.detail}>
               <span class="detail">{item.detail}</span>
             </Show>
-          </button>
+          </ListboxItem>
         )}
       </For>
-    </div>
+    </Listbox>
   );
 }
 
