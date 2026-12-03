@@ -205,14 +205,24 @@ async function windowScreenshot(w: HaneWindow): Promise<Buffer> {
   const scale = screen.getDisplayMatching(w.window.getBounds()).scaleFactor;
   const [width, height] = w.window.getContentSize().map((n) => Math.round(n * scale)) as [number, number];
   const canvas = Buffer.alloc(width * height * 4, 0xff);
-  const ui = await w.ui.webContents.capturePage();
-  blit(canvas, width, height, ui.toBitmap({ scaleFactor: scale }), ui.getSize(scale).width, 0, 0);
-  const page = w.selectedPage();
-  if (page) {
+  const drawUi = async () => {
+    const ui = await w.ui.webContents.capturePage();
+    blit(canvas, width, height, ui.toBitmap({ scaleFactor: scale }), ui.getSize(scale).width, 0, 0);
+  };
+  const drawPage = async () => {
+    const page = w.selectedPage();
+    if (!page) return;
     const shot = await page.webContents.capturePage();
-    const size = shot.getSize(scale);
     const rect = w.pageRect;
-    blit(canvas, width, height, shot.toBitmap({ scaleFactor: scale }), size.width, Math.round(rect.x * scale), Math.round(rect.y * scale));
+    blit(canvas, width, height, shot.toBitmap({ scaleFactor: scale }), shot.getSize(scale).width, Math.round(rect.x * scale), Math.round(rect.y * scale));
+  };
+  // 窓の中と同じ重なり順で描く。一覧などを出している間は、画面がページより手前にいる。
+  if (w.overlay) {
+    await drawPage();
+    await drawUi();
+  } else {
+    await drawUi();
+    await drawPage();
   }
   return nativeImage.createFromBitmap(canvas, { width, height, scaleFactor: scale }).toPNG();
 }

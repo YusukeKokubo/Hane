@@ -71,7 +71,8 @@ export class HaneWindow {
   readonly store: TabStore;
   private readonly contents = new Map<string, Content>();
   pageRect: Rect = { x: 0, y: 0, width: 0, height: 0 };
-  private overlay = false;
+  /** 画面がページより手前に出ているか（一覧やポップオーバーを出している間）。 */
+  overlay = false;
   private readonly password = new PasswordFill(createOnePasswordCLI(), () => this.emit());
   private shown: Page | undefined;
   private emitQueued = false;

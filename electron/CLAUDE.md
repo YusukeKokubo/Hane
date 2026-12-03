@@ -18,7 +18,10 @@ Swift 版（リポジトリ直下）を置き換えるために作っている E
 npm run build       # esbuild で dist/ にまとめる（1秒かからない）
 npm run typecheck   # tsc で型を見る（build は型を見ない）
 npm test            # node:test で src/shared の純粋な部分を見る
+scripts/bundle.sh [--install] [--run]  # build/ に Hane Electron.app を作る。--install で ~/Applications に置く
 ```
+
+新しい作業ツリーでは、`npm install` のあとに `node node_modules/electron/install.js` も回す（npm の allowScripts で Electron 本体の取り込みが止まるため）。
 
 ## 動かして確かめる
 
@@ -35,9 +38,13 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
 
 ## 構成
 
-- `src/shared` — Electron に依らない部分。`tabs.ts`（タブと組）、`address.ts`（アドレスバーの入力の解釈）、`protocol.ts`（本体と画面の受け渡し）、`paths.ts`（実体ごとの置き場）。
-- `src/main` — 本体。`index.ts`（入口、窓の保存と復元）、`window.ts`（窓一枚。画面を窓いっぱいに敷き、選んでいるタブのページを画面が知らせた枠 `pageRect` に重ねる。一覧などページに重なるものを出す間は `overlay` で画面を手前に出す）、`page.ts`（`WebContentsView` 一つ）、`menu.ts`、`control.ts`（hanectl の命令）。
-- `src/main/control/` — hanectl のページ命令。`pageCommands.ts`（命令の振り分けと中身）、`frames.ts`（iframe をたどってスクリプトを走らせる）、`scripts.ts`（Swift 版の PageScripts から移したページ内スクリプト）、`input.ts` と `keys.ts`（本物の入力）、`log.ts`、`requests.ts`、`args.ts`、`help.ts`。純粋な部分は test/control.test.ts。
-- `src/preload/ui.ts` — 画面に `window.hane`（send と onEvent）だけを渡す。
-- `src/ui` — 窓まわりの画面。
+- `src/shared` — Electron に依らない部分。`tabs.ts`（タブと組、ブックマークから開いたページ、選択の決まり）、`bookmarks.ts`（どの組でも並ぶものと組の固定）、`address.ts`（アドレスバーの入力の解釈）、`protocol.ts`（本体と画面の受け渡し）、`paths.ts`（実体ごとの置き場）、`swiftImport.ts`（Swift 版のブックマークと組の写し）、`hidden-elements.ts`。
+- `src/main` — 本体。
+  - `index.ts`（入口。プロファイルを読み、セッションに広告ブロック・キー操作・ダウンロードを当て、終えたときの窓を戻す）、`profiles.ts`（プロファイル一つに窓は一枚。置き場は `profiles/<id>/`、初めて開くときに Swift 版から引き継ぐ）。
+  - `window.ts`（窓一枚。画面を窓いっぱいに敷き、選んでいるタブのページを画面が知らせた枠 `pageRect` に重ねる。一覧などページに重なるものを出す間は `overlay` で画面を手前に出す。眠らせる・閉じたタブを戻す・右クリックのメニューもここ）、`page.ts`（`WebContentsView` 一つ。大きさを指定した window.open は opener つきの小窓で開く）。
+  - `menu.ts`、`downloads.ts`（アプリ全体で一つ）、`adblock/`（`@ghostery/adblocker-electron`。二つ目のセッションで ipc の口が重なるのを index.ts で避けている）、`keynav/`、`password/`（op CLI）。
+  - `control.ts` と `control/`（hanectl の命令。ページの読み書きは `control/pageCommands.ts`、仕様の文面は `control/help.ts`）。
+- `src/preload` — `ui.ts`（画面に `window.hane` だけを渡す）、`keynav.ts`、`adblock/`（ページのセッションの preload。isolated world）。
+- `src/ui` — 窓まわりの画面（React）。`TabBar.tsx`（ブックマーク・組の切り替え・組の固定・タブ。ドラッグで行き来）、`AddressBar.tsx`、`GroupSwitcher.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`。ページに重なるものは `useOverlay` を使う。
 - `src/hanectl` — 命令を送るだけの CLI。
+- `scripts/` — `bundle.sh`、`package.mjs`。
