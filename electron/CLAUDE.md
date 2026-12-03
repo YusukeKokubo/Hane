@@ -31,6 +31,7 @@ Solid 2.0 は React とも Solid 1.x とも書き方が違う。書く前に、�
 - 本体から丸ごと届く `UiState` は、`App` の store へ id で突き合わせて流し込む（`reconcile`）。部品は props をばらさずに `props.state.x` で読む。
 - `solid-js`、`@solidjs/web`、`@solidjs/compiler` は版を固定してある。上げるときは三つをそろえる（変換器とランタイムの版が合わないと、イベントの付け方が食い違って押しても何も起きない）。
 - `aria-selected` や `draggable` は `'true'`/`'false'` の文字で渡す。真偽値だと属性があるかないかになる。
+- 部品集の ui-sdk（`@ui-sdk/solid`）は、組の一覧を Menu に替えて試し、入れなかった（2026-12、0.1.0-beta.24）。矢印・頭文字・Esc・フォーカスの戻しはよく動いたが、Menu 一つで画面の JS が 101KB から 299KB に増えた（ほとんどが `@ui-sdk/core`）。キー操作だけ欲しいときは、core の `createRovingFocus`（7KB ほど）と `createTypeahead`（2KB ほど）を単独で取り込む手がある。
 
 ## 動かして確かめる
 
