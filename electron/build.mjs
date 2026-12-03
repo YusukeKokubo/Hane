@@ -7,6 +7,7 @@ fs.mkdirSync('dist', { recursive: true });
 await Promise.all([
   build({ ...common, entryPoints: ['src/main/index.ts'], outfile: 'dist/main.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/ui.ts'], outfile: 'dist/preload-ui.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({ ...common, entryPoints: ['src/preload/keynav.ts'], outfile: 'dist/preload-keynav.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/hanectl/index.ts'], outfile: 'dist/hanectl.cjs', platform: 'node', format: 'cjs' }),
   build({ ...common, entryPoints: ['src/ui/index.tsx'], outfile: 'dist/ui.js', platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, minify: true }),
 ]);

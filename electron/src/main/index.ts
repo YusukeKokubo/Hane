@@ -8,6 +8,7 @@ import { convertSwift } from '../shared/swiftImport.ts';
 import { TabStore } from '../shared/tabs.ts';
 import { startControlServer } from './control.ts';
 import { instance, instanceDir, useInstanceDataDir } from './instance.ts';
+import { KeyNav } from './keynav/index.ts';
 import { installMenu } from './menu.ts';
 import { readJSON, writeJSON } from './storage.ts';
 import { HaneWindow, type SavedWindow } from './window.ts';
@@ -58,6 +59,7 @@ function saveBookmarks(): void {
 const windows: HaneWindow[] = [];
 const saved = new Map<HaneWindow, SavedWindow>();
 let quitting = false;
+const keyNav = new KeyNav(path.join(instanceDir, 'settings.json'), () => windows);
 
 function writeSession(): void {
   writeJSON(sessionFile, { version: 1, windows: [...saved.values()] });
@@ -106,10 +108,11 @@ app.on('activate', () => {
 
 void app.whenReady().then(() => {
   loadBookmarks();
+  keyNav.attach(electronSession.fromPartition('persist:default'));
   const restored = readJSON<{ windows: SavedWindow[] }>(sessionFile)?.windows ?? [];
   if (restored.length === 0) openWindow(importedGroups);
   for (const data of restored.reverse()) openWindow(data);
   installMenu(front, () => openWindow());
   const buildTime = fs.statSync(__filename).mtime.toLocaleString('ja-JP');
-  startControlServer({ front, buildTime });
+  startControlServer({ front, buildTime, keyNav });
 });
