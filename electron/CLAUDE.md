@@ -37,6 +37,7 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
 
 - `src/shared` — Electron に依らない部分。`tabs.ts`（タブと組）、`address.ts`（アドレスバーの入力の解釈）、`protocol.ts`（本体と画面の受け渡し）、`paths.ts`（実体ごとの置き場）。
 - `src/main` — 本体。`index.ts`（入口、窓の保存と復元）、`window.ts`（窓一枚。画面を窓いっぱいに敷き、選んでいるタブのページを画面が知らせた枠 `pageRect` に重ねる。一覧などページに重なるものを出す間は `overlay` で画面を手前に出す）、`page.ts`（`WebContentsView` 一つ）、`menu.ts`、`control.ts`（hanectl の命令）。
+- `src/main/control/` — hanectl のページ命令。`pageCommands.ts`（命令の振り分けと中身）、`frames.ts`（iframe をたどってスクリプトを走らせる）、`scripts.ts`（Swift 版の PageScripts から移したページ内スクリプト）、`input.ts` と `keys.ts`（本物の入力）、`log.ts`、`requests.ts`、`args.ts`、`help.ts`。純粋な部分は test/control.test.ts。
 - `src/preload/ui.ts` — 画面に `window.hane`（send と onEvent）だけを渡す。
 - `src/ui` — 窓まわりの画面。
 - `src/hanectl` — 命令を送るだけの CLI。

@@ -14,7 +14,7 @@
 - [ ] 5. キーでの操作: Swift 版の KeyNavigation のページ内スクリプトを移す。使わないサイトの設定
 - [ ] 6. 1Password: op CLI で ⌘\
 - [ ] 7. 残り: ダウンロード、プロファイルと窓、ページのダイアログ、既定のブラウザ、設定の窓
-- [ ] 8. hanectl を Swift 版並みに: snapshot・click・type・press・logs・wait など（PageScripts を移す）
+- [x] 8. hanectl を Swift 版並みに: snapshot・click・fill・press・wait・logs・requests・page-click など（PageScripts を移した。ui-snapshot と ui-click も）
 - [ ] 9. アプリとしてまとめる（Hane.app、~/Applications へ置く）、普段使いへ乗り換え、Swift 版を消してこちらを直下へ
 
 ログインの状態（クッキー）は WebKit から移せないので、乗り換えたら各サイトにログインし直す。

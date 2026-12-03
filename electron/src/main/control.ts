@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { resolveAddress } from '../shared/address.ts';
 import { controlSocket, instance } from './instance.ts';
+import { hoistTab } from './control/args.ts';
+import { pageCommand } from './control/pageCommands.ts';
+import { pageHelp } from './control/help.ts';
 import type { HaneWindow } from './window.ts';
 
 export interface ControlContext {
@@ -46,8 +49,6 @@ const help = `命令:
   select <番号>            今の組の n 番目のタブを選ぶ
   close [番号]             タブを閉じる（省くと選んでいるもの）
   back | forward | reload  戻る・進む・読み込み直す（読み込み終わるまで待つ）
-  text                     ページの本文
-  eval <JS>                ページで JS を走らせて結果を JSON で返す
   ui-eval <JS>             窓まわりの画面で JS を走らせる
   groups                   組の一覧（[ ] が今の組）
   group <名前>             組を切り替える
@@ -58,15 +59,17 @@ const help = `命令:
   quit                     終える`;
 
 function run(context: ControlContext, args: string[]): Reply {
-  const [name = 'help', ...rest] = args;
+  const [name = 'help', ...rest] = hoistTab(args);
   const arg = rest.join(' ');
-  if (name === 'help') return help;
+  if (name === 'help') return `${help}\n${pageHelp}`;
   if (name === 'quit') {
     setImmediate(() => app.quit());
     return 'quit';
   }
   const w = context.front();
   if (!w) throw new Error('窓がない');
+  const paged = pageCommand({ w, uiText: () => uiText(w, context.buildTime) }, name, rest);
+  if (paged) return paged;
   switch (name) {
     case 'ui':
       return uiText(w, context.buildTime);
@@ -101,10 +104,6 @@ function run(context: ControlContext, args: string[]): Reply {
       w.command({ type: name });
       return waitLoad(page.webContents).then(() => tabsText(w));
     }
-    case 'text':
-      return requirePage(w).webContents.executeJavaScript('document.body?.innerText ?? ""');
-    case 'eval':
-      return requirePage(w).webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
     case 'ui-eval':
       return w.ui.webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
     case 'groups':
@@ -130,7 +129,7 @@ function run(context: ControlContext, args: string[]): Reply {
     case 'window-screenshot':
       return windowScreenshot(w).then((png) => save(arg, png));
     default:
-      throw new Error(`知らない命令: ${name}\n${help}`);
+      throw new Error(`知らない命令: ${name}\n${help}\n${pageHelp}`);
   }
 }
 

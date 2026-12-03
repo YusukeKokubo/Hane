@@ -61,6 +61,7 @@ export function App() {
 function Tab({ tab, selected }: { tab: TabView; selected: boolean }) {
   return (
     <div
+      role="tab"
       className={`tab${selected ? ' selected' : ''}`}
       title={`${tab.title}\n${tab.url}`}
       onMouseDown={(e) => {
