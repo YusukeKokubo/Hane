@@ -13,12 +13,27 @@ export interface TabView {
   loading: boolean;
 }
 
+export interface BookmarkView {
+  id: string;
+  title: string;
+  url: string;
+  groupId?: string;
+  favicon?: string;
+  /** そこから開いているページ。開いていなければなし。 */
+  pageId?: string;
+  loading: boolean;
+}
+
 export interface UiState {
   instance: string;
   groups: Group[];
   currentGroupId: string;
   tabs: TabView[];
+  /** 今の組でバーに並べるブックマーク。shared はどの組でも並ぶもの、pinned は今の組の固定。 */
+  bookmarks: { shared: BookmarkView[]; pinned: BookmarkView[] };
   selectedId?: string;
+  /** 選んでいるページ。普通のタブでもブックマークのページでも。 */
+  selected?: TabView;
   canGoBack: boolean;
   canGoForward: boolean;
 }
@@ -35,7 +50,18 @@ export type UiCommand =
   | { type: 'newTab' }
   | { type: 'select'; id: string }
   | { type: 'close'; id: string }
-  | { type: 'move'; id: string; index: number }
+  /** 普通のタブを、今の組の before の前へ（省くと末尾へ）。 */
+  | { type: 'move'; id: string; before?: string }
+  | { type: 'openBookmark'; id: string }
+  /** 普通のタブをブックマークにする。pinned なら今の組の固定、そうでなければどの組でも並ぶもの。 */
+  | { type: 'pinTab'; id: string; pinned: boolean; before?: string }
+  /** ブックマークを消し、開いていたページは普通のタブとして before の前に残す。 */
+  | { type: 'unpinBookmark'; id: string; before?: string }
+  | { type: 'moveBookmark'; id: string; pinned: boolean; before?: string }
+  | { type: 'editBookmark'; id: string; title: string; url: string }
+  /** 右クリックのメニュー。本体が出す。 */
+  | { type: 'tabMenu'; id: string }
+  | { type: 'bookmarkMenu'; id: string }
   | { type: 'back' }
   | { type: 'forward' }
   | { type: 'reload' }
@@ -50,6 +76,10 @@ export type UiCommand =
   | { type: 'overlay'; on: boolean };
 
 /** 本体から ui へ送る知らせ。 */
-export type UiEvent = { type: 'state'; state: UiState } | { type: 'focusAddress' };
+export type UiEvent =
+  | { type: 'state'; state: UiState }
+  | { type: 'focusAddress' }
+  /** ブックマークの編集欄を開く。 */
+  | { type: 'editBookmark'; id: string };
 
 export const uiChannel = { command: 'hane:command', event: 'hane:event' } as const;

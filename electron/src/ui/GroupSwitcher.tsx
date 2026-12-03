@@ -1,7 +1,8 @@
 // 組の切り替え。今の組の名前を押すと一覧が開き、ほかの組を選んだり新しい組を作ったりできる。
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Group } from '../shared/tabs.ts';
 import type { TabView } from '../shared/protocol.ts';
+import { useOverlay } from './useOverlay.ts';
 
 export function GroupSwitcher({ groups, currentId, tabs }: { groups: Group[]; currentId: string; tabs: TabView[] }) {
   const [open, setOpen] = useState(false);
@@ -9,9 +10,7 @@ export function GroupSwitcher({ groups, currentId, tabs }: { groups: Group[]; cu
   const current = groups.find((g) => g.id === currentId);
 
   // 一覧はページの上に重なるので、開いている間は画面をページより手前に出してもらう。
-  useEffect(() => {
-    window.hane.send({ type: 'overlay', on: open });
-  }, [open]);
+  useOverlay(open);
 
   const close = () => {
     setOpen(false);

@@ -1,40 +1,34 @@
-// 窓まわりの画面。上から、タブバー（組の切り替えとタブ）、ナビゲーションの段、ページの枠。
+// 窓まわりの画面。上から、タブバー（ブックマーク・組の切り替え・タブ）、ナビゲーションの段、ページの枠。
 // 状態は本体から写しを受けるだけで、操作は全部 window.hane.send で本体へ頼む。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { TabView, UiState } from '../shared/protocol.ts';
+import type { UiState } from '../shared/protocol.ts';
 import { AddressBar } from './AddressBar.tsx';
-import { GroupSwitcher } from './GroupSwitcher.tsx';
+import { BookmarkEditor } from './BookmarkEditor.tsx';
+import { TabBar } from './TabBar.tsx';
 
 const send = (...args: Parameters<typeof window.hane.send>) => window.hane.send(...args);
 
 export function App() {
   const [state, setState] = useState<UiState>();
   const [addressFocus, setAddressFocus] = useState(0);
+  const [editing, setEditing] = useState<string>();
 
   useEffect(() => {
     window.hane.onEvent((event) => {
       if (event.type === 'state') setState(event.state);
       else if (event.type === 'focusAddress') setAddressFocus((n) => n + 1);
+      else if (event.type === 'editBookmark') setEditing(event.id);
     });
   }, []);
 
   if (!state) return null;
-  const visible = state.tabs.filter((t) => t.groupId === state.currentGroupId);
-  const selected = state.tabs.find((t) => t.id === state.selectedId);
+  const selected = state.selected;
+  const bookmarks = [...state.bookmarks.shared, ...state.bookmarks.pinned];
+  const editingBookmark = bookmarks.find((b) => b.id === editing);
 
   return (
     <div className="window">
-      <div className="tabbar">
-        <GroupSwitcher groups={state.groups} currentId={state.currentGroupId} tabs={state.tabs} />
-        <div className="tabs">
-          {visible.map((tab) => (
-            <Tab key={tab.id} tab={tab} selected={tab.id === state.selectedId} />
-          ))}
-          <button className="new-tab" title="新しいタブ (⌘T)" onClick={() => send({ type: 'newTab' })}>
-            +
-          </button>
-        </div>
-      </div>
+      <TabBar state={state} />
       <div className="toolbar">
         <button disabled={!state.canGoBack} title="戻る (⌘[)" onClick={() => send({ type: 'back' })}>
           ‹
@@ -54,32 +48,7 @@ export function App() {
         <AddressBar url={selected?.url ?? ''} tabId={selected?.id} focusRequest={addressFocus} />
       </div>
       <PageSlot blank={!selected || selected.kind === 'blank'} />
-    </div>
-  );
-}
-
-function Tab({ tab, selected }: { tab: TabView; selected: boolean }) {
-  return (
-    <div
-      className={`tab${selected ? ' selected' : ''}`}
-      title={`${tab.title}\n${tab.url}`}
-      onMouseDown={(e) => {
-        if (e.button === 0) send({ type: 'select', id: tab.id });
-      }}
-      onAuxClick={(e) => {
-        if (e.button === 1) send({ type: 'close', id: tab.id });
-      }}
-    >
-      {tab.loading ? <span className="spinner" /> : tab.favicon ? <img className="favicon" src={tab.favicon} /> : <span className="favicon" />}
-      <span className="title">{tab.title || tab.url || '新しいタブ'}</span>
-      <button
-        className="close"
-        title="閉じる (⌘W)"
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={() => send({ type: 'close', id: tab.id })}
-      >
-        ×
-      </button>
+      {editingBookmark && <BookmarkEditor bookmark={editingBookmark} onClose={() => setEditing(undefined)} />}
     </div>
   );
 }

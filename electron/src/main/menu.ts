@@ -8,13 +8,9 @@ export function installMenu(front: () => HaneWindow | undefined, newWindow: () =
     if (w) action(w);
   };
   const tabNumbers: MenuItemConstructorOptions[] = Array.from({ length: 9 }, (_, i) => ({
-    label: i === 8 ? '最後のタブ' : `タブ ${i + 1}`,
+    label: i === 8 ? '最後のタブ' : `バーの ${i + 1} 番目`,
     accelerator: `CmdOrCtrl+${i + 1}`,
-    click: on((w) => {
-      const visible = w.store.visibleTabs();
-      const tab = i === 8 ? visible.at(-1) : visible[i];
-      if (tab) w.select(tab.id);
-    }),
+    click: on((w) => w.activateBarItem(i + 1)),
   }));
   const template: MenuItemConstructorOptions[] = [
     { role: 'appMenu' },
@@ -29,6 +25,13 @@ export function installMenu(front: () => HaneWindow | undefined, newWindow: () =
       ],
     },
     { role: 'editMenu' },
+    {
+      label: 'ブックマーク',
+      submenu: [
+        { label: 'このページをブックマーク', accelerator: 'CmdOrCtrl+D', click: on((w) => w.pinSelected(false)) },
+        { label: 'このページをこの組に固定', accelerator: 'Shift+CmdOrCtrl+D', click: on((w) => w.pinSelected(true)) },
+      ],
+    },
     {
       label: '表示',
       submenu: [

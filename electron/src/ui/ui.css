@@ -69,3 +69,37 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 
 .page-slot { flex: 1; position: relative; background: #fff; }
 .blank-page { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 14px; }
+
+/* ブックマーク */
+.bookmarks { display: flex; align-items: center; gap: 2px; height: 100%; -webkit-app-region: no-drag; }
+.bookmarks.empty { min-width: 0; }
+.tabbar.dragging .bookmarks.empty { min-width: 36px; border: 1px dashed #0003; border-radius: 6px; height: 26px; }
+.bookmarks.pinned:not(.empty) { padding-right: 6px; margin-right: 2px; border-right: 1px solid #0001; }
+.bookmark {
+  display: flex; align-items: center; gap: 5px; max-width: 140px; height: 26px; padding: 0 8px;
+  border-radius: 6px; position: relative; -webkit-app-region: no-drag;
+}
+.bookmark:hover { background: #0000000d; }
+.bookmark.selected { background: var(--tab-selected); box-shadow: 0 0 0 0.5px #0002; }
+.bookmark .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bookmark.open::after {
+  content: ''; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: var(--muted);
+}
+.bookmark.selected::after { background: var(--accent); }
+.favicon.placeholder { border-radius: 4px; background: #0000001a; }
+
+/* ドラッグで落とす位置 */
+.drop-before { box-shadow: inset 2px 0 0 var(--accent) !important; }
+.drop-after { box-shadow: inset -2px 0 0 var(--accent) !important; }
+
+/* ポップオーバー */
+.popover {
+  position: fixed; z-index: 11; width: 320px; padding: 12px; display: grid; gap: 8px;
+  background: #fff; border-radius: 10px; box-shadow: 0 8px 30px #0003, 0 0 0 0.5px #0003;
+}
+.popover label { display: grid; gap: 3px; color: var(--muted); }
+.popover input { padding: 5px 8px; font: inherit; color: var(--text); border: 1px solid #0003; border-radius: 5px; }
+.popover .buttons { display: flex; justify-content: flex-end; gap: 6px; }
+.popover .buttons button { padding: 4px 12px; border-radius: 6px; background: #0000000d; }
+.popover .buttons .primary { background: var(--accent); color: #fff; }

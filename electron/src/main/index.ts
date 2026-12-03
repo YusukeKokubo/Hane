@@ -1,9 +1,13 @@
 // 入口。実体ごとの置き場を決め、窓を戻し、外部操作の口を開く。
 import { app, session as electronSession } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { BookmarkStore, type Bookmark } from '../shared/bookmarks.ts';
+import { convertSwift } from '../shared/swiftImport.ts';
+import { TabStore } from '../shared/tabs.ts';
 import { startControlServer } from './control.ts';
-import { instanceDir, useInstanceDataDir } from './instance.ts';
+import { instance, instanceDir, useInstanceDataDir } from './instance.ts';
 import { installMenu } from './menu.ts';
 import { readJSON, writeJSON } from './storage.ts';
 import { HaneWindow, type SavedWindow } from './window.ts';
@@ -14,6 +18,43 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 const sessionFile = path.join(instanceDir, 'session.json');
+const bookmarksFile = path.join(instanceDir, 'bookmarks.json');
+let bookmarks: BookmarkStore;
+/** 初めて起動したとき、Swift 版から引き継いだ組。最初の窓に入れる。 */
+let importedGroups: SavedWindow | undefined;
+
+/**
+ * 初めての起動（bookmarks.json がない）なら、Swift 版のブックマークと組を引き継ぐ。
+ * 普段使いの実体だけが Swift 版の普段使いのデータを読む。HANE_IMPORT_SWIFT で読む置き場を指せる（確かめ用）。
+ */
+function loadBookmarks(): void {
+  const saved = readJSON<{ bookmarks: Bookmark[] }>(bookmarksFile);
+  if (saved) {
+    bookmarks = new BookmarkStore(saved.bookmarks);
+    return;
+  }
+  const from =
+    process.env.HANE_IMPORT_SWIFT ??
+    (instance === 'default' ? path.join(os.homedir(), 'Library', 'Application Support', 'Hane') : undefined);
+  const imported = from
+    ? convertSwift(readJSON(path.join(from, 'bookmarks.json')), readJSON(path.join(from, 'session.json')))
+    : undefined;
+  bookmarks = new BookmarkStore(imported?.bookmarks);
+  if (imported && imported.groups.length > 0) {
+    const store = new TabStore({
+      groups: imported.groups,
+      tabs: [],
+      currentGroupId: imported.currentGroupId ?? imported.groups[0]!.id,
+      selectedByGroup: {},
+    });
+    importedGroups = { store: store.toJSON(), tabs: {} };
+  }
+  saveBookmarks();
+}
+
+function saveBookmarks(): void {
+  writeJSON(bookmarksFile, { version: 1, bookmarks: bookmarks.bookmarks });
+}
 const windows: HaneWindow[] = [];
 const saved = new Map<HaneWindow, SavedWindow>();
 let quitting = false;
@@ -28,7 +69,8 @@ function front(): HaneWindow | undefined {
 
 function openWindow(data?: SavedWindow): HaneWindow {
   const session = electronSession.fromPartition('persist:default');
-  const w = new HaneWindow(session, data, {
+  const w = new HaneWindow(session, bookmarks, data, {
+    saveBookmarks,
     save(windowData) {
       saved.set(w, windowData);
       writeSession();
@@ -63,8 +105,9 @@ app.on('activate', () => {
 });
 
 void app.whenReady().then(() => {
+  loadBookmarks();
   const restored = readJSON<{ windows: SavedWindow[] }>(sessionFile)?.windows ?? [];
-  if (restored.length === 0) openWindow();
+  if (restored.length === 0) openWindow(importedGroups);
   for (const data of restored.reverse()) openWindow(data);
   installMenu(front, () => openWindow());
   const buildTime = fs.statSync(__filename).mtime.toLocaleString('ja-JP');
