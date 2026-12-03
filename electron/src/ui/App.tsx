@@ -1,9 +1,12 @@
 // 窓まわりの画面。上から、タブバー（ブックマーク・組の切り替え・タブ）、ナビゲーションの段、ページの枠。
 // 状態は本体から写しを受けるだけで、操作は全部 window.hane.send で本体へ頼む。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Suggestion } from '../shared/history.ts';
+import type { NewTabData } from '../shared/historyNewTab.ts';
 import type { UiState } from '../shared/protocol.ts';
 import { AddressBar } from './AddressBar.tsx';
 import { BookmarkEditor } from './BookmarkEditor.tsx';
+import { NewTabView } from './NewTabView.tsx';
 import { TabBar } from './TabBar.tsx';
 import { PasswordFillButton } from './PasswordFill.tsx';
 
@@ -13,12 +16,16 @@ export function App() {
   const [state, setState] = useState<UiState>();
   const [addressFocus, setAddressFocus] = useState(0);
   const [editing, setEditing] = useState<string>();
+  const [suggestions, setSuggestions] = useState<{ seq: number; items: Suggestion[] }>();
+  const [newTab, setNewTab] = useState<NewTabData>();
 
   useEffect(() => {
     window.hane.onEvent((event) => {
       if (event.type === 'state') setState(event.state);
       else if (event.type === 'focusAddress') setAddressFocus((n) => n + 1);
       else if (event.type === 'editBookmark') setEditing(event.id);
+      else if (event.type === 'suggestions') setSuggestions({ seq: event.seq, items: event.items });
+      else if (event.type === 'newTabSuggestions') setNewTab(event.data);
     });
   }, []);
 
@@ -46,17 +53,17 @@ export function App() {
             ↻
           </button>
         )}
-        <AddressBar url={selected?.url ?? ''} tabId={selected?.id} focusRequest={addressFocus} />
+        <AddressBar url={selected?.url ?? ''} tabId={selected?.id} focusRequest={addressFocus} suggestions={suggestions} />
         <PasswordFillButton fill={state.passwordFill} enabled={!!selected && selected.kind !== 'blank'} />
       </div>
-      <PageSlot blank={!selected || selected.kind === 'blank'} />
+      <PageSlot blank={!selected || selected.kind === 'blank'} tabId={selected?.id} newTab={newTab} />
       {editingBookmark && <BookmarkEditor bookmark={editingBookmark} onClose={() => setEditing(undefined)} />}
     </div>
   );
 }
 
 /** ページを置く枠。大きさを本体へ知らせ、本体がそこへページを重ねる。まっさらなタブならここに中身を描く。 */
-function PageSlot({ blank }: { blank: boolean }) {
+function PageSlot({ blank, tabId, newTab }: { blank: boolean; tabId?: string; newTab?: NewTabData }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = ref.current!;
@@ -69,5 +76,5 @@ function PageSlot({ blank }: { blank: boolean }) {
     report();
     return () => observer.disconnect();
   }, []);
-  return <div ref={ref} className="page-slot">{blank && <div className="blank-page">新しいタブ</div>}</div>;
+  return <div ref={ref} className="page-slot">{blank && <NewTabView key={tabId} data={newTab} />}</div>;
 }

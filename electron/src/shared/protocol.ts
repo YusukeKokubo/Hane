@@ -1,4 +1,6 @@
 // 本体（main）と窓まわりの画面（ui）のあいだで受け渡す形。状態は本体が持ち、画面は写しを受けて描くだけ。
+import type { Suggestion } from './history.ts';
+import type { NewTabData } from './historyNewTab.ts';
 import type { Group } from './tabs.ts';
 
 export type TabKind = 'blank' | 'asleep' | 'live';
@@ -85,13 +87,23 @@ export type UiCommand =
   /** 1Password で入れる（⌘\ と鍵のボタン）。 */
   | { type: 'passwordFill' }
   | { type: 'passwordChoose'; id: string }
-  | { type: 'passwordDismiss' };
+  | { type: 'passwordDismiss' }
+  /** アドレスバーの補完の候補を尋ねる。seq は答えを取り違えないための番号。 */
+  | { type: 'suggest'; text: string; seq: number }
+  /** 新しいタブの提案や候補の一覧から開く。打って訪れたものとは数えない（補う候補が偏らないため）。 */
+  | { type: 'openURL'; url: string }
+  /** 最初をこのタブで、残りを隣の裏のタブで開く。 */
+  | { type: 'openAll'; urls: string[] }
+  /** まっさらなタブに出す提案を尋ねる。 */
+  | { type: 'newTabSuggestions' };
 
 /** 本体から ui へ送る知らせ。 */
 export type UiEvent =
   | { type: 'state'; state: UiState }
   | { type: 'focusAddress' }
   /** ブックマークの編集欄を開く。 */
-  | { type: 'editBookmark'; id: string };
+  | { type: 'editBookmark'; id: string }
+  | { type: 'suggestions'; seq: number; items: Suggestion[] }
+  | { type: 'newTabSuggestions'; data: NewTabData };
 
 export const uiChannel = { command: 'hane:command', event: 'hane:event' } as const;

@@ -35,7 +35,7 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
 
 ## 構成
 
-- `src/shared` — Electron に依らない部分。`tabs.ts`（タブと組）、`address.ts`（アドレスバーの入力の解釈）、`protocol.ts`（本体と画面の受け渡し）、`paths.ts`（実体ごとの置き場）。
+- `src/shared` — Electron に依らない部分。`tabs.ts`（タブと組）、`address.ts`（アドレスバーの入力の解釈）、`protocol.ts`（本体と画面の受け渡し）、`paths.ts`（実体ごとの置き場）、`history.ts`（閲覧履歴と補完の候補選び）、`historyNewTab.ts`（新しいタブの提案）、`historyImport.ts`（Swift 版の履歴の引き継ぎ）。
 - `src/main` — 本体。`index.ts`（入口、窓の保存と復元）、`window.ts`（窓一枚。画面を窓いっぱいに敷き、選んでいるタブのページを画面が知らせた枠 `pageRect` に重ねる。一覧などページに重なるものを出す間は `overlay` で画面を手前に出す）、`page.ts`（`WebContentsView` 一つ）、`menu.ts`、`control.ts`（hanectl の命令）。
 - `src/preload/ui.ts` — 画面に `window.hane`（send と onEvent）だけを渡す。
 - `src/ui` — 窓まわりの画面。

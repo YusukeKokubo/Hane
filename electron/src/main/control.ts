@@ -3,6 +3,7 @@ import { Menu, app, nativeImage, screen, type MenuItem, type WebContents } from 
 import fs from 'node:fs';
 import net from 'node:net';
 import { resolveAddress } from '../shared/address.ts';
+import type { HistoryStore } from '../shared/history.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, instance } from './instance.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
@@ -13,6 +14,7 @@ export interface ControlContext {
   front(): HaneWindow | undefined;
   buildTime: string;
   keyNav: KeyNav;
+  history: HistoryStore;
 }
 
 type Reply = string | Promise<string>;
@@ -59,6 +61,8 @@ const help = `命令:
   menu <項目名>            メニューの項目を押す（例: menu 新しいタブ）
   screenshot <保存先>      ページを PNG で撮る
   window-screenshot <保存先>  窓全体（窓まわり＋ページ）を PNG で撮る
+  history [件数]           最近の履歴（既定は10件。回数と見ていた秒数つき）
+  suggest <文字>           アドレスバーの補完の候補（* は打った続きとして補えるもの）
   adblock                  広告ブロックの様子（ルールの数、準備ができているか、止めた通信、隠した要素）
   quit                     終える
 ${keyNavHelp}`;
@@ -113,6 +117,13 @@ function run(context: ControlContext, args: string[]): Reply {
       return requirePage(w).webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
     case 'ui-eval':
       return w.ui.webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
+    case 'history':
+      return context.history
+        .recent(Number(arg) || 10)
+        .map((e) => `${new Date(e.lastVisit).toLocaleString('ja-JP')}  ${e.visitCount}回（打 ${e.typedCount}、リンク ${e.linkCount}）${Math.round(e.viewedSeconds)}秒  ${e.title || '-'}  ${e.url}`)
+        .join('\n') || '（履歴なし）';
+    case 'suggest':
+      return context.history.suggest(arg).map((s) => `${s.completion ? '*' : ' '} ${s.text}  ${s.title}`).join('\n') || '（候補なし）';
     case 'adblock':
       return adblockText(w.selectedPage()?.webContents.getURL());
     case 'groups':

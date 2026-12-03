@@ -1,5 +1,5 @@
 // 入口。実体ごとの置き場を決め、窓を戻し、外部操作の口を開く。
-import { app, session as electronSession } from 'electron';
+import { app, powerMonitor, session as electronSession } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { TabStore } from '../shared/tabs.ts';
 import { startControlServer } from './control.ts';
 import { instance, instanceDir, useInstanceDataDir } from './instance.ts';
 import { KeyNav } from './keynav/index.ts';
+import { HistoryFile } from './history/index.ts';
 import { installMenu } from './menu.ts';
 import { readJSON, writeJSON } from './storage.ts';
 import { HaneWindow, type SavedWindow } from './window.ts';
@@ -22,6 +23,7 @@ if (!app.requestSingleInstanceLock()) {
 const sessionFile = path.join(instanceDir, 'session.json');
 const bookmarksFile = path.join(instanceDir, 'bookmarks.json');
 let bookmarks: BookmarkStore;
+let history: HistoryFile;
 /** 初めて起動したとき、Swift 版から引き継いだ組。最初の窓に入れる。 */
 let importedGroups: SavedWindow | undefined;
 
@@ -74,6 +76,7 @@ function openWindow(data?: SavedWindow): HaneWindow {
   const session = electronSession.fromPartition('persist:default');
   const w = new HaneWindow(session, bookmarks, data, {
     saveBookmarks,
+    history: history.store,
     save(windowData) {
       saved.set(w, windowData);
       writeSession();
@@ -99,6 +102,7 @@ app.on('second-instance', () => front()?.window.focus());
 app.on('before-quit', () => {
   quitting = true;
   for (const w of windows) w.saveNow();
+  history.saveNow();
 });
 app.on('window-all-closed', () => {
   // macOS の作法どおり、窓を全部閉じても終えない。
@@ -111,11 +115,19 @@ void app.whenReady().then(() => {
   // ページを読ませる前にブロックを効かせる（窓を作るとタブのページが読み込みを始める）。
   enableAdBlock(electronSession.fromPartition('persist:default'));
   loadBookmarks();
+  history = new HistoryFile(instanceDir);
   keyNav.attach(electronSession.fromPartition('persist:default'));
   const restored = readJSON<{ windows: SavedWindow[] }>(sessionFile)?.windows ?? [];
   if (restored.length === 0) openWindow(importedGroups);
   for (const data of restored.reverse()) openWindow(data);
   installMenu(front, () => openWindow());
   const buildTime = fs.statSync(__filename).mtime.toLocaleString('ja-JP');
-  startControlServer({ front, buildTime, keyNav });
+  // 席を離れている間は見ていた時間を数えない。知らせを受けて切り替えるだけで、タイマーは使わない。
+  const away = () => history.store.view(undefined);
+  const back = () => front()?.refreshViewing();
+  powerMonitor.on('lock-screen', away);
+  powerMonitor.on('suspend', away);
+  powerMonitor.on('unlock-screen', back);
+  powerMonitor.on('resume', back);
+  startControlServer({ front, buildTime, keyNav, history: history.store });
 });
