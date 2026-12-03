@@ -6,7 +6,7 @@ Swift 版（リポジトリ直下）を置き換えるために作っている E
 
 ## 守ること
 
-- 状態は本体（main）が持つ。窓まわりの画面（`src/ui`、React）は本体から状態の写し（`UiState`）を受けて描き、操作は `UiCommand` で本体へ頼むだけ。画面の側に状態の正本を置かない。
+- 状態は本体（main）が持つ。窓まわりの画面（`src/ui`、Solid 2.0）は本体から状態の写し（`UiState`）を受けて描き、操作は `UiCommand` で本体へ頼むだけ。画面の側に状態の正本を置かない。
 - タブの並びと組は `src/shared/tabs.ts` の `TabStore`（Electron に依らない純粋なクラス）が持つ。並び・選択の決まりはここに書いてテストする。
 - 表示していないタブのための処理を足さない。起動で戻したタブは眠らせたまま（履歴だけ）にし、選ばれたときに起こす。
 - 依存は増やす前に一度考える。足すなら、自分で書くより明らかに小さく確かになるときだけ。
@@ -15,13 +15,22 @@ Swift 版（リポジトリ直下）を置き換えるために作っている E
 ## コマンド
 
 ```sh
-npm run build       # esbuild で dist/ にまとめる（1秒かからない）
+npm run build       # esbuild で dist/ にまとめる（1秒かからない）。画面の JSX は @solidjs/compiler に通す
+SOLID_DEV=1 npm run build  # 画面に Solid の開発版を使う。読み書きの置き場の誤りを画面の console に出す
 npm run typecheck   # tsc で型を見る（build は型を見ない）
 npm test            # node:test で src/shared の純粋な部分を見る
 scripts/bundle.sh [--install] [--run]  # build/ に Hane Electron.app を作る。--install で ~/Applications に置く
 ```
 
 新しい作業ツリーでは、`npm install` のあとに `node node_modules/electron/install.js` も回す（npm の allowScripts で Electron 本体の取り込みが止まるため）。
+
+## 画面（Solid 2.0）を書くとき
+
+Solid 2.0 は React とも Solid 1.x とも書き方が違う。書く前に、同梱のスキル `node_modules/solid-js/skills/solid-2.0/SKILL.md` を読み、知らない名前は `node_modules/solid-js/CHEATSHEET.md` で確かめる。開発版で警告の符号（`STRICT_READ_UNTRACKED` など）が出たら `node_modules/solid-js/skills/reactivity-diagnostics/SKILL.md` の該当の節を読む。
+
+- 本体から丸ごと届く `UiState` は、`App` の store へ id で突き合わせて流し込む（`reconcile`）。部品は props をばらさずに `props.state.x` で読む。
+- `solid-js`、`@solidjs/web`、`@solidjs/compiler` は版を固定してある。上げるときは三つをそろえる（変換器とランタイムの版が合わないと、イベントの付け方が食い違って押しても何も起きない）。
+- `aria-selected` や `draggable` は `'true'`/`'false'` の文字で渡す。真偽値だと属性があるかないかになる。
 
 ## 動かして確かめる
 
@@ -45,7 +54,7 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
   - `menu.ts`、`downloads.ts`（アプリ全体で一つ）、`adblock/`（`@ghostery/adblocker-electron`。二つ目のセッションで ipc の口が重なるのを index.ts で避けている）、`keynav/`、`password/`（op CLI）、`history/`（履歴の読み書き。プロファイルごと）。
   - `control.ts` と `control/`（hanectl の命令。ページの読み書きは `control/pageCommands.ts`、仕様の文面は `control/help.ts`）。
 - `src/preload` — `ui.ts`（画面に `window.hane` だけを渡す）、`keynav.ts`、`adblock/`（ページのセッションの preload。isolated world）、`passkey.ts`（パスキーの頼みをすぐ断る。Electron は答えずに待たせ続けるため。いちばん上のフレームだけ）。
-- `src/ui` — 窓まわりの画面（React）。`TabBar.tsx`（ブックマーク・組の切り替え・組の固定・タブ。ドラッグで行き来）、`AddressBar.tsx`、`GroupSwitcher.tsx`（バーに並べた組の名前と、組の一覧）、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`。ページに重なるものは `useOverlay` を使う。
+- `src/ui` — 窓まわりの画面（Solid 2.0）。`TabBar.tsx`（ブックマーク・組の切り替え・組の固定・タブ。ドラッグで行き来）、`AddressBar.tsx`、`GroupSwitcher.tsx`（バーに並べた組の名前と、組の一覧）、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`。ページに重なるものは `useOverlay` を使う（いくつ重なっているかを数え、本体へは出し始めと全部消えたときだけ知らせる）。
 - `src/hanectl` — 命令を送るだけの CLI。
 - `scripts/` — `bundle.sh`、`package.mjs`。
 

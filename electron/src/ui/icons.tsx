@@ -1,10 +1,10 @@
 // バーと一覧で使う小さな線の絵。Swift 版の SF Symbols に似せて、線の色は文字の色に従う。
-import type { ReactNode } from 'react';
+import type { JSX } from '@solidjs/web';
 
-function Svg({ size = 16, children }: { size?: number; children: ReactNode }) {
+function Svg(props: { size?: number; children: JSX.Element }) {
   return (
-    <svg className="icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      {children}
+    <svg class="icon" width={props.size ?? 16} height={props.size ?? 16} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width={1.3} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      {props.children}
     </svg>
   );
 }
@@ -19,7 +19,7 @@ export const GlobeIcon = () => (
 
 export const ChevronDownIcon = () => (
   <Svg size={9}>
-    <path d="M3 6l5 5 5-5" strokeWidth={2.2} />
+    <path d="M3 6l5 5 5-5" stroke-width={2.2} />
   </Svg>
 );
 
@@ -41,19 +41,19 @@ export const GridIcon = () => (
 
 export const XIcon = () => (
   <Svg size={9}>
-    <path d="M3 3l10 10M13 3L3 13" strokeWidth={2} />
+    <path d="M3 3l10 10M13 3L3 13" stroke-width={2} />
   </Svg>
 );
 
 export const PlusIcon = () => (
   <Svg size={14}>
-    <path d="M8 2.5v11M2.5 8h11" strokeWidth={1.6} />
+    <path d="M8 2.5v11M2.5 8h11" stroke-width={1.6} />
   </Svg>
 );
 
 export const CheckIcon = () => (
   <Svg size={11}>
-    <path d="M2.5 8.5l3.5 3.5 7.5-8" strokeWidth={2.2} />
+    <path d="M2.5 8.5l3.5 3.5 7.5-8" stroke-width={2.2} />
   </Svg>
 );
 
@@ -71,10 +71,10 @@ export const PlusSquareIcon = () => (
   </Svg>
 );
 
-export const PinIcon = ({ off = false }: { off?: boolean }) => (
+export const PinIcon = (props: { off?: boolean }) => (
   <Svg>
     <path d="M6 2h4l-.6 4 2.6 2.5H4L6.6 6 6 2zM8 8.5V14" />
-    {off && <path d="M2.5 2.5l11 11" />}
+    {props.off && <path d="M2.5 2.5l11 11" />}
   </Svg>
 );
 

@@ -1,50 +1,57 @@
 // ダウンロードの一覧。一つでもあればツールバーにボタンを出し、押すと一覧が開く。
-import { useState } from 'react';
+import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
 import type { DownloadView } from '../shared/protocol.ts';
 import { useOverlay } from './useOverlay.ts';
 
 const send = (...args: Parameters<typeof window.hane.send>) => window.hane.send(...args);
 
-export function DownloadsButton({ downloads }: { downloads: DownloadView[] }) {
-  const [open, setOpen] = useState(false);
+export function DownloadsButton(props: { downloads: DownloadView[] }) {
+  const [open, setOpen] = createSignal(false);
   useOverlay(open);
-  if (downloads.length === 0) return null;
-  const active = downloads.filter((d) => d.state === 'progressing');
-  const progress = active.reduce((n, d) => n + d.received, 0) / Math.max(1, active.reduce((n, d) => n + d.total, 0));
+  const active = createMemo(() => props.downloads.filter((d) => d.state === 'progressing'));
+  const progress = createMemo(() => active().reduce((n, d) => n + d.received, 0) / Math.max(1, active().reduce((n, d) => n + d.total, 0)));
 
   return (
-    <div className="downloads">
-      <button title="ダウンロード" onClick={() => setOpen(!open)}>
-        ↓{active.length > 0 && <span className="progress" style={{ width: `${Math.round(progress * 100)}%` }} />}
-      </button>
-      {open && (
-        <>
-          <div className="backdrop" onMouseDown={() => setOpen(false)} />
-          <div className="downloads-panel">
-            {downloads.map((d) => (
-              <div key={d.id} className={`download ${d.state}`} onDoubleClick={() => send({ type: 'downloadOpen', id: d.id })}>
-                <div className="name">{d.filename}</div>
-                <div className="detail">{describe(d)}</div>
-                <div className="actions">
-                  {d.state === 'progressing' ? (
-                    <button onClick={() => send({ type: 'downloadCancel', id: d.id })}>止める</button>
-                  ) : (
-                    <>
-                      {d.state === 'completed' && <button onClick={() => send({ type: 'downloadOpen', id: d.id })}>開く</button>}
-                      <button onClick={() => send({ type: 'downloadReveal', id: d.id })}>Finder で見る</button>
-                    </>
-                  )}
+    <Show when={props.downloads.length > 0}>
+      <div class="downloads">
+        <button title="ダウンロード" onClick={() => setOpen((o) => !o)}>
+          ↓
+          <Show when={active().length > 0}>
+            <span class="progress" style={{ width: `${Math.round(progress() * 100)}%` }} />
+          </Show>
+        </button>
+        <Show when={open()}>
+          <div class="backdrop" onMouseDown={() => setOpen(false)} />
+          <div class="downloads-panel">
+            <For each={props.downloads}>
+              {(d) => (
+                <div class={['download', d.state]} onDblClick={() => send({ type: 'downloadOpen', id: d.id })}>
+                  <div class="name">{d.filename}</div>
+                  <div class="detail">{describe(d)}</div>
+                  <div class="actions">
+                    <Switch>
+                      <Match when={d.state === 'progressing'}>
+                        <button onClick={() => send({ type: 'downloadCancel', id: d.id })}>止める</button>
+                      </Match>
+                      <Match when={true}>
+                        <Show when={d.state === 'completed'}>
+                          <button onClick={() => send({ type: 'downloadOpen', id: d.id })}>開く</button>
+                        </Show>
+                        <button onClick={() => send({ type: 'downloadReveal', id: d.id })}>Finder で見る</button>
+                      </Match>
+                    </Switch>
+                  </div>
                 </div>
-              </div>
-            ))}
+              )}
+            </For>
             <hr />
-            <button className="clear" onClick={() => send({ type: 'downloadsClear' })}>
+            <button class="clear" onClick={() => send({ type: 'downloadsClear' })}>
               終わったものを一覧から消す
             </button>
           </div>
-        </>
-      )}
-    </div>
+        </Show>
+      </div>
+    </Show>
   );
 }
 

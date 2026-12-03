@@ -1,4 +1,4 @@
-import { createRoot } from 'react-dom/client';
+import { render } from '@solidjs/web';
 import { App } from './App.tsx';
 
-createRoot(document.getElementById('root')!).render(<App />);
+render(() => <App />, document.getElementById('root')!);
