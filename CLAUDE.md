@@ -22,6 +22,7 @@ scripts/bundle.sh [--install] [--run]  # リリースビルド → build/Hane.ap
 scripts/verify.sh           # テスト → ビルド → 開発用の別実体で通し確認（1分ほど）。決まりで回すものではない（進め方を参照）
 scripts/bench.sh [--no-build] [--runs N] [URL…]  # 決まった手順で負荷をかけてメモリ・CPU・起床回数を測り、前回と並べる
 scripts/profile.sh record <秒>  # 動いている実体に Time Profiler を付けて記録し、文字で要約する
+scripts/compare.sh [--no-build] [--runs N] [URL…]  # Swift 版と Electron 版を bench と同じ手順で交互に測り、同じものさしで並べる
 scripts/update-filters.sh   # 広告ブロックのフィルタリストを取ってきて Support/Filters を置き換え、コンパイルできるか確かめる
 scripts/real-mouse.sh drag <x1>,<y1> <x2>,<y2>  # 本物のマウスでページの中を引きずる（ドラッグ＆ドロップの確かめ）。3秒の予告の札を出してから奪う
 ```
