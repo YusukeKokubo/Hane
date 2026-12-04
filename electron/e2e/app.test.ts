@@ -17,7 +17,7 @@ const env = { ...process.env, HANE_INSTANCE: instance, HANE_HEADLESS: '1' };
 /** hanectl を一つ走らせて返事を返す。失敗は返事の文面ごと投げる。 */
 function hane(...args: string[]): string {
   try {
-    return execFileSync('node', [path.join(root, 'dist', 'hanectl.cjs'), ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
+    return execFileSync(process.execPath, [path.join(root, 'dist', 'hanectl.cjs'), ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
   } catch (error) {
     const { stdout, stderr } = error as { stdout?: string; stderr?: string };
     throw new Error(`hanectl ${args.join(' ')} が失敗: ${stderr || stdout || String(error)}`);

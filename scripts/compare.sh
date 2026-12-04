@@ -6,10 +6,11 @@
 # 交互に回すのは、機械の混み具合のぶれを片方だけに寄せないため。
 # 起動の段階は条件がそろわない。Electron 版は起動で選んでいたタブのページを起こし、Swift 版は起こさない。
 #
-# 使い方: scripts/compare.sh [--no-build] [--runs N] [URL1 URL2 [URL3 URL4]]
+# 使い方: scripts/compare.sh [--no-build] [--runs N] [--only swift|electron] [URL1 URL2 [URL3 URL4]]
 #   URL1 と URL2 は開く二つで、同じタブで交互に5回移る。URL3 から URL4 へ移るタブを10枚足す（省くと URL1→URL2）。
 #   URL を省くと Tests/Fixtures を手元の HTTP サーバーで引く（ネットワークに出ない）。
 #   どちらも実体 bench で動かすので、普段使いには触れない。--runs の既定は 3。
+#   --only は片方だけを測る（その版に手を入れた前後を比べるとき）。要約の下に、同じ版を測った前回の要約を並べる。
 #   結果は build/compare/<日時>/{swift,electron}/run*/ に段階ごとの JSON と、summary.txt に要約を残す。
 set -eu
 
@@ -28,10 +29,14 @@ PROCSTAT="$ROOT/build/procstat"
 
 BUILD=1
 RUNS=3
+KINDS="swift electron"
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --no-build) BUILD=0; shift ;;
         --runs) RUNS="$2"; shift 2 ;;
+        --only)
+            case "$2" in swift|electron) KINDS="$2" ;; *) echo "--only は swift か electron" >&2; exit 1 ;; esac
+            shift 2 ;;
         *) break ;;
     esac
 done
@@ -53,8 +58,8 @@ CTL=""
 trap '[ -z "$CTL" ] || "$CTL" quit >/dev/null 2>&1 || true; [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true' EXIT
 
 if [ "$BUILD" = 1 ]; then
-    scripts/bundle.sh | tail -1
-    (cd electron && scripts/bundle.sh | tail -1)
+    case "$KINDS" in *swift*) scripts/bundle.sh | tail -1 ;; esac
+    case "$KINDS" in *electron*) (cd electron && scripts/bundle.sh | tail -1) ;; esac
 fi
 mkdir -p build
 if [ ! -x "$PROCSTAT" ] || [ scripts/procstat.swift -nt "$PROCSTAT" ]; then
@@ -96,11 +101,17 @@ close_to_one() {
     while [ "$(tab_count)" -gt 1 ]; do "$CTL" close >/dev/null; done
 }
 
+# 同じ版を測ったいちばん新しい回。要約の下に並べる。
+PREVIOUS=""
+for kind in $KINDS; do
+    found="$(ls -d build/compare/*/"$kind" 2>/dev/null | tail -1 || true)"
+    PREVIOUS="$PREVIOUS ${found:--}"
+done
 OUT="build/compare/$(date +%Y%m%d-%H%M%S)"
-echo "== 計測（${RUNS} 回ずつ交互に、${SETTLE} 秒待って ${SECS} 秒ずつ）"
+echo "== 計測（${KINDS} を ${RUNS} 回ずつ、${SETTLE} 秒待って ${SECS} 秒ずつ）"
 run=1
 while [ "$run" -le "$RUNS" ]; do
-    for kind in swift electron; do
+    for kind in $KINDS; do
         d="$OUT/$kind/run$run"
         mkdir -p "$d"
         start_app "$kind"
@@ -143,11 +154,13 @@ while [ "$run" -le "$RUNS" ]; do
     run=$((run + 1))
 done
 
-python3 -I - "$OUT" "$TABS" > "$OUT/summary.txt" <<'PY'
+python3 -I - "$OUT" "$TABS" "$KINDS" "$PREVIOUS" > "$OUT/summary.txt" <<'PY'
 import glob, json, os, re, statistics, sys
 
 out = sys.argv[1]
 tabs = int(sys.argv[2])
+kinds = sys.argv[3].split()
+previous = dict(zip(kinds, sys.argv[4].split()))
 
 
 def cell(values, digits=1):
@@ -177,10 +190,12 @@ def mb(value):
     return value / 1048576
 
 
-for kind in ["swift", "electron"]:
-    runs = sorted(glob.glob(os.path.join(out, kind, "run*")))
+def section(kind, where, label):
+    runs = sorted(glob.glob(os.path.join(where, "run*")))
+    if not runs:
+        return
     phases = sorted(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(runs[0], "*.json")))
-    print(f"### {kind}（{len(runs)} 回）")
+    print(f"### {kind}{label}（{len(runs)} 回）")
     print(f"{'phase':<15} {'procs':>9} {'memory MB':>20} {'app MB':>18} {'cpu %':>18} {'wakeups/s':>20}")
     for phase in phases:
         reports = [load(run, phase) for run in runs]
@@ -208,7 +223,13 @@ for kind in ["swift", "electron"]:
                         for name, cs in roles.items()), reverse=True)
         print(f"  {phase} の内訳: " + ", ".join(f"{name}×{count:.0f} {memory:.0f}MB" for memory, count, name in parts))
     print()
+
+
+for kind in kinds:
+    section(kind, os.path.join(out, kind), "")
+    if previous[kind] != "-":
+        section(kind, previous[kind], " 前回 " + os.path.basename(os.path.dirname(previous[kind])))
 PY
 
 cat "$OUT/summary.txt"
-echo "回ごとの内訳: $OUT/{swift,electron}/run*/*.json"
+echo "回ごとの内訳: $OUT/*/run*/*.json"

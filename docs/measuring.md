@@ -10,7 +10,7 @@
 
 ## compare.sh
 
-`scripts/compare.sh` は Swift 版と Electron 版を bench.sh と同じ六つの段階で交互に測り、`build/compare/<日時>/summary.txt` に並べる。アプリの中の `stats` は Electron 版にないので、外から `scripts/procstat.swift`（`ProcessStats` と同じ数え方。初回に `build/procstat` へ組む）で測る。Swift 版はアプリと同じ責任者の `com.apple.WebKit.*`、Electron 版はアプリとその子孫を一家として数え、Electron の Helper の役目は引数の `--type=` で分ける。起動の段階は条件がそろわない（Electron 版は選んでいたタブのページを起動で起こし、Swift 版は起こさない）。2026-12 の結果では、土台の重さと閉じたあとの戻りは Swift 版、軽いページのタブ1枚あたりとページを移る間の CPU は Electron 版が軽く、本物のサイトのタブの重さはほぼ同じだった。いちばん差が出たのは CSS の無限アニメーション（Wikipedia の `mw-pulsating-dot`）を前に出している間で、Electron 版は GPU と renderer で 19〜26%、Swift 版は 0.3% だった。
+`scripts/compare.sh` は Swift 版と Electron 版を bench.sh と同じ六つの段階で交互に測り、`build/compare/<日時>/summary.txt` に並べる。`--only electron`（か `swift`）を付けると片方だけを測り、要約の下に同じ版を測った前回の要約を並べるので、その版に手を入れた前後を比べるのに使う（Electron 版にとっての `bench.sh`）。アプリの中の `stats` は Electron 版にないので、外から `scripts/procstat.swift`（`ProcessStats` と同じ数え方。初回に `build/procstat` へ組む）で測る。Swift 版はアプリと同じ責任者の `com.apple.WebKit.*`、Electron 版はアプリとその子孫を一家として数え、Electron の Helper の役目は引数の `--type=` で分ける。起動の段階は条件がそろわない（Electron 版は選んでいたタブのページを起動で起こし、Swift 版は起こさない）。2026-12-04 に 3 回ずつ測った真ん中の値（Swift 版、Electron 版の順）は、起動直後 36MB・138MB、ページを開いた後 99MB・153MB、タブを 10 枚足した後 306MB・336MB、それを閉じた後 91MB・144MB、タブ1枚あたり 22.5MB・20.6MB、閉じても戻らない分 9.8MB・13.5MB、何もしていない間の CPU はどちらも 0.2% ほど、起床回数は毎秒 10 回・2 回ほどだった。差は土台の 50MB ほど（GPU プロセスと本体）で、タブを増やしても開かない。`BENCH_TABS` や `BENCH_SETTLE` を縮めた試し回しの要約も同じ置き場に残るので、前回と並んだ数字が大きく違うときは、まず回数と procs の欄を見る（縮めた回は、起動が落ち着く前を測っていて 343MB と出ていた）。2026-12 の結果では、土台の重さと閉じたあとの戻りは Swift 版、軽いページのタブ1枚あたりとページを移る間の CPU は Electron 版が軽く、本物のサイトのタブの重さはほぼ同じだった。いちばん差が出たのは CSS の無限アニメーション（Wikipedia の `mw-pulsating-dot`）を前に出している間で、Electron 版は GPU と renderer で 19〜26%、Swift 版は 0.3% だった。
 
 ## Electron 版を狙って見る
 
