@@ -110,8 +110,8 @@ export type UiCommand =
   | { type: 'moveGroup'; id: string; before?: string }
   | { type: 'setShowsInBar'; id: string; shows: boolean }
   | { type: 'groupMenu'; id: string }
-  /** ページを置く枠。画面の配置を決めるのは ui なので、ui が測って知らせる。 */
-  | { type: 'pageRect'; rect: Rect }
+  /** タブバーからページ内検索の帯までの高さ。ページはその下に窓いっぱいに置く。画面の配置を決めるのは ui なので、ui が測って知らせる。 */
+  | { type: 'chromeHeight'; height: number }
   /** 画面がページの上に重なるもの（一覧やポップオーバー）を出している間は、ui をページより手前に出す。 */
   | { type: 'overlay'; on: boolean }
   /** 1Password で入れる（⌘\ と鍵のボタン）。 */

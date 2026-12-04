@@ -77,7 +77,8 @@ export class HaneWindow {
   readonly ui: WebContentsView;
   readonly store: TabStore;
   private readonly contents = new Map<string, Content>();
-  pageRect: Rect = { x: 0, y: 0, width: 0, height: 0 };
+  /** タブバーからページ内検索の帯までの高さ。ui が測って知らせる。0 はまだ知らせが来ていない。 */
+  private chromeHeight = 0;
   /** 画面がページより手前に出ているか（一覧やポップオーバーを出している間）。 */
   overlay = false;
   private readonly password = new PasswordFill(createOnePasswordCLI(), () => this.emit());
@@ -134,8 +135,8 @@ export class HaneWindow {
     });
     this.ui.setBackgroundColor('#00000000');
     this.window.contentView.addChildView(this.ui);
-    this.layoutUi();
-    this.window.on('resize', () => this.layoutUi());
+    this.layout();
+    this.window.on('resize', () => this.layout());
     this.window.on('focus', () => {
       hooks.focused(this);
       this.viewingChanged();
@@ -298,12 +299,13 @@ export class HaneWindow {
       case 'groupMenu':
         this.groupMenu(command.id);
         break;
-      case 'pageRect':
-        this.pageRect = command.rect;
-        this.shown?.view.setBounds(command.rect);
+      case 'chromeHeight':
+        this.chromeHeight = command.height;
+        this.layout();
         break;
       case 'overlay':
         this.overlay = command.on;
+        this.layout();
         this.stackViews();
         break;
       case 'passwordFill':
@@ -841,6 +843,7 @@ export class HaneWindow {
     if (this.shown === content.page) {
       this.window.contentView.removeChildView(content.page.view);
       this.shown = undefined;
+      this.layout();
     }
     content.page.destroy();
   }
@@ -870,9 +873,9 @@ export class HaneWindow {
       if (shownId !== undefined) this.lastShown.set(shownId, Date.now());
     }
     this.shown = page;
+    this.layout();
     if (this.find.open) this.runFind(true, true);
     if (page) {
-      page.view.setBounds(this.pageRect);
       this.window.contentView.addChildView(page.view);
       this.stackViews();
       page.webContents.focus();
@@ -887,9 +890,23 @@ export class HaneWindow {
     else if (this.shown) this.window.contentView.addChildView(this.shown.view);
   }
 
-  private layoutUi(): void {
-    const [width, height] = this.window.getContentSize();
-    this.ui.setBounds({ x: 0, y: 0, width: width!, height: height! });
+  /** ページを置く枠。帯の高さがまだ分からない間は大きさを持たせず、ページで画面を覆わない。 */
+  get pageRect(): Rect {
+    const [width, height] = this.window.getContentSize() as [number, number];
+    if (this.chromeHeight === 0) return { x: 0, y: 0, width: 0, height: 0 };
+    return { x: 0, y: this.chromeHeight, width, height: Math.max(0, height - this.chromeHeight) };
+  }
+
+  /**
+   * ページを出している間は、画面を上の帯の高さまで縮める。透けた画面を窓いっぱいに敷いておくと、
+   * GPU がその大きさの絵を窓ごとに抱え続ける（窓一枚で 15〜26MB ほど）。ページに重なるものを出す間と、
+   * まっさらなタブ（画面が中身を描く）の間だけ窓いっぱいにする。
+   */
+  private layout(): void {
+    const [width, height] = this.window.getContentSize() as [number, number];
+    const full = this.overlay || !this.shown || this.chromeHeight === 0;
+    this.ui.setBounds({ x: 0, y: 0, width, height: full ? height : this.chromeHeight });
+    this.shown?.view.setBounds(this.pageRect);
   }
 
   /** 窓が前にいるあいだ、選んでいるページを「見ているページ」として履歴へ伝える。変わったときにだけ呼ばれる。 */
