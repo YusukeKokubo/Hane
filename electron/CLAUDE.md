@@ -20,7 +20,11 @@ SOLID_DEV=1 npm run build  # 画面に Solid の開発版を使う。読み書�
 npm run typecheck   # tsc で型を見る（build は型を見ない）
 npm test            # node:test で src/shared の純粋な部分を見る
 scripts/bundle.sh [--install] [--run]  # build/ に Hane Electron.app を作る。--install で ~/Applications に置く
+scripts/update-agent.sh install|uninstall  # Electron を latest に追従させるジョブを launchd に載せる・外す（1 時間おき）
+scripts/update-electron.sh [--force]       # そのジョブの中身。記録は ~/Library/Logs/hane-electron-update.log
 ```
+
+Electron（Chromium）はセキュリティのため常に npm の latest（メジャー版も）へ追従させる。`update-electron.sh` は main の写しの作業ツリー（`~/Library/Caches/hane-electron-update`）で上げて、型・テスト・起動を確かめ、`electron/package.json` と lock だけを main にコミットし、普段使いの実体が終わるのを待って `~/Applications` のものを入れ替える。手元の作りかけの変更は普段使いに入らない。通らなかった版は `~/Library/Caches/hane-electron-update.failed` に覚えて知らせを一度にとどめるので、直したらそのファイルを消すか `--force` で回す。
 
 新しい作業ツリーでは、`npm install` のあとに `node node_modules/electron/install.js` も回す（npm の allowScripts で Electron 本体の取り込みが止まるため）。
 
@@ -58,6 +62,6 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
 - `src/preload` — `ui.ts`（画面に `window.hane` だけを渡す）、`keynav.ts`、`adblock/`（ページのセッションの preload。isolated world）、`passkey.ts`（パスキーの頼みをすぐ断る。Electron は答えずに待たせ続けるため。いちばん上のフレームだけ）。
 - `src/ui` — 窓まわりの画面（Solid 2.0）。`TabBar.tsx`（ブックマーク・組の切り替え・組の固定・タブ。ドラッグで行き来）、`AddressBar.tsx`、`GroupSwitcher.tsx`（バーに並べた組の名前と、組の一覧）、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`、`FindBar.tsx`（ページ内検索の帯。⌘F）。ページに重なるもの（ui-sdk の一覧も）は `useOverlay` を使う（いくつ重なっているかを数え、本体へは出し始めと全部消えたときだけ知らせる）。
 - `src/hanectl` — 命令を送るだけの CLI。
-- `scripts/` — `bundle.sh`、`package.mjs`。
+- `scripts/` — `bundle.sh`、`package.mjs`、`update-electron.sh` と `update-agent.sh`（Electron の追従）。
 
 タブバーと組まわりの見た目と振る舞いは Swift 版（`Sources/Hane/Views/TabBar.swift`、`GroupSwitcher.swift`、`BookmarkBar.swift`）に合わせてある。変えるときは、そちらとの違いを意図して作る。色は `ui.css` の変数に寄せ、Mac の外観（明るい・暗い）に従う。
