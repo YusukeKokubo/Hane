@@ -25,20 +25,6 @@ export function integer(text: string | undefined, what: string): number {
   return Number(text);
 }
 
-/** `--frame 1.2` を、子フレームの順番（0 から）の並びにする。 */
-export function framePath(text: string): number[] {
-  const numbers = text.split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : 0));
-  if (numbers.some((n) => n <= 0)) {
-    throw new ControlError(`--frame は snapshot に出るフレームの番号（1 や 1.2）で指すこと: ${text}`);
-  }
-  return numbers.map((n) => n - 1);
-}
-
-/** snapshot に出るフレームの名前（frame 1、frame 1.2 など）。 */
-export function frameLabel(path: number[]): string {
-  return 'frame ' + path.map((n) => n + 1).join('.');
-}
-
 export interface PageOptions {
   tab?: number;
   limit?: number;

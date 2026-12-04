@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ControlError, frameLabel, framePath, hoistTab, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
+import { ControlError, hoistTab, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
+import { formatSnapshot, type AxNode, type FrameDump } from '../src/main/control/snapshot.ts';
 import { RequestLog, parseFilter, requestsJson, requestsText, responseHead } from '../src/main/control/requests.ts';
 
 test('引数: オプションを取り除いて値を返す', () => {
@@ -21,29 +22,98 @@ test('引数: 共通オプションと先頭の --tab', () => {
   assert.deepEqual(hoistTab(['text']), ['text']);
 });
 
-test('フレームの指し方は 1 始まりで、順番は 0 始まりにする', () => {
-  assert.deepEqual(framePath('1.2'), [0, 1]);
-  assert.equal(frameLabel([0, 1]), 'frame 1.2');
-  assert.throws(() => framePath('0'), ControlError);
-  assert.throws(() => framePath('a'), ControlError);
+// AX ノードを短く書く。子は childIds でつなぐ。並びはわざとツリーの順にしない（getFullAXTree もそう）。
+function ax(spec: [string, string, string, Partial<AxNode>?][]): AxNode[] {
+  const nodes: AxNode[] = spec.map(([id, role, name, extra], i) => ({ nodeId: id, role: { value: role }, name: { value: name }, backendDOMNodeId: 100 + i, childIds: [], ...extra }));
+  for (const node of nodes) for (const id of node.childIds ?? []) nodes.find((n) => n.nodeId === id)!.parentId = node.nodeId;
+  return nodes.reverse();
+}
+
+const prop = (name: string, value: unknown) => ({ name, value: { value } });
+
+test('snapshot: ツリーの順に番号を振り、値や状態を添え、閉じた select の選択肢は行にまとめる', () => {
+  const nodes = ax([
+    ['root', 'RootWebArea', 'page', { childIds: ['h', 'a', 'c', 'sel', 'pw', 'cells', 'off'] }],
+    ['h', 'heading', '見出し', { properties: [prop('level', 1)] }],
+    ['a', 'link', 'リンク', { properties: [prop('url', 'https://a/x')] }],
+    ['c', 'checkbox', '同意', { properties: [prop('checked', 'true')] }],
+    ['sel', 'combobox', '色', { value: { value: '青' }, childIds: ['pop'] }],
+    ['pop', 'MenuListPopup', '', { childIds: ['o1', 'o2'] }],
+    ['o1', 'option', '赤'],
+    ['o2', 'option', '青'],
+    ['pw', 'textbox', '合言葉', { value: { value: '•••' } }],
+    ['cells', 'generic', '', { childIds: ['g1', 'g2', 'g3'] }],
+    ['g1', 'gridcell', ''],
+    ['g2', 'gridcell', ''],
+    ['g3', 'gridcell', ''],
+    ['off', 'button', '無効', { properties: [prop('disabled', true)] }],
+  ]);
+  const root: FrameDump = { frame: { label: '', frameId: 'F', chain: [], url: 'https://a/' }, nodes, children: new Map() };
+  const { lines, refs } = formatSnapshot(root, 100);
+  assert.deepEqual(lines, [
+    '# 見出し',
+    '[1] link "リンク" -> https://a/x',
+    '[2] checkbox "同意" (checked)',
+    '[3] combobox "色" value="青" options=[赤 | 青]',
+    '[4] textbox "合言葉" value="•••"',
+    '[5-7] gridcell ""（名前なしが 3 個）',
+    '[8] button "無効" (disabled)',
+  ]);
+  assert.equal(refs.length, 8);
+  assert.equal(refs[2]!.backendNodeId, 104);
+});
+
+test('snapshot: 手前の層を先に出し、iframe の中は字下げして通し番号で続け、上限で省く', () => {
+  const inner = ax([
+    ['r2', 'RootWebArea', 'inner', { childIds: ['ib'] }],
+    ['ib', 'button', '中'],
+  ]);
+  const nodes = ax([
+    ['root', 'RootWebArea', 'page', { childIds: ['b1', 'fr', 'dlg', 'b3'] }],
+    ['b1', 'button', '上'],
+    ['fr', 'Iframe', '広告'],
+    ['dlg', 'dialog', '確認', { childIds: ['ok'] }],
+    ['ok', 'button', 'はい'],
+    ['b3', 'button', '下'],
+  ]);
+  const child: FrameDump = { frame: { label: '1', frameId: 'T1', chain: ['T1'], url: 'https://b/' }, nodes: inner, children: new Map() };
+  const root: FrameDump = { frame: { label: '', frameId: 'F', chain: [], url: 'https://a/' }, nodes, children: new Map([['fr', child]]) };
+  const full = formatSnapshot(root, 100);
+  assert.deepEqual(full.lines, [
+    '（手前の層: dialog "確認"）',
+    '[1] button "はい"',
+    '（ここからページ）',
+    '[2] button "上"',
+    'frame 1 "広告" — https://b/',
+    '  [3] button "中"',
+    '[4] button "下"',
+  ]);
+  assert.deepEqual(full.refs[2]!.chain, ['T1']);
+  assert.deepEqual(full.frames.map((f) => f.label), ['1']);
+  const cut = formatSnapshot(root, 2);
+  assert.equal(cut.refs.length, 2);
+  assert.equal(cut.skipped, 2);
 });
 
 test('キー: 文字、大文字、記号、修飾、名前つき', () => {
-  assert.deepEqual(parsePageKey('j'), { keyCode: 'j', modifiers: [], text: 'j' });
-  assert.deepEqual(parsePageKey('G'), { keyCode: 'g', modifiers: ['shift'], text: 'G' });
-  assert.deepEqual(parsePageKey('@'), { keyCode: '2', modifiers: ['shift'], text: '@' });
-  assert.deepEqual(parsePageKey('cmd+z'), { keyCode: 'z', modifiers: ['meta'], text: undefined });
-  assert.deepEqual(parsePageKey('shift+return'), { keyCode: 'Enter', modifiers: ['shift'], text: '\r' });
-  assert.deepEqual(parsePageKey('cmd++'), { keyCode: '=', modifiers: ['meta', 'shift'], text: undefined });
+  assert.deepEqual(parsePageKey('j'), { key: 'j', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: [], text: 'j' });
+  assert.deepEqual(parsePageKey('G'), { key: 'G', code: 'KeyG', windowsVirtualKeyCode: 71, modifiers: ['shift'], text: 'G' });
+  assert.deepEqual(parsePageKey('@'), { key: '@', code: 'Digit2', windowsVirtualKeyCode: 50, modifiers: ['shift'], text: '@' });
+  assert.deepEqual(parsePageKey('shift+return'), { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: ['shift'], text: '\r' });
+  assert.deepEqual(parsePageKey('up'), { key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38, modifiers: [] });
+  // cmd 付きは字を入れず、編集のショートカットなら命令を添える。
+  assert.deepEqual(parsePageKey('cmd+a'), { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: ['meta'], commands: ['selectAll'] });
+  assert.deepEqual(parsePageKey('cmd+shift+z').commands, ['redo']);
+  assert.deepEqual(parsePageKey('cmd++'), { key: '+', code: 'Equal', windowsVirtualKeyCode: 187, modifiers: ['meta', 'shift'] });
   assert.throws(() => parsePageKey('nokey'), ControlError);
   assert.throws(() => parsePageKey('foo+a'), ControlError);
 });
 
-test('page-type: 打てる字はキー、日本語は続けてまとめる', () => {
+test('type: 打てる字はキー、日本語は続けてまとめる', () => {
   const strokes = typedStrokes('a あい\n');
   assert.deepEqual(
-    strokes.map((s) => (s.kind === 'key' ? s.key.keyCode : s.text)),
-    ['a', 'Space', 'あい', 'Enter'],
+    strokes.map((s) => (s.kind === 'key' ? s.key.key : s.text)),
+    ['a', ' ', 'あい', 'Enter'],
   );
 });
 

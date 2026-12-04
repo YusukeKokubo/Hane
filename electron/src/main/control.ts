@@ -9,6 +9,7 @@ import { controlSocket, instance } from './instance.ts';
 import { hoistTab } from './control/args.ts';
 import { pageCommand } from './control/pageCommands.ts';
 import { pageHelp } from './control/help.ts';
+import { statsText } from './control/stats.ts';
 import { openSettings, settingsContents } from './settings.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
 import type { KeyNav } from './keynav/index.ts';
@@ -60,8 +61,9 @@ const help = `命令:
   group <名前>             組を切り替える（「グループなし」で組に入っていないタブ）
   group-new <名前>         組を作って切り替える
   menu <項目名>            メニューの項目を押す（例: menu 新しいタブ）
-  screenshot <保存先>      ページを PNG で撮る
   window-screenshot <保存先>  窓全体（窓まわり＋ページ）を PNG で撮る
+  stats                    プロセスごとのメモリと CPU、それぞれが描いているページ（別のサイトの iframe も）と
+                           その JS ヒープ・DOM の数
   history [件数]           最近の履歴（既定は10件。回数と見ていた秒数つき）
   suggest <文字>           アドレスバーの補完の候補（* は打った続きとして補えるもの）
   adblock                  広告ブロックの様子（ルールの数、準備ができているか、止めた通信、隠した要素）
@@ -129,6 +131,8 @@ function run(context: ControlContext, args: string[]): Reply {
       return adblockText(w.selectedPage()?.webContents.getURL());
     case 'groups':
       return groupsText(w);
+    case 'stats':
+      return statsText(w);
     case 'group': {
       const id = arg === UNGROUPED_NAME ? UNGROUPED : w.store.groups.find((g) => g.name === arg)?.id;
       if (id === undefined) throw new Error(`組「${arg}」はない`);
@@ -145,8 +149,6 @@ function run(context: ControlContext, args: string[]): Reply {
       item.click();
       return new Promise((resolve) => setTimeout(() => resolve(tabsText(w)), 100));
     }
-    case 'screenshot':
-      return requirePage(w).webContents.capturePage().then((image) => save(arg, image.toPNG()));
     case 'window-screenshot':
       return windowScreenshot(w).then((png) => save(arg, png));
     case 'settings-eval':
@@ -160,7 +162,7 @@ function run(context: ControlContext, args: string[]): Reply {
       });
     }
     default: {
-      const reply = keyNavControl(name, arg, context.keyNav, w);
+      const reply = keyNavControl(name, arg, context.keyNav);
       if (reply !== undefined) return reply;
       throw new Error(`知らない命令: ${name}\n${help}\n${pageHelp}`);
     }

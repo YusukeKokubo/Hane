@@ -1,17 +1,18 @@
 // ページを読む・触る命令と、窓まわりの画面（ui）を読む・触る命令。control.ts の switch から呼ばれる。
-// 名前と出力の形は Swift 版（Sources/ControlWire/ControlHelp.swift）に合わせる。
+// 読むのも押すのも CDP（Chromium のアクセシビリティツリーと Input）で行う。仕様の文面は help.ts。
 import type { WebContents } from 'electron';
+import fs from 'node:fs';
 import type { HaneWindow } from '../window.ts';
 import type { Page } from '../page.ts';
-import { ControlError, framePath, frameLabel, integer, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
-import { frameAt, mainFrame, run, runFollowingFrames, runJson, snapshotLines, type Located, type Point, type Surface } from './frames.ts';
+import { ControlError, integer, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
+import { withCdp, type Cdp } from './cdp.ts';
+import { callOn, frameByLabel, locatePoint, locateRef, refOf, resolve, runIn, sessionOf, takeSnapshot, type Located } from './dom.ts';
 import * as input from './input.ts';
 import { parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
-import { parseFilter, requestsJson, requestsText, responseHead } from './requests.ts';
+import { emulate, emulationText, parseEmulation } from './emulate.ts';
 import { recordingOf, responseBody, startRecording, stopRecording } from './network.ts';
-import fs from 'node:fs';
+import { parseFilter, requestsJson, requestsText, responseHead } from './requests.ts';
 import * as scripts from './scripts.ts';
-import { withCdp } from './cdp.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -19,103 +20,53 @@ export interface PageCommandContext {
   uiText(): string;
 }
 
-const names = new Set([
-  'snapshot', 'text', 'eval', 'click', 'dblclick', 'fill', 'type', 'press', 'scroll', 'wait',
-  'page-click', 'page-hover', 'page-wheel', 'page-key', 'page-type', 'logs', 'requests', 'response', 'cdp',
-  'ui-snapshot', 'ui-click', 'ui-fill',
+const pageNames = new Set([
+  'snapshot', 'text', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
+  'logs', 'requests', 'response', 'cdp', 'emulate',
 ]);
+const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
 /** 受け持つ命令なら返事（Promise）を、そうでなければ undefined を返す。 */
 export function pageCommand(context: PageCommandContext, name: string, rest: string[]): Promise<string> | undefined {
-  if (!names.has(name)) return undefined;
-  return execute(context, name, [...rest]);
+  if (pageNames.has(name)) return pageExecute(context, name, [...rest]);
+  if (uiNames.has(name)) return uiExecute(context, name.slice(3), [...rest]);
+  return undefined;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const waitTimeoutLimit = 100;
 const loadTimeout = 30_000;
 
-async function execute(context: PageCommandContext, name: string, args: string[]): Promise<string> {
+/** 命令の相手。タブのページか、窓まわりの画面。 */
+interface Surface {
+  wc: WebContents;
+  /** 返事の頭に付ける一行。 */
+  line(): string;
+  /** 窓に出ていて、本物の入力が届くか。 */
+  shown: boolean;
+  /** 出ていないときに添える、出す手立て。 */
+  showHint: string;
+  page?: Page;
+  /** 操作の後の様子。ページは読み込みを待ってタブの行を、画面は窓の様子を返す。 */
+  after(): Promise<string>;
+}
+
+async function pageExecute(context: PageCommandContext, name: string, args: string[]): Promise<string> {
   const { w } = context;
   const options = takePageOptions(args);
-  if (name.startsWith('ui-')) return uiCommand(context, name, args, options);
-
-  // type は、番号と文字なら fill と同じ。それ以外は窓まわりの入力欄へ打つ（Swift 版の type）。
-  if (name === 'type' && !(args.length >= 2 && /^\d+$/.test(args[0]!))) return typeIntoUi(context, args);
-
   const { page, number } = target(w, options);
-  const surface = surfaceOf(w, page, number);
+  const surface: Surface = {
+    wc: page.webContents,
+    page,
+    shown: w.selectedPage() === page,
+    showHint: `先に \`select ${number}\` を行うこと。`,
+    line() {
+      const wc = page.webContents;
+      return `${w.selectedPage() === page ? '*' : ' '}${number}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}`;
+    },
+    after: () => settled(page, surface),
+  };
   switch (name) {
-    case 'snapshot':
-      return `${surface.line()}\n${await snapshotLines(page.webContents, options.limit ?? 300, page.webContents.isLoading())}`;
-    case 'text': {
-      const path = takeOption(args, '--frame');
-      const at = await frameAt(path ? framePath(path) : [], mainFrame(page.webContents));
-      const body = (await run(at.frame, scripts.text, { limit: options.limit ?? 50_000 })) as string;
-      return `${surface.line()}${path ? `\n${frameLabel(framePath(path))} — ${at.frame.url}` : ''}\n\n${body}`;
-    }
-    case 'eval': {
-      const path = takeOption(args, '--frame');
-      if (args.length === 0) throw new ControlError('JavaScriptがない。例: eval "document.title"');
-      const at = await frameAt(path ? framePath(path) : [], mainFrame(page.webContents));
-      return evaluate(at, args.join(' '));
-    }
-    case 'click':
-    case 'dblclick':
-      return act(page, surface, name, integer(args[0], '要素の番号'), '');
-    case 'fill':
-    case 'type':
-      if (args.length < 2) throw new ControlError('入力する文字列がない。例: fill 3 "hello"');
-      return act(page, surface, 'fill', integer(args[0], '要素の番号'), args.slice(1).join(' '));
-    case 'press': {
-      if (args.length === 0) throw new ControlError('キー名がない');
-      return act(page, surface, 'press', args[1] === undefined ? 0 : integer(args[1], '要素の番号'), args[0]!);
-    }
-    case 'scroll':
-      return scroll(page, surface, args);
-    case 'wait':
-      return waitCommand(page, surface, args);
-    case 'page-click': {
-      const right = takeFlag(args, '--right');
-      const modifiers = parseModifiers((takeOption(args, '--with') ?? '').split('+').filter(Boolean));
-      return pageClick(w, page, number, surface, args[0], { right, modifiers });
-    }
-    case 'page-hover': {
-      requireShown(w, page, number);
-      const { point, description } = await locate(page.webContents, args[0]);
-      await input.hover(page.webContents, point.x, point.y);
-      return `hovering ${description} at ${Math.round(point.x)},${Math.round(point.y)}`;
-    }
-    case 'page-wheel': {
-      const count = integer(takeOption(args, '--count') ?? '10', '--count');
-      const at = takeOption(args, '--at') ?? '100,100';
-      const [dx, dy] = args.map(Number);
-      if (args.length !== 2 || Number.isNaN(dx) || Number.isNaN(dy)) throw new ControlError('横と縦の量を数で並べること。例: page-wheel -20 0');
-      requireShown(w, page, number);
-      const { point, description } = await locate(page.webContents, at);
-      await input.wheel(page.webContents, point.x, point.y, dx!, dy!, count);
-      return `wheeled ${dx},${dy} x${count} on ${description}\n${surface.line()}`;
-    }
-    case 'page-key': {
-      if (args.length === 0) throw new ControlError('キーがない。例: page-key j、page-key g g、page-key shift+g');
-      const strokes = args.map((spec) => ({ kind: 'key' as const, key: parsePageKey(spec) }));
-      requireShown(w, page, number);
-      await input.sendStrokes(page.webContents, strokes);
-      return `sent ${args.join(' ')}\n${surface.line()}`;
-    }
-    case 'page-type': {
-      if (args.length === 0) throw new ControlError("打つ文字列がない。例: page-type '/heading'");
-      const text = args.join(' ');
-      requireShown(w, page, number);
-      await input.sendStrokes(page.webContents, typedStrokes(text));
-      return `typed ${[...text].length} characters\n${surface.line()}`;
-    }
-    case 'cdp': {
-      const method = args[0];
-      if (!method) throw new ControlError('メソッドがない。例: cdp Page.getFrameTree、cdp Runtime.evaluate \'{"expression":"1+1"}\'');
-      const params = args[1] ? JSON.parse(args.slice(1).join(' ')) : {};
-      return withCdp(page.webContents, async (cdp) => JSON.stringify(await cdp.send(method, params), null, 2));
-    }
     case 'logs': {
       const out = `${surface.line()}\n${page.log.format(options.limit ?? 50)}`;
       if (options.clear) page.log.clear();
@@ -125,6 +76,133 @@ async function execute(context: PageCommandContext, name: string, args: string[]
       return requests(page, surface, number, args, options);
     case 'response':
       return response(page, args, options);
+    case 'emulate': {
+      const change = parseEmulation(args);
+      if (change) await emulate(page.webContents, change);
+      return `${surface.line()}\n${emulationText(page.webContents)}`;
+    }
+  }
+  return withCdp(page.webContents, (cdp) => common(cdp, surface, name, args, options));
+}
+
+async function uiExecute(context: PageCommandContext, name: string, args: string[]): Promise<string> {
+  const options = takePageOptions(args);
+  const surface: Surface = {
+    wc: context.w.ui.webContents,
+    shown: true,
+    showHint: '',
+    line: () => '窓まわりの画面',
+    // 画面は本体からの知らせで描き直すので、少し待ってから様子を返す。
+    after: () => sleep(150).then(() => context.uiText()),
+  };
+  if (name === 'type' && takeFlag(args, '--replace')) {
+    surface.wc.focus();
+    surface.wc.selectAll();
+  }
+  return withCdp(surface.wc, (cdp) => common(cdp, surface, name, args, options));
+}
+
+/** ページと画面に共通の命令。 */
+async function common(cdp: Cdp, surface: Surface, name: string, args: string[], options: PageOptions): Promise<string> {
+  const wc = surface.wc;
+  switch (name) {
+    case 'snapshot': {
+      const result = await takeSnapshot(cdp, options.limit ?? 300);
+      const lines = result.lines;
+      if (result.skipped > 0) lines.push(`… ほか ${result.skipped} 個の要素を省略（snapshot --limit <数> で増やせる）`);
+      if (result.refs.length === 0) {
+        lines.push(
+          wc.isLoading()
+            ? '（操作できる要素は見つからなかった。まだ読み込み中なので、`wait` で待ってから取り直すこと）'
+            : '（操作できる要素は見つからなかった。ページが転送などで移っている最中なら、`wait` で待ってから取り直すこと）',
+        );
+      }
+      return `${surface.line()}\n${lines.join('\n')}`;
+    }
+    case 'text': {
+      const label = takeOption(args, '--frame');
+      const frame = await frameByLabel(cdp, label);
+      const body = await runIn(cdp, frame, scripts.text, { limit: options.limit ?? 50_000 });
+      return `${surface.line()}${label ? `\nframe ${label} — ${frame.url}` : ''}\n\n${body}`;
+    }
+    case 'eval': {
+      const frame = await frameByLabel(cdp, takeOption(args, '--frame'));
+      if (args.length === 0) throw new ControlError('JavaScriptがない。例: eval "document.title"');
+      return evaluate(cdp, frame, args.join(' '));
+    }
+    case 'wait':
+      return waitCommand(cdp, surface, args);
+    case 'scroll':
+      return scroll(cdp, surface, args);
+    case 'click':
+      return click(cdp, surface, args);
+    case 'hover': {
+      requireShown(surface);
+      const located = await locate(cdp, wc, args[0]);
+      await input.hover(cdp, located.point.x, located.point.y);
+      return `hovering ${located.target} at ${at(located)}`;
+    }
+    case 'drag': {
+      if (args.length !== 2) throw new ControlError('元と先を並べること。例: drag 3 7、drag 3 400,300');
+      requireShown(surface);
+      const from = await locate(cdp, wc, args[0]);
+      const to = await locate(cdp, wc, args[1]);
+      const kind = await input.drag(cdp, from.point, to.point);
+      const how = kind === 'html5' ? 'HTML5 のドラッグ＆ドロップとして落とした' : 'ポインタを押したまま動かした（HTML5 のドラッグは始まらなかった）';
+      return `dragged ${from.target} at ${at(from)} to ${to.target} at ${at(to)}\n${how}\n${await surface.after()}`;
+    }
+    case 'fill': {
+      if (args.length < 2) throw new ControlError('入力する文字列がない。例: fill 3 "hello"');
+      const number = integer(args[0], '要素の番号');
+      const element = await resolve(cdp, refOf(wc, number), number);
+      const error = await callOn(cdp, element, scripts.fill, [args.slice(1).join(' ')]);
+      if (error) throw new ControlError(`番号 ${number}: ${error}`);
+      return surface.after();
+    }
+    case 'press': {
+      const on = takeOption(args, '--on');
+      if (args.length === 0) throw new ControlError('キーがない。例: press return、press g g、press --on 3 cmd+a');
+      const strokes = args.map((spec) => ({ kind: 'key' as const, key: parsePageKey(spec) }));
+      requireShown(surface);
+      if (on !== undefined) await focus(cdp, wc, on);
+      if (surface.page) surface.page.log.failure = undefined;
+      await input.sendStrokes(wc, cdp, strokes);
+      return `sent ${args.join(' ')}\n${await surface.after()}`;
+    }
+    case 'type': {
+      const on = takeOption(args, '--on');
+      if (args.length === 0) throw new ControlError("打つ文字列がない。例: type 'hello'、type --on 3 'hello'");
+      const text = args.join(' ');
+      requireShown(surface);
+      if (on !== undefined) await focus(cdp, wc, on);
+      await input.sendStrokes(wc, cdp, typedStrokes(text));
+      return `typed ${[...text].length} characters\n${await surface.after()}`;
+    }
+    case 'wheel': {
+      const count = integer(takeOption(args, '--count') ?? '10', '--count');
+      const where = takeOption(args, '--at') ?? '100,100';
+      const [dx, dy] = args.map(Number);
+      if (args.length !== 2 || Number.isNaN(dx) || Number.isNaN(dy)) throw new ControlError('横と縦の量を数で並べること。例: wheel -20 0');
+      requireShown(surface);
+      const located = await locate(cdp, wc, where);
+      await input.wheel(wc, located.point.x, located.point.y, dx!, dy!, count);
+      return `wheeled ${dx},${dy} x${count} on ${located.target}\n${surface.line()}`;
+    }
+    case 'screenshot':
+      return screenshot(cdp, surface, args);
+    case 'cdp': {
+      const label = takeOption(args, '--frame');
+      const session = label ? sessionOf(cdp, (await frameByLabel(cdp, label)).chain) : '';
+      const method = args[0];
+      if (!method) throw new ControlError(`メソッドがない。例: cdp Page.getFrameTree、cdp Runtime.evaluate '{"expression":"1+1"}'`);
+      let params = {};
+      try {
+        if (args[1]) params = JSON.parse(args.slice(1).join(' '));
+      } catch {
+        throw new ControlError(`引数を JSON として読めない: ${args.slice(1).join(' ')}`);
+      }
+      return JSON.stringify(await cdp.send(method, params, session), null, 2);
+    }
   }
   throw new ControlError(`知らない命令: ${name}`);
 }
@@ -141,20 +219,9 @@ function target(w: HaneWindow, options: PageOptions): { page: Page; number: numb
   return { page, number: index + 1 };
 }
 
-function surfaceOf(w: HaneWindow, page: Page, number: number): Surface {
-  return {
-    wc: page.webContents,
-    line() {
-      const wc = page.webContents;
-      const selected = w.selectedPage() === page ? '*' : ' ';
-      return `${selected}${number}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}`;
-    },
-  };
-}
-
-/** 本物の入力は、窓に出ているタブにしか渡せない（隠れた Web ビューは入力を受けない）。 */
-function requireShown(w: HaneWindow, page: Page, number: number): void {
-  if (w.selectedPage() !== page) throw new ControlError(`画面に出ているタブにしか入力を渡せない。先に \`select ${number}\` を行うこと。`);
+/** 本物の入力と撮影は、窓に出ているものにしか効かない（裏のタブでは入力は何も起こさず、撮影は返ってこない）。 */
+function requireShown(surface: Surface): void {
+  if (!surface.shown) throw new ControlError(`画面に出ているタブにしか本物の入力を渡せず、撮れもしない。${surface.showHint}`);
 }
 
 // MARK: 読み込みを待つ
@@ -170,101 +237,117 @@ async function settled(page: Page, surface: Surface): Promise<string> {
   return surface.line() + (wc.isLoading() ? '\n（まだ読み込み中。`wait` で続きを待てる）' : '');
 }
 
-// MARK: 操作
+// MARK: 位置と操作
 
-async function act(page: Page, surface: Surface, action: string, ref: number, text: string): Promise<string> {
-  // 以前の読み込み失敗が残っていると、この操作の結果と取り違える。
-  page.log.failure = undefined;
-  const { reply, located } = await runFollowingFrames(page.webContents, scripts.act, { ref, action, text });
-  if (typeof reply.error === 'string') throw new ControlError(reply.error);
-  const state = await settled(page, surface);
-  if (action !== 'click') return state;
-  // 読めなかったとき（フレームが消えたなど）は、何かが変わったとみなす。
-  const effect = (await run(located.frame, scripts.clickEffect).catch(() => undefined)) as { changed: boolean; layers: string[] } | undefined;
-  if (effect && effect.layers.length > 0) {
-    return `${state}\n（手前の層が出た: ${effect.layers.join('、')}。中身は snapshot の頭に出る）`;
+async function locate(cdp: Cdp, wc: WebContents, reference: string | undefined): Promise<Located> {
+  if (reference === undefined) throw new ControlError('要素の番号か位置がない');
+  if (/^\d+$/.test(reference)) {
+    const number = Number(reference);
+    return locateRef(cdp, refOf(wc, number), number);
   }
-  if (effect?.changed === false) {
-    return `${state}\n（click の後、ページの DOM もフォーカスも変わらなかった。効いていなければ page-click ${ref} を試すこと）`;
-  }
-  return state;
+  const parts = reference.split(',').map((p) => Number(p.trim()));
+  if (parts.length !== 2 || parts.some((n) => Number.isNaN(n))) throw new ControlError(`要素の番号か、x,y の位置で指すこと: ${reference}`);
+  return locatePoint(cdp, { x: parts[0]!, y: parts[1]! });
 }
 
-async function scroll(page: Page, surface: Surface, args: string[]): Promise<string> {
+function at(located: Located): string {
+  return `${Math.round(located.point.x)},${Math.round(located.point.y)}`;
+}
+
+async function focus(cdp: Cdp, wc: WebContents, reference: string): Promise<void> {
+  const number = integer(reference, '--on の要素の番号');
+  const ref = refOf(wc, number);
+  const { session } = await resolve(cdp, ref, number);
+  await cdp.send('DOM.focus', { backendNodeId: ref.backendNodeId }, session);
+}
+
+async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
+  const wc = surface.wc;
+  const options: input.ClickOptions = {
+    right: takeFlag(args, '--right'),
+    double: takeFlag(args, '--double'),
+    modifiers: parseModifiers((takeOption(args, '--with') ?? '').split('+').filter(Boolean)),
+  };
+  const reference = args[0];
+  if (reference === undefined) throw new ControlError('要素の番号か位置がない。例: click 3、click 120,80');
+  const verb = options.right ? 'right-clicked' : options.double ? 'double-clicked' : 'clicked';
+  if (surface.page) surface.page.log.failure = undefined;
+
+  if (!/^\d+$/.test(reference)) {
+    requireShown(surface);
+    const located = await locate(cdp, wc, reference);
+    await input.click(cdp, located.point.x, located.point.y, options);
+    return `${verb} ${located.target} at ${at(located)}\n${await surface.after()}`;
+  }
+
+  const number = Number(reference);
+  const ref = refOf(wc, number);
+  const element = await resolve(cdp, ref, number);
+  // 押した後に何かが変わったかを見る。本物の入力でも、覆われていて別の要素が受けることがある。
+  const watch = await callOn(cdp, element, scripts.watch, [], false);
+  let head: string;
+  if (surface.shown) {
+    const located = await locateRef(cdp, ref, number);
+    await input.click(cdp, located.point.x, located.point.y, options);
+    head = `${verb} ${located.target} at ${at(located)}`;
+  } else {
+    if (options.right || options.modifiers.length > 0) requireShown(surface);
+    await callOn(cdp, element, scripts.syntheticClick, [options.double]);
+    head = `${verb} ${ref.role} "${ref.name}"（裏のタブなので、ページの中で作った click を送った。isTrusted は false）`;
+  }
+  const state = await surface.after();
+  // 移った後などで読めなければ、何かが変わったとみなす。
+  const effect = (await callOn(cdp, watch, scripts.effect).catch(() => undefined)) as { changed: boolean; layers: string[] } | undefined;
+  if (effect && effect.layers.length > 0) return `${head}\n${state}\n（手前の層が出た: ${effect.layers.join('、')}。中身は snapshot の頭に出る）`;
+  if (effect?.changed === false) return `${head}\n${state}\n（押した後、DOM もフォーカスも変わらなかった）`;
+  return `${head}\n${state}`;
+}
+
+async function scroll(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
   const where = args[0] ?? 'down';
   const amount = args[1] === undefined ? 0 : integer(args[1], '画素数');
   if (/^\d+$/.test(where)) {
-    // 番号の要素を画面の真ん中へ。
-    const { reply } = await runFollowingFrames(page.webContents, scripts.locate, { ref: Number(where), x: 0, y: 0 }, { reveal: true });
-    if (typeof reply.error === 'string') throw new ControlError(reply.error);
-    return `${surface.line()}\nscrolled to ${where}`;
+    const number = Number(where);
+    const located = await locateRef(cdp, refOf(surface.wc, number), number);
+    return `${surface.line()}\nscrolled to ${where}（${at(located)}）`;
   }
   if (!['down', 'up', 'top', 'bottom', 'pagedown', 'pageup'].includes(where)) {
     throw new ControlError('scroll は down、up、top、bottom、pagedown、pageup か要素の番号で指すこと。例: scroll down 400');
   }
-  const position = await run(page.webContents.mainFrame, scripts.scroll, { where, amount });
+  const position = await runIn(cdp, await frameByLabel(cdp, undefined), scripts.scroll, { where, amount });
   return `${surface.line()}\nscroll: ${position}（今の位置 / 一番下の位置）`;
 }
 
-// MARK: 位置を測って本物の入力
-
-async function locate(wc: WebContents, reference: string | undefined): Promise<{ point: Point; description: string }> {
-  if (reference === undefined) throw new ControlError('要素の番号か位置がない');
-  let ref = 0;
-  let x = 0;
-  let y = 0;
-  if (/^\d+$/.test(reference)) {
-    ref = Number(reference);
-  } else {
-    const parts = reference.split(',').map((p) => Number(p.trim()));
-    if (parts.length !== 2 || parts.some((n) => Number.isNaN(n))) throw new ControlError(`要素の番号か、x,y の位置で指すこと: ${reference}`);
-    [x, y] = parts as [number, number];
+async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
+  const full = takeFlag(args, '--full');
+  const on = takeOption(args, '--on');
+  const file = args[0];
+  if (!file) throw new ControlError('保存先がない。例: screenshot /tmp/a.png、screenshot --full /tmp/a.png、screenshot --on 3 /tmp/a.png');
+  requireShown(surface);
+  const params: Record<string, unknown> = { format: 'png' };
+  if (on !== undefined) {
+    const number = integer(on, '--on の要素の番号');
+    const { box } = await locateRef(cdp, refOf(surface.wc, number), number);
+    const { cssVisualViewport: v } = await cdp.send('Page.getLayoutMetrics');
+    if (box.width < 1 || box.height < 1) throw new ControlError(`番号 ${number} の要素は大きさがなく、撮れない。`);
+    params.clip = { x: box.x + v.pageX, y: box.y + v.pageY, width: box.width, height: box.height, scale: 1 };
+  } else if (full) {
+    params.captureBeyondViewport = true;
   }
-  // 子フレームの要素なら、外側のフレームで iframe を表示範囲へ出してから、中で要素を測る。
-  const { reply, path } = await runFollowingFrames(wc, scripts.locate, { ref, x, y }, { reveal: true });
-  if (typeof reply.error === 'string') throw new ControlError(reply.error);
-  const point = { x: reply.x as number, y: reply.y as number };
-  const description = reply.target as string;
-  if (path.length === 0) return { point, description };
-
-  // 中で要素をスクロールすると外側も動くことがあるので、測り終えてから iframe の位置を測り直す。
-  const located = await frameAt(path, mainFrame(wc));
-  const inner = { ...point };
-  for (const level of [...located.levels].reverse()) {
-    inner.x += level.origin.x;
-    inner.y += level.origin.y;
-    if (inner.x < 0 || inner.y < 0 || inner.x >= level.viewport.width || inner.y >= level.viewport.height) {
-      throw new ControlError(`番号 ${reference} の要素は ${frameLabel(path)} の中にあるが、外側のフレームの表示範囲から外れていて押せない。`);
-    }
-  }
-  return { point: inner, description: `${description} in ${frameLabel(path)}` };
+  const { data } = await cdp.send('Page.captureScreenshot', params);
+  fs.writeFileSync(file, Buffer.from(data, 'base64'));
+  return file;
 }
 
-async function pageClick(
-  w: HaneWindow,
-  page: Page,
-  number: number,
-  surface: Surface,
-  reference: string | undefined,
-  options: { right: boolean; modifiers: ReturnType<typeof parseModifiers> },
-): Promise<string> {
-  requireShown(w, page, number);
-  const { point, description } = await locate(page.webContents, reference);
-  page.log.failure = undefined;
-  await input.click(page.webContents, point.x, point.y, options);
-  const state = await settled(page, surface);
-  return `${options.right ? 'right-clicked' : 'clicked'} ${description} at ${Math.round(point.x)},${Math.round(point.y)}\n${state}`;
-}
-
-// MARK: eval
+// MARK: eval と wait
 
 /** 式ならその値を、文の並びなら return した値を、JSON にして返す。 */
-async function evaluate(at: Located, code: string): Promise<string> {
+async function evaluate(cdp: Cdp, frame: Awaited<ReturnType<typeof frameByLabel>>, code: string): Promise<string> {
   const finish = 'return JSON.stringify(__value === undefined ? null : __value);';
   const asExpression = `const __value = await (${code}\n); ${finish}`;
   const asStatements = `const __value = await (async () => {${code}\n})(); ${finish}`;
-  // 式として読めるかは、走らせずに本体の側で文法だけ確かめる（ページの CSP に邪魔されず、二重にも走らない）。
-  return (await run(at.frame, parsesAsFunctionBody(asExpression) ? asExpression : asStatements)) as string;
+  // 式として読めるかは、走らせずに本体の側で文法だけ確かめる（二重に走らせない）。
+  return (await runIn(cdp, frame, parsesAsFunctionBody(asExpression) ? asExpression : asStatements)) as string;
 }
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (body: string) => unknown;
@@ -278,9 +361,7 @@ function parsesAsFunctionBody(body: string): boolean {
   }
 }
 
-// MARK: wait
-
-async function waitCommand(page: Page, surface: Surface, args: string[]): Promise<string> {
+async function waitCommand(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
   const text = takeOption(args, '--text');
   const selector = takeOption(args, '--selector');
   const js = takeOption(args, '--js');
@@ -288,24 +369,24 @@ async function waitCommand(page: Page, surface: Surface, args: string[]): Promis
   const timeoutText = takeOption(args, '--timeout');
   const timeout = timeoutText === undefined ? 10 : Number(timeoutText);
   if (!(timeout >= 0.1 && timeout <= waitTimeoutLimit)) throw new ControlError(`--timeout は 0.1〜${waitTimeoutLimit} 秒の数で指定すること: ${timeoutText}`);
-  const framePathText = takeOption(args, '--frame');
-  const path = framePathText ? framePath(framePathText) : undefined;
+  const label = takeOption(args, '--frame');
   if (args[0]) throw new ControlError(`wait に余分な引数がある: ${args[0]}`);
   if (text === undefined && selector === undefined && js === undefined) {
-    if (gone || path) throw new ControlError('--gone と --frame には、--text、--selector、--js のどれかが要る。');
-    return settled(page, surface);
+    if (gone || label) throw new ControlError('--gone と --frame には、--text、--selector、--js のどれかが要る。');
+    return surface.after();
   }
 
-  const wc = page.webContents;
+  const wc = surface.wc;
+  const page = surface.page;
   const started = Date.now();
   const deadline = started + timeout * 1000;
   let last = '（まだ確かめられていない）';
   // 常駐の見張りを足さないよう、尋ねるのはこの命令の間だけ。読み込み中は終わるまで待ち、移った先で確かめ続ける。
   for (;;) {
     if (!wc.isLoading()) {
-      if (page.log.failure) throw new ControlError(`読み込みに失敗: ${page.log.failure}\n${surface.line()}`);
+      if (page?.log.failure) throw new ControlError(`読み込みに失敗: ${page.log.failure}\n${surface.line()}`);
       const report = await Promise.race([
-        checkWait(wc, { text, selector, js, gone }, path),
+        checkWait(cdp, { text, selector, js, gone }, label),
         sleep(Math.max(100, deadline - Date.now())).then(() => undefined),
       ]);
       if (report) {
@@ -326,15 +407,16 @@ async function waitCommand(page: Page, surface: Surface, args: string[]): Promis
 }
 
 async function checkWait(
-  wc: WebContents,
+  cdp: Cdp,
   conditions: { text?: string; selector?: string; js?: string; gone: boolean },
-  path: number[] | undefined,
+  label: string | undefined,
 ): Promise<{ met: boolean; detail: string }> {
   const results: { present: boolean; label: string }[] = [];
   try {
-    const at = await frameAt(path ?? [], mainFrame(wc));
+    // ページが移るとフレームも変わるので、毎回引き直す。
+    const frame = await frameByLabel(cdp, label);
     if (conditions.text !== undefined || conditions.selector !== undefined) {
-      const value = (await run(at.frame, scripts.waitCondition, { text: conditions.text ?? null, selector: conditions.selector ?? null })) as {
+      const value = (await runIn(cdp, frame, scripts.waitCondition, { text: conditions.text ?? null, selector: conditions.selector ?? null })) as {
         text?: boolean;
         selector?: number;
       };
@@ -344,7 +426,7 @@ async function checkWait(
       }
     }
     if (conditions.js !== undefined) {
-      const json = await evaluate(at, conditions.js);
+      const json = await evaluate(cdp, frame, conditions.js);
       results.push({ present: !['null', 'false', '0', '""'].includes(json), label: `js: ${json}` });
     }
   } catch (error) {
@@ -420,48 +502,4 @@ async function response(page: Page, args: string[], options: PageOptions): Promi
   const limit = options.limit ?? 20_000;
   const text = body.body.length > limit ? `${body.body.slice(0, limit)}\n… （以下省略。全 ${body.body.length} 文字。--limit で増やせる）` : body.body;
   return `${head}\n中身:\n${text}`;
-}
-
-// MARK: 窓まわりの画面（ui）
-
-function uiSurface(context: PageCommandContext): Surface {
-  return { wc: context.w.ui.webContents, line: () => '窓まわりの画面' };
-}
-
-async function uiCommand(context: PageCommandContext, name: string, args: string[], options: PageOptions): Promise<string> {
-  const surface = uiSurface(context);
-  const wc = surface.wc;
-  switch (name) {
-    case 'ui-snapshot':
-      return `${surface.line()}\n${await snapshotLines(wc, options.limit ?? 300, false)}`;
-    case 'ui-click': {
-      // タブは mousedown で選ぶので、click() ではなく本物のマウスで押す。
-      const { point } = await locate(wc, args[0]);
-      await input.click(wc, point.x, point.y, { right: false, modifiers: [] });
-      // 画面は本体からの知らせで描き直すので、少し待ってから様子を返す。
-      await sleep(150);
-      return context.uiText();
-    }
-    case 'ui-fill': {
-      if (args.length < 2) throw new ControlError('入力する文字列がない。例: ui-fill 3 "hello"');
-      const reply = await runJson(wc.mainFrame, scripts.act, { ref: integer(args[0], '部品の番号'), action: 'fill', text: args.slice(1).join(' ') });
-      if (typeof reply.error === 'string') throw new ControlError(reply.error);
-      await sleep(150);
-      return context.uiText();
-    }
-  }
-  throw new ControlError(`知らない命令: ${name}`);
-}
-
-/** フォーカスのある入力欄（アドレスバーなど）へ、本物のキーで打つ。 */
-async function typeIntoUi(context: PageCommandContext, args: string[]): Promise<string> {
-  const replace = takeFlag(args, '--replace');
-  if (args.length === 0) throw new ControlError('打つ文字列がない。例: type --replace example.com、type 3 hello（番号つきは fill と同じ）');
-  const wc = context.w.ui.webContents;
-  if (replace) {
-    wc.focus();
-    wc.selectAll();
-  }
-  await input.sendStrokes(wc, typedStrokes(args.join(' ')));
-  return context.uiText();
 }

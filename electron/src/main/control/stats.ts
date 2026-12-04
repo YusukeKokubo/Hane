@@ -1,0 +1,62 @@
+// stats: プロセスごとの重さと、どのプロセスがどのページ（別のサイトの iframe も）を描いているか。
+// JS ヒープと DOM の数は、命令の間だけ CDP を付けて読む。
+import { app, webContents, type WebContents } from 'electron';
+import type { HaneWindow } from '../window.ts';
+import { withCdp } from './cdp.ts';
+
+const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+
+interface PageStats {
+  heapUsed: number;
+  heapTotal: number;
+  nodes: number;
+  listeners: number;
+}
+
+async function pageStats(wc: WebContents): Promise<PageStats | undefined> {
+  try {
+    return await withCdp(wc, async (cdp) => {
+      await cdp.send('Performance.enable');
+      const { metrics } = (await cdp.send('Performance.getMetrics')) as { metrics: { name: string; value: number }[] };
+      const value = (name: string) => metrics.find((m) => m.name === name)?.value ?? 0;
+      return { heapUsed: value('JSHeapUsedSize'), heapTotal: value('JSHeapTotalSize'), nodes: value('Nodes'), listeners: value('JSEventListeners') };
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/** タブなら tabs の番号つきで（今の組のタブだけ番号が付く）。 */
+function label(w: HaneWindow, wc: WebContents): string {
+  if (wc === w.ui.webContents) return '窓まわりの画面';
+  if (wc.getURL() === w.ui.webContents.getURL()) return '窓まわりの画面（ほかの窓）';
+  const tabs = w.store.visibleTabs();
+  const index = tabs.findIndex((t) => w.pageOf(t.id)?.webContents === wc);
+  const mark = w.selectedPage()?.webContents === wc ? '*' : ' ';
+  const head = index >= 0 ? `${mark}${index + 1}. ` : '';
+  return `${head}${wc.getTitle() || wc.getURL()}  ${wc.getURL()}`;
+}
+
+export async function statsText(w: HaneWindow): Promise<string> {
+  const metrics = app.getAppMetrics();
+  const owners = new Map<number, string[]>();
+  const add = (pid: number, line: string) => owners.set(pid, [...(owners.get(pid) ?? []), line]);
+  for (const wc of webContents.getAllWebContents()) {
+    if (wc.isDestroyed() || wc.getType() === 'remote') continue;
+    const stats = await pageStats(wc);
+    const detail = stats ? `  JS ヒープ ${mb(stats.heapUsed)}/${mb(stats.heapTotal)}  DOM ${stats.nodes}  listener ${stats.listeners}` : '';
+    add(wc.getOSProcessId(), `${label(w, wc)}${detail}`);
+    // 別のサイトの iframe は別のプロセスで描かれる。
+    for (const frame of wc.mainFrame.framesInSubtree) {
+      if (frame.osProcessId !== wc.getOSProcessId()) add(frame.osProcessId, `iframe ${frame.url}（${label(w, wc).replace(/ {2}.*/, '')} の中）`);
+    }
+  }
+  const total = metrics.reduce((sum, m) => sum + m.memory.workingSetSize * 1024, 0);
+  const lines = [`プロセス（working set。共有分も入る。合計 ${mb(total)}）`];
+  for (const m of [...metrics].sort((a, b) => b.memory.workingSetSize - a.memory.workingSetSize)) {
+    const name = m.type === 'Utility' && m.serviceName ? `Utility(${m.serviceName})` : m.type;
+    lines.push(`  ${name.padEnd(12)} pid ${String(m.pid).padEnd(6)} ${mb(m.memory.workingSetSize * 1024).padStart(9)}  CPU ${m.cpu.percentCPUUsage.toFixed(1)}%`);
+    for (const owner of owners.get(m.pid) ?? []) lines.push(`      ${owner}`);
+  }
+  return lines.join('\n');
+}

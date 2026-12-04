@@ -1,34 +1,47 @@
-// `page-key` と `page-type` のキーの名前を、webContents.sendInputEvent が受ける形にする。純粋な部分。
+// `press` と `type` のキーの名前を、CDP の Input.dispatchKeyEvent が受ける形にする。純粋な部分。
 import { ControlError } from './args.ts';
 
 export type Modifier = 'shift' | 'control' | 'alt' | 'meta';
 
 export interface PageKey {
-  /** sendInputEvent の keyCode（Accelerator のキー名）。 */
-  keyCode: string;
+  /** KeyboardEvent.key。 */
+  key: string;
+  /** KeyboardEvent.code（US 配列の物理キー）。 */
+  code: string;
+  windowsVirtualKeyCode: number;
   modifiers: Modifier[];
-  /** char 事象で届ける字。なければ keyDown と keyUp だけ。 */
+  /** 打って入る字。なければ keydown と keyup だけ（矢印や cmd 付きなど）。 */
   text?: string;
+  /** Mac で編集のショートカットを効かせる命令。合成したキーは OS の編集の仕組みを通らないので、名指しで頼む。 */
+  commands?: string[];
 }
 
-const named: Record<string, { keyCode: string; text?: string }> = {
-  return: { keyCode: 'Enter', text: '\r' },
-  enter: { keyCode: 'Enter', text: '\r' },
-  escape: { keyCode: 'Escape' },
-  esc: { keyCode: 'Escape' },
-  delete: { keyCode: 'Backspace' },
-  backspace: { keyCode: 'Backspace' },
-  forwarddelete: { keyCode: 'Delete' },
-  tab: { keyCode: 'Tab', text: '\t' },
-  space: { keyCode: 'Space', text: ' ' },
-  up: { keyCode: 'Up' },
-  down: { keyCode: 'Down' },
-  left: { keyCode: 'Left' },
-  right: { keyCode: 'Right' },
-  home: { keyCode: 'Home' },
-  end: { keyCode: 'End' },
-  pageup: { keyCode: 'PageUp' },
-  pagedown: { keyCode: 'PageDown' },
+const named: Record<string, { key: string; code: string; vk: number; text?: string }> = {
+  return: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
+  enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
+  escape: { key: 'Escape', code: 'Escape', vk: 27 },
+  esc: { key: 'Escape', code: 'Escape', vk: 27 },
+  delete: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  forwarddelete: { key: 'Delete', code: 'Delete', vk: 46 },
+  tab: { key: 'Tab', code: 'Tab', vk: 9 },
+  space: { key: ' ', code: 'Space', vk: 32, text: ' ' },
+  up: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+  down: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
+  left: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+  right: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+  home: { key: 'Home', code: 'Home', vk: 36 },
+  end: { key: 'End', code: 'End', vk: 35 },
+  pageup: { key: 'PageUp', code: 'PageUp', vk: 33 },
+  pagedown: { key: 'PageDown', code: 'PageDown', vk: 34 },
+};
+
+/** 記号のキー（US 配列）。Shift なしの字、物理キー、仮想キーの番号。 */
+const symbolKeys: Record<string, { code: string; vk: number }> = {
+  '-': { code: 'Minus', vk: 189 }, '=': { code: 'Equal', vk: 187 }, '[': { code: 'BracketLeft', vk: 219 },
+  ']': { code: 'BracketRight', vk: 221 }, '\\': { code: 'Backslash', vk: 220 }, ';': { code: 'Semicolon', vk: 186 },
+  "'": { code: 'Quote', vk: 222 }, ',': { code: 'Comma', vk: 188 }, '.': { code: 'Period', vk: 190 },
+  '/': { code: 'Slash', vk: 191 }, '`': { code: 'Backquote', vk: 192 },
 };
 
 /** Shift で打つ記号と、そのキーの Shift なしの字（US 配列）。 */
@@ -37,7 +50,10 @@ const shiftedSymbols: Record<string, string> = {
   _: '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '~': '`',
 };
 
-const plainSymbols = new Set('-=[]\\;\',./`');
+/** cmd 付きの編集のショートカット（Mac）。 */
+const editCommands: Record<string, string> = {
+  a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo', 'shift+z': 'redo',
+};
 
 export function parseModifiers(names: string[]): Modifier[] {
   return names.map((name) => {
@@ -71,25 +87,41 @@ export function parsePageKey(spec: string): PageKey {
     throw new ControlError(`知らないキー: ${name}（a〜z、A〜Z、0〜9、記号、${Object.keys(named).join(' ')}）`);
   }
   const typing = !modifiers.has('control') && !modifiers.has('meta');
-  return { keyCode: key.keyCode, modifiers: [...modifiers], text: typing ? key.text : undefined };
+  const result: PageKey = { key: key.key, code: key.code, windowsVirtualKeyCode: key.vk, modifiers: [...modifiers] };
+  if (typing && key.text !== undefined) result.text = key.text;
+  if (modifiers.has('meta') && !modifiers.has('control') && !modifiers.has('alt')) {
+    const command = editCommands[(modifiers.has('shift') ? 'shift+' : '') + key.code.replace(/^Key/, '').toLowerCase()];
+    if (command) result.commands = [command];
+  }
+  return result;
 }
 
-function baseKey(name: string, modifiers: Set<Modifier>): { keyCode: string; text?: string } | undefined {
+function baseKey(name: string, modifiers: Set<Modifier>): { key: string; code: string; vk: number; text?: string } | undefined {
   const special = named[name];
   if (special) return special;
   const shifted = shiftedSymbols[name];
   if (shifted !== undefined) {
     modifiers.add('shift');
-    return { keyCode: shifted, text: name };
+    const base = plainKey(shifted)!;
+    return { ...base, key: name, text: name };
   }
   if (/^[A-Z]$/.test(name)) {
     modifiers.add('shift');
-    return { keyCode: name.toLowerCase(), text: name };
+    return { ...plainKey(name.toLowerCase())!, key: name, text: name };
   }
-  if (/^[a-z]$/.test(name)) return { keyCode: name, text: modifiers.has('shift') ? name.toUpperCase() : name };
-  if (/^[0-9]$/.test(name) || plainSymbols.has(name)) {
-    return { keyCode: name, text: modifiers.has('shift') ? (shiftedFor(name) ?? name) : name };
-  }
+  const plain = plainKey(name);
+  if (!plain) return undefined;
+  if (!modifiers.has('shift')) return plain;
+  const upper = /^[a-z]$/.test(name) ? name.toUpperCase() : (shiftedFor(name) ?? name);
+  return { ...plain, key: upper, text: upper };
+}
+
+/** Shift なしで打つキー（a〜z、0〜9、記号）。 */
+function plainKey(name: string): { key: string; code: string; vk: number; text: string } | undefined {
+  if (/^[a-z]$/.test(name)) return { key: name, code: `Key${name.toUpperCase()}`, vk: name.toUpperCase().charCodeAt(0), text: name };
+  if (/^[0-9]$/.test(name)) return { key: name, code: `Digit${name}`, vk: name.charCodeAt(0), text: name };
+  const symbol = symbolKeys[name];
+  if (symbol) return { key: name, code: symbol.code, vk: symbol.vk, text: name };
   return undefined;
 }
 

@@ -1,0 +1,247 @@
+// CDP でページを読む下回り。アクセシビリティツリーをフレームごとに読み、番号の控えから要素を引き、位置を測る。
+// 別のサイトの iframe は別のターゲットなので、要素はそのターゲットの session で引き、位置は外側の iframe の位置を足して測る。
+import type { WebContents } from 'electron';
+import { ControlError } from './args.ts';
+import type { Cdp } from './cdp.ts';
+import * as scripts from './scripts.ts';
+import { formatSnapshot, iframeNodes, type AxNode, type FrameDump, type FrameRef, type Ref, type SnapshotResult } from './snapshot.ts';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+const stale = 'フレームがなくなった（ページが変わった）。snapshot を取り直すこと。';
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function sessionOf(cdp: Cdp, chain: string[]): string {
+  if (chain.length === 0) return '';
+  const session = cdp.targets.get(chain.at(-1)!);
+  if (session === undefined) throw new ControlError(stale);
+  return session;
+}
+
+// MARK: ツリーを読む
+
+async function frameUrls(cdp: Cdp): Promise<Map<string, string>> {
+  const urls = new Map<string, string>();
+  const walk = (tree: any) => {
+    urls.set(tree.frame.id, tree.frame.url);
+    for (const child of tree.childFrames ?? []) walk(child);
+  };
+  await Promise.all(cdp.sessions().map((s) => cdp.send('Page.getFrameTree', {}, s).then((r) => walk(r.frameTree), () => {})));
+  return urls;
+}
+
+/** ページのすべてのフレームのツリー。iframe の番号（1、1.2）はツリーの順に振る。 */
+export async function loadFrames(cdp: Cdp): Promise<FrameDump> {
+  const urls = await frameUrls(cdp);
+  const { frameTree } = await cdp.send('Page.getFrameTree');
+  return loadFrame(cdp, { label: '', frameId: frameTree.frame.id, chain: [], url: frameTree.frame.url }, urls);
+}
+
+async function loadFrame(cdp: Cdp, frame: FrameRef, urls: Map<string, string>): Promise<FrameDump> {
+  const session = sessionOf(cdp, frame.chain);
+  const { nodes } = (await cdp.send('Accessibility.getFullAXTree', { frameId: frame.frameId }, session)) as { nodes: AxNode[] };
+  const children: FrameDump['children'] = new Map();
+  for (const [i, node] of iframeNodes(nodes).entries()) {
+    const label = frame.label ? `${frame.label}.${i + 1}` : String(i + 1);
+    try {
+      const { node: dom } = await cdp.send('DOM.describeNode', { backendNodeId: node.backendDOMNodeId }, session);
+      if (!dom.frameId) throw new Error('中の文書がない');
+      const chain = cdp.targets.has(dom.frameId) ? [...frame.chain, dom.frameId] : frame.chain;
+      children.set(node.nodeId, await loadFrame(cdp, { label, frameId: dom.frameId, chain, url: urls.get(dom.frameId) ?? '' }, urls));
+    } catch (error) {
+      children.set(node.nodeId, { label, error: message(error) });
+    }
+  }
+  return { frame, nodes, children };
+}
+
+const refsOf = new WeakMap<WebContents, Ref[]>();
+
+export async function takeSnapshot(cdp: Cdp, limit: number): Promise<SnapshotResult> {
+  const result = formatSnapshot(await loadFrames(cdp), limit);
+  refsOf.set(cdp.wc, result.refs);
+  return result;
+}
+
+export function refOf(wc: WebContents, number: number): Ref {
+  const refs = refsOf.get(wc);
+  if (!refs) throw new ControlError('番号を振っていない。先に snapshot を取ること。');
+  const ref = refs[number - 1];
+  if (!ref) throw new ControlError(`番号 ${number} の要素はない（直前の snapshot は ${refs.length} 個）。`);
+  return ref;
+}
+
+/** `--frame 1.2` のフレーム。省けば主フレーム。 */
+export async function frameByLabel(cdp: Cdp, label: string | undefined): Promise<FrameRef> {
+  const root = await loadFrames(cdp);
+  if (!label) return root.frame;
+  const find = (dump: FrameDump): FrameRef | undefined => {
+    for (const child of dump.children.values()) {
+      if ('error' in child) continue;
+      if (child.frame.label === label) return child.frame;
+      const found = find(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const frame = find(root);
+  if (!frame) throw new ControlError(`frame ${label} はない。snapshot に出るフレームの番号（1 や 1.2）で指すこと。`);
+  return frame;
+}
+
+// MARK: ページの中で走らせる
+
+export interface Handle {
+  session: string;
+  objectId: string;
+}
+
+export async function resolve(cdp: Cdp, ref: Ref, number: number): Promise<Handle> {
+  const session = sessionOf(cdp, ref.chain);
+  try {
+    const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: ref.backendNodeId }, session);
+    return { session, objectId: object.objectId };
+  } catch {
+    throw new ControlError(`番号 ${number} の要素が見つからない。snapshot を取り直すこと。`);
+  }
+}
+
+/** this を handle にして関数を呼ぶ。引数は値か、ほかの handle。byValue でなければ、返した物の handle を返す。 */
+export async function callOn(cdp: Cdp, handle: Handle, fn: string, args: unknown[] = [], byValue = true): Promise<any> {
+  const reply = await cdp.send(
+    'Runtime.callFunctionOn',
+    {
+      objectId: handle.objectId,
+      functionDeclaration: fn,
+      arguments: args.map((a) => (isHandle(a) ? { objectId: a.objectId } : { value: a })),
+      returnByValue: byValue,
+      awaitPromise: true,
+    },
+    handle.session,
+  );
+  if (reply.exceptionDetails) {
+    const details = reply.exceptionDetails;
+    throw new ControlError(details.exception?.description ?? details.text ?? 'ページの中で例外が出た');
+  }
+  return byValue ? reply.result.value : { session: handle.session, objectId: reply.result.objectId };
+}
+
+function isHandle(value: unknown): value is Handle {
+  return typeof value === 'object' && value !== null && 'objectId' in value && 'session' in value;
+}
+
+/** フレームの文書（そのフレームの主ワールド）。 */
+async function documentOf(cdp: Cdp, frame: FrameRef): Promise<Handle> {
+  const session = sessionOf(cdp, frame.chain);
+  let backendNodeId: number;
+  if (frame.label === '' || frame.chain.at(-1) === frame.frameId) {
+    backendNodeId = (await cdp.send('DOM.getDocument', { depth: 0 }, session)).root.backendNodeId;
+  } else {
+    const owner = await cdp.send('DOM.getFrameOwner', { frameId: frame.frameId }, session);
+    const { node } = await cdp.send('DOM.describeNode', { backendNodeId: owner.backendNodeId }, session);
+    if (!node.contentDocument) throw new ControlError(stale);
+    backendNodeId = node.contentDocument.backendNodeId;
+  }
+  const { object } = await cdp.send('DOM.resolveNode', { backendNodeId }, session);
+  return { session, objectId: object.objectId };
+}
+
+/** 関数本体を、フレームの文書を this にして走らせ、return した値を返す。引数は名前で渡る。await も書ける。 */
+export async function runIn(cdp: Cdp, frame: FrameRef, body: string, args: Record<string, unknown> = {}): Promise<any> {
+  const names = Object.keys(args);
+  const doc = await documentOf(cdp, frame);
+  return callOn(cdp, doc, `async function (${names.join(', ')}) {\n${body}\n}`, Object.values(args));
+}
+
+// MARK: 位置を測る
+
+function center(quad: number[]): Point {
+  return { x: (quad[0]! + quad[2]! + quad[4]! + quad[6]!) / 4, y: (quad[1]! + quad[3]! + quad[5]! + quad[7]!) / 4 };
+}
+
+/** 別のサイトの iframe の中身の左上（ページの左上から）。外側から順に足す。 */
+async function chainOffset(cdp: Cdp, chain: string[]): Promise<Point> {
+  const offset = { x: 0, y: 0 };
+  for (let i = 0; i < chain.length; i++) {
+    const parent = sessionOf(cdp, chain.slice(0, i));
+    const { backendNodeId } = await cdp.send('DOM.getFrameOwner', { frameId: chain[i] }, parent);
+    const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId }, parent);
+    offset.x += model.content[0];
+    offset.y += model.content[1];
+  }
+  return offset;
+}
+
+export interface Located {
+  /** ページの左上から、CSS の画素。 */
+  point: Point;
+  /** 押した位置で事象を受ける要素の名札。 */
+  target: string;
+  box: { x: number; y: number; width: number; height: number };
+}
+
+async function viewport(cdp: Cdp): Promise<{ width: number; height: number }> {
+  const metrics = await cdp.send('Page.getLayoutMetrics');
+  return { width: metrics.cssLayoutViewport.clientWidth, height: metrics.cssLayoutViewport.clientHeight };
+}
+
+/** 番号の要素を表示範囲へ出し、真ん中の位置と、そこで事象を受ける要素を返す。 */
+export async function locateRef(cdp: Cdp, ref: Ref, number: number): Promise<Located> {
+  const element = await resolve(cdp, ref, number);
+  // 外側の iframe から順に表示範囲へ出す。
+  for (let i = 0; i < ref.chain.length; i++) {
+    const parent = sessionOf(cdp, ref.chain.slice(0, i));
+    const { backendNodeId } = await cdp.send('DOM.getFrameOwner', { frameId: ref.chain[i] }, parent);
+    await cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }, parent).catch(() => {});
+  }
+  await cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: ref.backendNodeId }, element.session).catch(() => {});
+  let model;
+  try {
+    model = (await cdp.send('DOM.getBoxModel', { backendNodeId: ref.backendNodeId }, element.session)).model;
+  } catch {
+    throw new ControlError(`番号 ${number} の要素は箱を持たず（隠れているか大きさがない）、押せない。`);
+  }
+  const local = center(model.border);
+  const offset = await chainOffset(cdp, ref.chain);
+  const point = { x: local.x + offset.x, y: local.y + offset.y };
+  const view = await viewport(cdp);
+  if (point.x < 0 || point.y < 0 || point.x >= view.width || point.y >= view.height) {
+    throw new ControlError(`番号 ${number} の要素は表示範囲（${view.width}x${view.height}）の外にあり、出せなかった（${Math.round(point.x)},${Math.round(point.y)}）。`);
+  }
+  let target = await callOn(cdp, element, scripts.describe);
+  const hit = await hitAt(cdp, element.session, local);
+  if (hit && !(await callOn(cdp, element, scripts.contains, [hit]))) {
+    target += `（手前の ${await callOn(cdp, hit, scripts.describe)} が受ける）`;
+  }
+  const xs = [model.border[0], model.border[2], model.border[4], model.border[6]];
+  const ys = [model.border[1], model.border[3], model.border[5], model.border[7]];
+  const box = { x: Math.min(...xs) + offset.x, y: Math.min(...ys) + offset.y, width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+  return { point, target, box };
+}
+
+async function hitAt(cdp: Cdp, session: string, at: Point): Promise<Handle | undefined> {
+  try {
+    const { backendNodeId } = await cdp.send('DOM.getNodeForLocation', { x: Math.round(at.x), y: Math.round(at.y), ignorePointerEventsNone: true }, session);
+    const { object } = await cdp.send('DOM.resolveNode', { backendNodeId }, session);
+    return { session, objectId: object.objectId };
+  } catch {
+    return undefined;
+  }
+}
+
+/** 位置 x,y（ページの左上から）と、そこで事象を受ける要素。 */
+export async function locatePoint(cdp: Cdp, point: Point): Promise<Located> {
+  const view = await viewport(cdp);
+  if (point.x < 0 || point.y < 0 || point.x >= view.width || point.y >= view.height) {
+    throw new ControlError(`位置 ${point.x},${point.y} は表示範囲（${view.width}x${view.height}）の外。`);
+  }
+  const hit = await hitAt(cdp, '', point);
+  const target = hit ? await callOn(cdp, hit, scripts.describe) : '(なにもない)';
+  return { point, target, box: { x: point.x, y: point.y, width: 0, height: 0 } };
+}
