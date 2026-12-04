@@ -23,6 +23,7 @@ import { shouldSleep } from '../shared/sleep.ts';
 import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
 import { instance, instanceDir, present } from './instance.ts';
 import type { Downloads } from './downloads.ts';
+import { permissionSite } from '../shared/permissions.ts';
 import { Page } from './page.ts';
 import type { Profile } from './profiles.ts';
 import { PasswordFill, type FieldChoice, type FillTarget } from './password/fill.ts';
@@ -462,6 +463,12 @@ export class HaneWindow {
   forgetPasswordPlaces(): void {
     const url = this.selectedPage()?.webContents.getURL();
     if (url) this.password.forgetPlaces(url);
+  }
+
+  /** 今のページのサイトについて覚えた権限の答えを忘れる。次に頼まれたときにまた聞く。 */
+  forgetPermissions(): void {
+    const site = permissionSite(this.selectedPage()?.webContents.getURL());
+    if (site) this.profile.permissions.set(site);
   }
 
   private fillTarget(): (FillTarget & { webContents: WebContents }) | undefined {

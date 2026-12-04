@@ -66,6 +66,7 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
         { label: '1Password で入力', accelerator: 'CmdOrCtrl+\\', click: on((w) => w.fillPassword()) },
         { label: '1Password で入れる場所を教える…', accelerator: 'Alt+CmdOrCtrl+\\', click: on((w) => w.teachPassword()) },
         { id: ids.forgetPlaces, label: 'このサイトで教えた入れる場所を忘れる', click: on((w) => w.forgetPasswordPlaces()) },
+        { label: 'このサイトの権限の答えを忘れる', click: on((w) => w.forgetPermissions()) },
         { type: 'separator' },
         { label: 'タブを閉じる', accelerator: 'CmdOrCtrl+W', click: on((w) => w.closeTab()) },
         { label: 'ウインドウを閉じる', accelerator: 'Shift+CmdOrCtrl+W', click: on((w) => w.window.close()) },

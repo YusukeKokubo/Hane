@@ -3,6 +3,7 @@ import { Menu, app, nativeImage, screen, type MenuItem, type WebContents } from 
 import fs from 'node:fs';
 import net from 'node:net';
 import { resolveAddress } from '../shared/address.ts';
+import { judgePermission, permissionSite, type SavedPermissions } from '../shared/permissions.ts';
 import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, headless, instance } from './instance.ts';
@@ -68,6 +69,11 @@ const help = `命令:
   history [件数]           最近の履歴（既定は10件。回数と見ていた秒数つき）
   suggest <文字>           アドレスバーの補完の候補（* は打った続きとして補えるもの）
   adblock                  広告ブロックの様子（ルールの数、準備ができているか、止めた通信、隠した要素）
+  permissions              今のプロファイルで覚えている、サイトごとの権限の答え
+  permission <サイト> <名前> allow|deny|forget
+                           権限の答えを覚える・忘れる（サイトは https://example.com の形、名前は notifications、media、
+                           clipboard-read、geolocation、openExternal:mailto など）。窓を見せずに動かしている間は
+                           聞かずに断るので、確かめる前にここで決めておく
   settings-eval <JS>       設定の窓（開いていなければ開く）で JS を走らせ、値を JSON で返す
   settings-screenshot <保存先>  設定の窓を PNG で撮る
   quit                     終える
@@ -132,6 +138,18 @@ function run(context: ControlContext, args: string[]): Reply {
       return w.profile.history.store.suggest(arg).map((s) => `${s.completion ? '*' : ' '} ${s.text}  ${s.title}`).join('\n') || '（候補なし）';
     case 'adblock':
       return adblockText(w.selectedPage()?.webContents.getURL());
+    case 'permissions':
+      return permissionsText(w.profile.permissions.list());
+    case 'permission': {
+      const [target, key, decision] = rest;
+      const site = permissionSite(target);
+      if (!site || !key || !(decision === 'allow' || decision === 'deny' || decision === 'forget')) {
+        throw new Error('使い方: permission <サイト> <名前> allow|deny|forget');
+      }
+      if (decision !== 'forget' && judgePermission(key, site, {}) !== 'ask') throw new Error(`${key} は聞かずに決まる権限なので、覚えられない`);
+      w.profile.permissions.set(site, key, decision === 'forget' ? undefined : decision);
+      return permissionsText(w.profile.permissions.list());
+    }
     case 'groups':
       return groupsText(w);
     case 'stats':
@@ -170,6 +188,11 @@ function run(context: ControlContext, args: string[]): Reply {
       throw new Error(`知らない命令: ${name}\n${help}\n${pageHelp}`);
     }
   }
+}
+
+function permissionsText(saved: SavedPermissions): string {
+  const lines = Object.entries(saved).flatMap(([site, answers]) => Object.entries(answers).map(([key, decision]) => `${decision.padEnd(5)}  ${site}  ${key}`));
+  return lines.join('\n') || '（覚えている答えはない）';
 }
 
 function requirePage(w: HaneWindow) {

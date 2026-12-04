@@ -63,8 +63,9 @@ function saveProfileList(): void {
   );
 }
 
-/** ページのセッションへ、広告ブロック・キー操作・払って戻る・ダウンロードを当てる。ページを読ませる前に呼ぶ。 */
+/** ページのセッションへ、権限の答え方・広告ブロック・キー操作・払って戻る・ダウンロードを当てる。ページを読ませる前に呼ぶ。 */
 function prepareSession(profile: Profile): void {
+  profile.permissions.attach(profile.session);
   enableAdBlock(profile.session);
   keyNav.attach(profile.session);
   swipe.attach(profile.session);

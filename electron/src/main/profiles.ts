@@ -10,6 +10,7 @@ import { TabStore } from '../shared/tabs.ts';
 import { instance, instanceDir } from './instance.ts';
 import { readJSON, writeJSON } from './storage.ts';
 import { HistoryFile } from './history/index.ts';
+import { Permissions } from './permissions.ts';
 import type { HaneWindow, SavedWindow } from './window.ts';
 
 export interface ProfileInfo {
@@ -33,6 +34,7 @@ export class Profile {
   readonly session: Session;
   readonly bookmarks: BookmarkStore;
   readonly history: HistoryFile;
+  readonly permissions: Permissions;
   window: HaneWindow | undefined;
   /** 窓を一度も保存していないとき、Swift 版から引き継いだ組。 */
   private readonly importedWindow: SavedWindow | undefined;
@@ -43,6 +45,7 @@ export class Profile {
     this.dir = path.join(instanceDir, 'profiles', info.id);
     this.session = electronSession.fromPartition(info.id === 'default' ? 'persist:default' : `persist:profile-${info.id}`);
     this.history = new HistoryFile(this.dir, info.swiftDir);
+    this.permissions = new Permissions(this.file('permissions.json'), () => this.window?.window);
     const saved = readJSON<{ bookmarks: Bookmark[] }>(this.file('bookmarks.json'));
     // Swift 版の置き場があれば、ブックマークと組を読むだけで引き継ぐ。ブックマークは初めて開くときだけ、
     // 組は窓を一度保存するまで（窓を開かずに終えると、組は窓と一緒にしか保存されないため）。
