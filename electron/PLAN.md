@@ -13,7 +13,7 @@
 - [x] 4. 広告ブロック: EasyList と AdGuard 日本語、⌥右クリックで要素を隠す（hidden-elements.json を引き継ぐ）
 - [x] 5. キーでの操作: Swift 版の KeyNavigation のページ内スクリプトを移す。使わないサイトの設定
 - [x] 6. 1Password: op CLI で ⌘\
-- [ ] 7. 残り: ダウンロード（済）、プロファイルと窓（済）、既定のブラウザ（済）、設定の窓（未。キー操作を使わないサイトは hanectl keynav-* で変える）
+- [x] 7. 残り: ダウンロード、プロファイルと窓、既定のブラウザ、設定の窓（⌘,。既定のブラウザ、キー操作の入切と使わないサイト。ポップアップのブロックは持ち主の判断で入れない）。あわせて Swift 版のメニューにあった、今のサイトでキー操作を使わない、隠した要素を元に戻す、1Password で入れる場所を教える・忘れる（⌥⌘\）、プロファイルの ⌃数字
 - [x] 8. hanectl を Swift 版並みに: snapshot・click・fill・press・wait・logs・requests・page-click など（PageScripts を移した。ui-snapshot と ui-click も）
 - [ ] 9. アプリとしてまとめる（済。scripts/bundle.sh）、普段使いへ乗り換え、Swift 版を消してこちらを直下へ
 

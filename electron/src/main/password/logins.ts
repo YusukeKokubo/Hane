@@ -126,3 +126,13 @@ export function parseCredentials(json: string): Credentials {
 export function cleanOpError(stderr: string): string {
   return stderr.trim().replace(/^\[ERROR\] \S+ \S+ /, '');
 }
+
+/**
+ * その項目をその欄に入れてよいか。ユーザー名をパスワード欄に入れたり、パスワードを伏せない欄に入れて画面に出したりしない。
+ * 教わるときのメニューと、教わった場所に入れるときの両方で守る（取り違えて覚えたものも入れない）。
+ */
+export function fits(field: string, passwordField: boolean): boolean {
+  if (field === usernameKey) return !passwordField;
+  if (field === passwordKey) return passwordField;
+  return true;
+}

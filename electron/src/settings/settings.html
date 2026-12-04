@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>設定</title>
+    <style>
+      :root { color-scheme: light dark; --muted: #6e6e73; --line: #0000001a; --danger: #d70015; }
+      @media (prefers-color-scheme: dark) { :root { --muted: #98989f; --line: #ffffff1f; --danger: #ff453a; } }
+      body { margin: 0; padding: 20px 24px; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; user-select: none; }
+      section { padding: 14px 0; border-bottom: 1px solid var(--line); }
+      section:last-of-type { border-bottom: none; }
+      h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
+      .note { margin: 6px 0 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+      .error { color: var(--danger); }
+      ul { margin: 0; padding: 0; list-style: none; }
+      li { display: flex; align-items: center; justify-content: space-between; padding: 3px 0; }
+      li button { border: none; background: none; color: var(--muted); font-size: 14px; cursor: pointer; }
+      li button:hover { color: var(--danger); }
+      input[type='text'] { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 4px 6px; font: inherit; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <section>
+      <div class="row">
+        <span>既定のブラウザ</span>
+        <span id="default-status" class="note" hidden>Hane を使っています</span>
+        <button id="make-default" hidden>既定にする</button>
+      </div>
+      <p class="note">既定にすると、ほかのアプリで押したリンクがここで開きます。</p>
+    </section>
+    <section>
+      <label class="row"><span>文字のキーでページを操作する</span><input id="keynav-enabled" type="checkbox" /></label>
+      <p class="note">
+        j・k でスクロール、d・u で半画面、gg・G で端まで。f で押せる所に印を出して選び、F なら新しいタブで開く。H・L で戻る・進む、J・K でタブを移る、x
+        でタブを閉じて X で開き直す、o でアドレスバー、yy でアドレスをコピー。入力欄の中では効かず、Esc で入力欄から抜ける。
+      </p>
+    </section>
+    <section id="sites-section">
+      <h2>キー操作を使わないサイト</h2>
+      <ul id="sites"></ul>
+      <input id="new-site" type="text" placeholder="mail.google.com や URL を打って Return" />
+      <p id="site-error" class="note error" hidden></p>
+      <p class="note">
+        ページ自身が文字のキーで操作するサイト向け。サブドメインも含めて外れる。開いているページにもすぐ効く。メニューの「移動」からも今のサイトを外せる。
+      </p>
+    </section>
+    <script src="settings.js"></script>
+  </body>
+</html>

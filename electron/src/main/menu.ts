@@ -1,5 +1,7 @@
 // メニューとキーボードショートカット。押されたら前面の窓へ頼む。
 import { Menu, type MenuItemConstructorOptions } from 'electron';
+import { hiddenCount, unhideSite } from './adblock/index.ts';
+import type { KeyNav } from './keynav/index.ts';
 import type { HaneWindow } from './window.ts';
 
 export interface MenuContext {
@@ -8,13 +10,19 @@ export interface MenuContext {
   profiles(): { name: string; open: boolean; activate(): void }[];
   newProfile(): void;
   makeDefaultBrowser(): void;
+  openSettings(): void;
+  keyNav: KeyNav;
 }
 
-export function installMenu({ front, windows, profiles, newProfile, makeDefaultBrowser }: MenuContext): void {
+/** 開くたびに有効・無効や印を合わせる項目の id。 */
+const ids = { forgetPlaces: 'forget-password-places', keyNavSite: 'keynav-site', unhide: 'unhide-elements' } as const;
+
+export function installMenu({ front, windows, profiles, newProfile, makeDefaultBrowser, openSettings, keyNav }: MenuContext): void {
   const on = (action: (w: HaneWindow) => void) => () => {
     const w = front();
     if (w) action(w);
   };
+  const pageURL = () => front()?.selectedPage()?.webContents.getURL() ?? '';
   const tabNumbers: MenuItemConstructorOptions[] = Array.from({ length: 9 }, (_, i) => ({
     label: i === 8 ? '最後のタブ' : `バーの ${i + 1} 番目`,
     accelerator: `CmdOrCtrl+${i + 1}`,
@@ -26,6 +34,7 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
       submenu: [
         { role: 'about' },
         { type: 'separator' },
+        { label: '設定…', accelerator: 'CmdOrCtrl+,', click: openSettings },
         { label: '既定のブラウザにする', click: makeDefaultBrowser },
         { type: 'separator' },
         { role: 'hide' },
@@ -42,13 +51,21 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
         {
           label: 'プロファイル',
           submenu: [
-            ...profiles().map((p) => ({ label: p.name, type: 'checkbox' as const, checked: p.open, click: p.activate })),
+            ...profiles().map((p, i) => ({
+              label: p.name,
+              type: 'checkbox' as const,
+              checked: p.open,
+              accelerator: i < 9 ? `Ctrl+${i + 1}` : undefined,
+              click: p.activate,
+            })),
             { type: 'separator' as const },
             { label: '新しいプロファイル…', accelerator: 'CmdOrCtrl+N', click: newProfile },
           ],
         },
         { label: 'アドレスを開く', accelerator: 'CmdOrCtrl+L', click: on((w) => w.focusAddress()) },
         { label: '1Password で入力', accelerator: 'CmdOrCtrl+\\', click: on((w) => w.fillPassword()) },
+        { label: '1Password で入れる場所を教える…', accelerator: 'Alt+CmdOrCtrl+\\', click: on((w) => w.teachPassword()) },
+        { id: ids.forgetPlaces, label: 'このサイトで教えた入れる場所を忘れる', click: on((w) => w.forgetPasswordPlaces()) },
         { type: 'separator' },
         { label: 'タブを閉じる', accelerator: 'CmdOrCtrl+W', click: on((w) => w.closeTab()) },
         { label: 'ウインドウを閉じる', accelerator: 'Shift+CmdOrCtrl+W', click: on((w) => w.window.close()) },
@@ -88,6 +105,23 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
       ],
     },
     {
+      label: '広告ブロック',
+      submenu: [
+        // 選ぶ操作はページの中で拾うのでメニューからは始められないが、やり方をここで見せる。
+        { label: '⌥右クリックで要素を選んで隠す', enabled: false },
+        { type: 'separator' },
+        {
+          id: ids.unhide,
+          label: 'このサイトで隠した要素を元に戻す',
+          click: on((w) => {
+            const page = w.selectedPage();
+            // 当てた CSS はページに残るので、読み込み直して外す。
+            if (page && unhideSite(page.webContents.getURL()) > 0) page.webContents.reload();
+          }),
+        },
+      ],
+    },
+    {
       label: '表示',
       submenu: [
         { label: '読み込み直す', accelerator: 'CmdOrCtrl+R', click: on((w) => w.command({ type: 'reload' })) },
@@ -113,6 +147,8 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
         { label: '前のタブ', accelerator: 'Ctrl+Shift+Tab', visible: false, acceleratorWorksWhenHidden: true, click: on((w) => w.selectRelative(-1)) },
         { type: 'separator' },
         ...tabNumbers,
+        { type: 'separator' },
+        { id: ids.keyNavSite, label: 'このサイトではキー操作を使わない', type: 'checkbox', click: () => keyNav.toggleSite(pageURL()) },
       ],
     },
     {
@@ -126,5 +162,20 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
       ],
     },
   ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  const menu = Menu.buildFromTemplate(template);
+  // 今のページによって変わる項目は、メニューを開くときに合わせる。
+  const refresh = () => {
+    const url = pageURL();
+    const forget = menu.getMenuItemById(ids.forgetPlaces);
+    if (forget) forget.enabled = (front()?.passwordPlaceCount() ?? 0) > 0;
+    const unhide = menu.getMenuItemById(ids.unhide);
+    if (unhide) unhide.enabled = hiddenCount(url) > 0;
+    const site = menu.getMenuItemById(ids.keyNavSite);
+    if (site) {
+      site.enabled = keyNav.enabled() && /^https?:/.test(url);
+      site.checked = keyNav.disabledSiteFor(url) !== undefined;
+    }
+  };
+  for (const item of menu.items) item.submenu?.on('menu-will-show', refresh);
+  Menu.setApplicationMenu(menu);
 }

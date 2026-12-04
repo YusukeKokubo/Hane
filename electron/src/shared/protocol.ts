@@ -31,9 +31,10 @@ export interface BookmarkView {
 /** 組の名前を尋ねる用件。作るときは、moving のタブを連れて移る。 */
 export type GroupNaming = { kind: 'create'; moving?: string; tabTitle?: string } | { kind: 'rename'; id: string; name: string };
 
-/** 1Password で入れる操作の様子。候補が複数あるときは一覧を出し、入れられなかったときは理由を出す。 */
+/** 1Password で入れる操作の様子。候補が複数あるときは一覧を出し、入れられなかったときは理由を出す。teaching は入れる場所を教わっている最中。 */
 export type PasswordFillView =
   | { kind: 'idle' }
+  | { kind: 'teaching'; title: string }
   | { kind: 'working' }
   | { kind: 'failed'; message: string }
   | { kind: 'choosing'; items: { id: string; title: string; detail: string }[] };

@@ -40,6 +40,29 @@ export class KeyNav {
     return this.settings.keyNavigation.disabledSites;
   }
 
+  enabled(): boolean {
+    return this.settings.keyNavigation.enabled;
+  }
+
+  setEnabled(enabled: boolean): void {
+    if (this.settings.setKeyNavigationEnabled(enabled)) this.push();
+  }
+
+  /** そのページのサイトが使わない一覧に当たっていれば、当たった一覧の行を返す。 */
+  disabledSiteFor(url: string): string | undefined {
+    return matchSite(hostOf(url), this.disabledSites());
+  }
+
+  /**
+   * メニューの「このサイトではキー操作を使わない」。当たっている行（親ドメインの行のこともある）があれば外し、
+   * なければページのホストを足す。
+   */
+  toggleSite(url: string): void {
+    const matched = this.disabledSiteFor(url);
+    if (matched) this.setDisabled(matched, false);
+    else if (hostOf(url)) this.setDisabled(hostOf(url), true);
+  }
+
   /** `input` は URL でもホスト名でもよい。変わったら、開いているページへその場で伝える。 */
   setDisabled(input: string, disabled: boolean): string {
     const site = siteFrom(input);
@@ -49,13 +72,7 @@ export class KeyNav {
   }
 
   private allows(url: string): boolean {
-    let host = '';
-    try {
-      host = new URL(url).hostname;
-    } catch {
-      // URL として読めないものは一覧に当たらない。
-    }
-    return matchSite(host, this.disabledSites()) === undefined;
+    return this.enabled() && this.disabledSiteFor(url) === undefined;
   }
 
   private push(): void {
@@ -108,5 +125,14 @@ export class KeyNav {
       }
       return;
     }
+  }
+}
+
+/** URL として読めないもの（と file:// など）は空で、一覧に当たらない。 */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
   }
 }

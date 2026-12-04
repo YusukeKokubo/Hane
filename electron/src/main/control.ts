@@ -9,6 +9,7 @@ import { controlSocket, instance } from './instance.ts';
 import { hoistTab } from './control/args.ts';
 import { pageCommand } from './control/pageCommands.ts';
 import { pageHelp } from './control/help.ts';
+import { openSettings, settingsContents } from './settings.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
 import type { KeyNav } from './keynav/index.ts';
 import type { HaneWindow } from './window.ts';
@@ -64,6 +65,8 @@ const help = `命令:
   history [件数]           最近の履歴（既定は10件。回数と見ていた秒数つき）
   suggest <文字>           アドレスバーの補完の候補（* は打った続きとして補えるもの）
   adblock                  広告ブロックの様子（ルールの数、準備ができているか、止めた通信、隠した要素）
+  settings-eval <JS>       設定の窓（開いていなければ開く）で JS を走らせ、値を JSON で返す
+  settings-screenshot <保存先>  設定の窓を PNG で撮る
   quit                     終える
 ${keyNavHelp}`;
 
@@ -146,6 +149,16 @@ function run(context: ControlContext, args: string[]): Reply {
       return requirePage(w).webContents.capturePage().then((image) => save(arg, image.toPNG()));
     case 'window-screenshot':
       return windowScreenshot(w).then((png) => save(arg, png));
+    case 'settings-eval':
+    case 'settings-screenshot': {
+      // 開いていなければ開き、読み込みを待ってから触る。
+      const wc = settingsContents() ?? openSettings(context.keyNav).webContents;
+      const ready = wc.isLoading() ? new Promise<void>((resolve) => wc.once('did-finish-load', () => resolve())) : Promise.resolve();
+      return ready.then(async () => {
+        if (name === 'settings-screenshot') return save(arg, (await wc.capturePage()).toPNG());
+        return JSON.stringify(await wc.executeJavaScript(arg, true));
+      });
+    }
     default: {
       const reply = keyNavControl(name, arg, context.keyNav, w);
       if (reply !== undefined) return reply;

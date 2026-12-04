@@ -27,8 +27,9 @@ test('設定の読み込みは壊れた値を既定で埋める', () => {
   assert.deepEqual(parseSettings(undefined), defaultSettings());
   assert.deepEqual(parseSettings({ keyNavigation: { disabledSites: 3 } }), defaultSettings());
   assert.deepEqual(parseSettings({ keyNavigation: { disabledSites: ['A.com', 'a.com', 5, 'x y'] } }), {
-    keyNavigation: { disabledSites: ['a.com'] },
+    keyNavigation: { enabled: true, disabledSites: ['a.com'] },
   });
+  assert.deepEqual(parseSettings({ keyNavigation: { enabled: false } }).keyNavigation, { ...defaultSettings().keyNavigation, enabled: false });
 });
 
 test('設定は書いて読み直せて、変わらない操作は書かない', () => {
@@ -41,4 +42,7 @@ test('設定は書いて読み直せて、変わらない操作は書かない',
   assert.deepEqual(new SettingsFile(file).keyNavigation.disabledSites, ['mail.google.com', 'calendar.google.com', 'example.com']);
   assert.equal(settings.setKeyNavigationSite('example.com', false), true);
   assert.deepEqual(new SettingsFile(file).keyNavigation.disabledSites, ['mail.google.com', 'calendar.google.com']);
+  assert.equal(settings.setKeyNavigationEnabled(true), false);
+  assert.equal(settings.setKeyNavigationEnabled(false), true);
+  assert.equal(new SettingsFile(file).keyNavigation.enabled, false);
 });

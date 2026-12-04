@@ -39,10 +39,13 @@ await Promise.all([
   build({ ...common, entryPoints: ['src/preload/ui.ts'], outfile: 'dist/preload-ui.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/keynav.ts'], outfile: 'dist/preload-keynav.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/passkey.ts'], outfile: 'dist/preload-passkey.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({ ...common, entryPoints: ['src/preload/settings.ts'], outfile: 'dist/preload-settings.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({ ...common, entryPoints: ['src/settings/index.ts'], outfile: 'dist/settings.js', platform: 'browser', format: 'iife' }),
   build({ ...common, entryPoints: ['src/hanectl/index.ts'], outfile: 'dist/hanectl.cjs', platform: 'node', format: 'cjs' }),
   build({ ...common, entryPoints: ['src/ui/index.tsx'], outfile: 'dist/ui.js', platform: 'browser', format: 'iife', plugins: [solid], ...uiMode }),
 ]);
 fs.copyFileSync('src/ui/ui.html', 'dist/ui.html');
+fs.copyFileSync('src/settings/settings.html', 'dist/settings.html');
 // hanectl ui の「作った時刻」。main.cjs は中身が変わらないと書き直されないので、別に残す。
 fs.writeFileSync('dist/build-info.json', JSON.stringify({ time: new Date().toISOString() }));
 // ui-sdk の土台の層は、画面のどの指定より先に宣言する決まり。

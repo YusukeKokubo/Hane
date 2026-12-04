@@ -21,11 +21,13 @@ import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
 import { shouldSleep } from '../shared/sleep.ts';
 import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
-import { instance } from './instance.ts';
+import { instance, instanceDir } from './instance.ts';
 import type { Downloads } from './downloads.ts';
 import { Page } from './page.ts';
 import type { Profile } from './profiles.ts';
-import { PasswordFill } from './password/fill.ts';
+import { PasswordFill, type FieldChoice, type FillTarget } from './password/fill.ts';
+import type { Field } from './password/logins.ts';
+import { loginFields } from './password/places.ts';
 import { fillWorldId } from './password/script.ts';
 
 /** ⌘E で選んだ字を読む world。1Password の world とは分ける。 */
@@ -83,7 +85,7 @@ export class HaneWindow {
   private chromeHeight = 0;
   /** 画面がページより手前に出ているか（一覧やポップオーバーを出している間）。 */
   overlay = false;
-  private readonly password = new PasswordFill(createOnePasswordCLI(), () => this.emit());
+  private readonly password = new PasswordFill(createOnePasswordCLI(), loginFields(path.join(instanceDir, 'login-fields.json')), () => this.emit());
   private shown: Page | undefined;
   private emitQueued = false;
   private readonly closedTabs: ClosedTab[] = [];
@@ -442,13 +444,56 @@ export class HaneWindow {
 
   /** ⌘\。値は isolated world から入れ、ページの main world には何も残さない。 */
   fillPassword(): void {
+    void this.password.start(this.fillTarget());
+  }
+
+  /** ⌥⌘\。欄を選んでもらい、そこに入れる項目を覚える。ページが移ったら終える。 */
+  teachPassword(): void {
+    const target = this.fillTarget();
+    target?.webContents.once('did-navigate', () => this.password.stopTeaching(target));
+    void this.password.start(target, true);
+  }
+
+  passwordPlaceCount(): number {
+    const url = this.selectedPage()?.webContents.getURL();
+    return url ? this.password.placeCount(url) : 0;
+  }
+
+  forgetPasswordPlaces(): void {
+    const url = this.selectedPage()?.webContents.getURL();
+    if (url) this.password.forgetPlaces(url);
+  }
+
+  private fillTarget(): (FillTarget & { webContents: WebContents }) | undefined {
     const wc = this.selectedPage()?.webContents;
-    void this.password.start(
-      wc && {
-        url: () => wc.getURL(),
-        run: (code) => wc.executeJavaScriptInIsolatedWorld(fillWorldId, [{ code }]),
-      },
-    );
+    if (!wc) return undefined;
+    return {
+      webContents: wc,
+      url: () => wc.getURL(),
+      run: (code) => wc.executeJavaScriptInIsolatedWorld(fillWorldId, [{ code }]),
+      chooseField: (fields, current, point) => this.chooseField(wc, fields, current, point),
+    };
+  }
+
+  /** 欄の左下に、入れる項目のメニューを出す。位置はページの CSS の画素なので、拡大率を掛けて窓の中の位置にする。 */
+  private chooseField(wc: WebContents, fields: Field[], current: string | undefined, point: { x: number; y: number }): Promise<FieldChoice | undefined> {
+    return new Promise((resolve) => {
+      const items: MenuItemConstructorOptions[] = fields.map((field) => ({
+        label: field.label,
+        type: 'checkbox',
+        checked: field.key === current,
+        click: () => resolve({ kind: 'field', field }),
+      }));
+      if (current !== undefined) items.push({ type: 'separator' }, { label: 'この欄には入れない', click: () => resolve({ kind: 'unassign' }) });
+      const zoom = wc.getZoomFactor();
+      Menu.buildFromTemplate(items).popup({
+        window: this.window,
+        x: Math.round(point.x * zoom),
+        y: Math.round(point.y * zoom + this.chromeHeight),
+        // 選んだときは click が先に届く。閉じただけのときに答えるため、一拍おいて undefined を返す（先に答えていれば効かない）。
+        callback: () => setTimeout(() => resolve(undefined), 0),
+      });
+    });
   }
 
   /** ⌘F。検索の帯を出して欄へ入る。 */

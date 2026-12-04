@@ -136,3 +136,17 @@ export function adblockText(currentURL?: string): string {
   lines.push(`隠した要素: ${hidden.elements.length} 件（${hidden.sites().length} サイト）${site ? `、このサイト ${hidden.selectors(site).length} 件` : ''}`);
   return lines.join('\n');
 }
+
+/** そのページのサイトで隠した要素の数。 */
+export function hiddenCount(url: string): number {
+  const site = siteFor(url);
+  return site ? hidden.selectors(site).length : 0;
+}
+
+/** そのページのサイトで隠した要素をすべて戻し、戻した数を返す。当てた CSS は読み込み直すまで残るので、ページは呼んだ側で読み直す。 */
+export function unhideSite(url: string): number {
+  const site = siteFor(url);
+  const removed = site ? hidden.removeAll(site) : 0;
+  if (removed > 0) saveHidden(hiddenFile, hidden);
+  return removed;
+}

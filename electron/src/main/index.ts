@@ -10,6 +10,7 @@ import { instanceDir, useInstanceDataDir } from './instance.ts';
 import { KeyNav } from './keynav/index.ts';
 import { installMenu } from './menu.ts';
 import { Profile, loadProfiles, saveProfiles, type ProfileInfo } from './profiles.ts';
+import { makeDefaultBrowser, openSettings } from './settings.ts';
 import { HaneWindow } from './window.ts';
 
 useInstanceDataDir();
@@ -122,10 +123,9 @@ function rebuildMenu(): void {
     windows: () => [...windows],
     profiles: () => profiles.map((p) => ({ name: p.info.name, open: !!p.instance?.window, activate: () => openProfile(p) })),
     newProfile: () => front()?.askProfileName(),
-    makeDefaultBrowser: () => {
-      app.setAsDefaultProtocolClient('http');
-      app.setAsDefaultProtocolClient('https');
-    },
+    makeDefaultBrowser,
+    openSettings: () => openSettings(keyNav),
+    keyNav,
   });
 }
 

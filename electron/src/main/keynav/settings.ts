@@ -3,6 +3,7 @@ import { readJSON, writeJSON } from '../storage.ts';
 import { siteFrom } from './sites.ts';
 
 export interface KeyNavigationSettings {
+  enabled: boolean;
   disabledSites: string[];
 }
 
@@ -11,16 +12,18 @@ export interface Settings {
 }
 
 export const defaultSettings = (): Settings => ({
-  keyNavigation: { disabledSites: ['mail.google.com', 'calendar.google.com'] },
+  keyNavigation: { enabled: true, disabledSites: ['mail.google.com', 'calendar.google.com'] },
 });
 
 /** 壊れた値や足りない値は既定で埋める。手で書き換えたファイルを信用しない境目。 */
 export function parseSettings(raw: unknown): Settings {
-  const keyNavigation = (raw as { keyNavigation?: { disabledSites?: unknown } } | undefined)?.keyNavigation;
+  const fallback = defaultSettings();
+  const keyNavigation = (raw as { keyNavigation?: { enabled?: unknown; disabledSites?: unknown } } | undefined)?.keyNavigation;
+  const enabled = typeof keyNavigation?.enabled === 'boolean' ? keyNavigation.enabled : fallback.keyNavigation.enabled;
   const sites = keyNavigation?.disabledSites;
-  if (!Array.isArray(sites)) return defaultSettings();
+  if (!Array.isArray(sites)) return { keyNavigation: { ...fallback.keyNavigation, enabled } };
   const cleaned = sites.flatMap((s) => (typeof s === 'string' ? (siteFrom(s) ?? []) : []));
-  return { keyNavigation: { disabledSites: [...new Set(cleaned)] } };
+  return { keyNavigation: { enabled, disabledSites: [...new Set(cleaned)] } };
 }
 
 export class SettingsFile {
@@ -34,6 +37,14 @@ export class SettingsFile {
 
   get keyNavigation(): Readonly<KeyNavigationSettings> {
     return this.value.keyNavigation;
+  }
+
+  /** 変わったら true。 */
+  setKeyNavigationEnabled(enabled: boolean): boolean {
+    if (this.value.keyNavigation.enabled === enabled) return false;
+    this.value.keyNavigation.enabled = enabled;
+    writeJSON(this.file, this.value);
+    return true;
   }
 
   /** 変わったら true。 */

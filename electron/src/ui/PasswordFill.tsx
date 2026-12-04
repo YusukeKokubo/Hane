@@ -17,7 +17,12 @@ export function PasswordFillButton(props: { fill: PasswordFillView; enabled: boo
       <Show
         when={props.fill.kind === 'working'}
         fallback={
-          <button title="1Password のログインを入れる (⌘\)" disabled={!props.enabled} onClick={() => send({ type: 'passwordFill' })}>
+          <button
+            class={{ teaching: props.fill.kind === 'teaching' }}
+            title={props.fill.kind === 'teaching' ? `入れる場所を教わるのを終える（${props.fill.title}）` : '1Password のログインを入れる (⌘\\)'}
+            disabled={!props.enabled && props.fill.kind !== 'teaching'}
+            onClick={() => send({ type: 'passwordFill' })}
+          >
             🔑
           </button>
         }
