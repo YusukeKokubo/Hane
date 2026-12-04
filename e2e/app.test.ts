@@ -260,6 +260,19 @@ test('終えて起こし直すと、タブは眠ったまま戻り、選ぶと�
   assert.doesNotMatch(hane('tab'), /眠り/);
 });
 
+test('タブのアイコンは、画面が直に引かず、プロファイルのセッションで取り次いで出る', async () => {
+  hane('open', `${site}/icon.html`);
+  const read = '(() => { const i = [...document.querySelectorAll("img.favicon")].find((i) => i.src.includes("icon.svg")); return i ? [i.src, i.complete && i.naturalWidth] : null; })()';
+  let seen: [string, number | false] | null = null;
+  for (let n = 0; n < 30 && !(seen && seen[1]); n++) {
+    await new Promise((r) => setTimeout(r, 100));
+    seen = JSON.parse(hane('ui-eval', read)) as typeof seen;
+  }
+  assert.ok(seen, 'アイコンが画面に出ていない');
+  assert.match(seen[0], /^hane-favicon:/);
+  assert.ok(seen[1], 'アイコンを読めていない');
+});
+
 // 眠らせるまでの時間を縮めた実体で起こし直すので、いちばん後ろに置く（裏のタブがすぐ眠り、ほかの確かめの邪魔になる）。
 test('画面から外れたページは、何も操作しなくても期限が来れば眠る', async () => {
   hane('quit');

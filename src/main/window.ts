@@ -18,6 +18,7 @@ import path from 'node:path';
 import { isSearch, resolveAddress, searchURL } from '../shared/address.ts';
 import type { Bookmark } from '../shared/bookmarks.ts';
 import type { HistoryStore, VisitSource } from '../shared/history.ts';
+import { faviconSrc } from '../shared/favicon.ts';
 import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
 import { nextSleepCheck, pageBytes, shouldSleep } from '../shared/sleep.ts';
@@ -564,16 +565,18 @@ export class HaneWindow {
     const selected = this.selectedPage()?.info();
     const selectedId = this.store.selectedId();
     const { shared, pinned } = this.store.visibleBookmarks();
+    // アイコンは画面に直に引かせず、このプロファイルのセッションで取り次ぐ（shared/favicon.ts）。
+    const shown = <T extends { favicon?: string }>(view: T): T => ({ ...view, favicon: faviconSrc(this.profile.id, view.favicon) });
     return {
       instance,
       profile: this.profile.name,
       downloads: this.downloads.views(),
       groups: this.store.groups,
       currentGroupId: this.store.currentGroupId,
-      tabs: this.store.tabs.map((t) => this.tabView(t.id, t.groupId)),
-      bookmarks: { shared: shared.map((b) => this.bookmarkView(b)), pinned: pinned.map((b) => this.bookmarkView(b)) },
+      tabs: this.store.tabs.map((t) => shown(this.tabView(t.id, t.groupId))),
+      bookmarks: { shared: shared.map((b) => shown(this.bookmarkView(b))), pinned: pinned.map((b) => shown(this.bookmarkView(b))) },
       selectedId: this.store.selectedId(),
-      selected: selectedId === undefined ? undefined : this.tabView(selectedId, this.store.groupOf(selectedId) ?? this.store.currentGroupId),
+      selected: selectedId === undefined ? undefined : shown(this.tabView(selectedId, this.store.groupOf(selectedId) ?? this.store.currentGroupId)),
       canGoBack: selected?.canGoBack ?? false,
       canGoForward: selected?.canGoForward ?? false,
       passwordFill: this.password.view(),

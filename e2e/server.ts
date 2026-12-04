@@ -6,7 +6,7 @@ import { parentPort } from 'node:worker_threads';
 
 const root = path.resolve(import.meta.dirname, '..');
 const fixtureDirs = [path.join(root, 'e2e', 'fixtures'), path.join(root, 'test', 'fixtures')];
-const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript' };
+const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
 let port = 0;
 
 function serve(request: http.IncomingMessage, response: http.ServerResponse): void {

@@ -1,8 +1,9 @@
 // 入口。実体ごとの置き場を決め、プロファイルを読み、終えたときに開いていた窓を戻し、外部操作の口を開く。
-import { app, powerMonitor } from 'electron';
+import { app, powerMonitor, session } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveAddress } from '../shared/address.ts';
+import { faviconScheme, parseFaviconSrc } from '../shared/favicon.ts';
 import { enableAdBlock } from './adblock/index.ts';
 import { startControlServer } from './control.ts';
 import { Downloads } from './downloads.ts';
@@ -193,6 +194,12 @@ void app.whenReady().then(() => {
   if (headless) app.dock?.hide();
   const { profiles: infos, lastWindows } = loadProfiles();
   for (const info of infos) profiles.push({ info });
+  // 窓まわりの画面が出すアイコンを、その窓のプロファイルのセッションで取ってくる（仕切りと広告ブロックを通す）。
+  session.defaultSession.protocol.handle(faviconScheme, (request) => {
+    const target = parseFaviconSrc(request.url);
+    const profile = target && profiles.find((p) => p.info.id === target.profileId)?.instance;
+    return profile ? profile.session.fetch(target.url) : new Response(null, { status: 404 });
+  });
   const reopen = lastWindows.map((id) => profiles.find((p) => p.info.id === id)).filter((p) => p !== undefined);
   for (const slot of (reopen.length > 0 ? reopen : [profiles[0]!]).reverse()) openProfile(slot);
   rebuildMenu();
