@@ -1,13 +1,13 @@
 #!/bin/sh
 # Electron（Chromium）を npm の latest に追従させる。scripts/update-agent.sh で launchd に載せ、1 時間おきに回す。
 # 新しい版が出ていたら、main の写しの作業ツリーで上げて型・テスト・起動を確かめ、main にコミットし、
-# 普段使いの Hane Electron が終わるのを待って ~/Applications のものを入れ替える。
+# 普段使いの Hane が終わるのを待って ~/Applications のものを入れ替える。
 #   --force  版が同じでも作り直して入れ替える（仕組みの確かめ用）
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # 手元の作業ツリーには作りかけの変更があるので、それを普段使いに入れないよう、main の写しで組む。
 WORKTREE="$HOME/Library/Caches/hane-electron-update"
-APP="$HOME/Applications/Hane Electron.app"
+APP="$HOME/Applications/Hane.app"
 # 通らなかった版を覚えておき、同じ版で毎時間作り直して知らせ続けないようにする。
 FAILED="$HOME/Library/Caches/hane-electron-update.failed"
 FORCE=0
@@ -18,7 +18,7 @@ notify() { osascript -e "display notification \"$2\" with title \"$1\"" >/dev/nu
 fail() {
     log "失敗: $*"
     [ -n "${latest:-}" ] && echo "$latest" >"$FAILED"
-    notify "Hane Electron の更新に失敗" "$* （~/Library/Logs/hane-electron-update.log）"
+    notify "Hane の更新に失敗" "$* （~/Library/Logs/hane-electron-update.log）"
     exit 1
 }
 
@@ -81,13 +81,13 @@ if [ "$installed" = "$latest" ] && [ "$FORCE" = 0 ]; then
     exit 0
 fi
 # 動いている最中に入れ替えると、後から起こすレンダラーなどが別の版になって落ちるので、終わるのを待つ。
-running() { pgrep -f "^$APP/Contents/MacOS/Hane Electron" >/dev/null; }
+running() { pgrep -f "^$APP/Contents/MacOS/Hane" >/dev/null; }
 if running; then
-    notify "Hane Electron の更新" "Chromium（Electron ${latest}）を用意した。Hane Electron を終えると入れ替わる"
+    notify "Hane の更新" "Chromium（Electron ${latest}）を用意した。Hane を終えると入れ替わる"
     log "終わるのを待つ"
     while running; do sleep 5; done
 fi
 scripts/bundle.sh --install >/dev/null || fail "組んで入れ替えられなかった"
 rm -f "$FAILED"
 log "electron@$latest を入れた"
-notify "Hane Electron の更新" "Electron $latest を入れた"
+notify "Hane の更新" "Electron $latest を入れた"

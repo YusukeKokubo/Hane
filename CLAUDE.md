@@ -1,6 +1,6 @@
 # Hane
 
-個人用の Web ブラウザ。macOS で動き、Electron（Chromium）の上に組んである。持ち主は一人で、配布はしない。アプリの名前は `Hane Electron`。
+個人用の Web ブラウザ。macOS で動き、Electron（Chromium）の上に組んである。持ち主は一人で、配布はしない。アプリの名前は `Hane`（バンドル ID は `local.personal.hane.electron`、データの置き場は `Hane Electron` のまま。`Hane` は Swift 版のデータの置き場）。
 
 2026-12 までは SwiftUI と `WKWebView` で組んだ版だった（git のタグ `swift-final`）。タブ・組・ブックマークの UI を思いどおりに作ることと、外から操作しやすいことを取って作り替えた。コードやコメントの「Swift 版」はそれを指す。その版のデータ（`~/Library/Application Support/Hane/`）は、初めて開くときに読むだけで引き継ぐ。
 
@@ -22,7 +22,7 @@ SOLID_DEV=1 npm run build  # 画面に Solid の開発版を使う。読み書�
 npm run typecheck   # tsc で型を見る（build は型を見ない）
 npm test            # node:test で src/shared の純粋な部分を見る
 npm run e2e         # 窓を見せない使い捨ての実体（e2e）を hanectl で通しで動かす（16 秒ほど）。本体のつなぎを見る
-scripts/bundle.sh [--install] [--run]  # build/ に Hane Electron.app を作る。--install で ~/Applications に置く
+scripts/bundle.sh [--install] [--run]  # build/ に Hane.app を作る。--install で ~/Applications に置く
 scripts/update-agent.sh install|uninstall  # Electron を latest に追従させるジョブを launchd に載せる・外す（1 時間おき）
 scripts/update-electron.sh [--force]       # そのジョブの中身。記録は ~/Library/Logs/hane-electron-update.log
 scripts/bench.sh [--no-build] [--runs N] [URL…]  # 決まった手順で負荷をかけてメモリ・CPU・起床回数を測り、前回と並べる（3 回で 6 分ほど）

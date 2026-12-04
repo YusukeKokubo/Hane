@@ -18,8 +18,8 @@ SECS="${BENCH_SECONDS:-10}"
 NAV="${BENCH_NAVIGATE:-20}"
 TABS="${BENCH_TABS:-10}"
 CTL="$ROOT/bin/hanectl"
-APP="$ROOT/build/Hane Electron-darwin-arm64/Hane Electron.app"
-BIN="$APP/Contents/MacOS/Hane Electron"
+APP="$ROOT/build/Hane-darwin-arm64/Hane.app"
+BIN="$APP/Contents/MacOS/Hane"
 PROCSTAT="$ROOT/build/procstat"
 
 BUILD=1

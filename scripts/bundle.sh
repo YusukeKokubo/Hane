@@ -1,5 +1,5 @@
 #!/bin/sh
-# リリース用に組んで build/Hane Electron.app を作る（Ad-hoc 署名）。
+# リリース用に組んで build/Hane.app を作る（Ad-hoc 署名）。
 #   --install  ~/Applications に置く（Raycast や Spotlight から起動できるようにするため）
 #   --run      作ったものを開く
 set -eu
@@ -17,7 +17,7 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 
 npm run build >/dev/null
 OUT_DIR="$(node scripts/package.mjs | tail -1)"
-APP="$OUT_DIR/Hane Electron.app"
+APP="$OUT_DIR/Hane.app"
 
 # アプリアイコン。Icon Composer 形式を焼いて、Assets.car と AppIcon.icns を作る。
 ICON="$PWD/resources/AppIcon.icon"
@@ -39,7 +39,7 @@ echo "作成: $APP"
 
 if [ "$INSTALL" = 1 ]; then
     # シンボリックリンクだと Raycast の索引に載らないことがあるので、実体を複製する。
-    DEST="$HOME/Applications/Hane Electron.app"
+    DEST="$HOME/Applications/Hane.app"
     mkdir -p "$HOME/Applications"
     rm -rf "$DEST"
     ditto "$APP" "$DEST"
