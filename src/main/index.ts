@@ -21,6 +21,9 @@ if (headless) {
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   app.commandLine.appendSwitch('disable-features', 'MacWebContentsOcclusion');
 }
+// Electron は User-Agent にアプリの名前と Electron の版を足す。Google のログインは、それを見て「対応していないブラウザ」と断る
+// （myaccount.google.com/not-supported へ飛ばす）ので、Chrome と同じ形にする。
+app.userAgentFallback = app.userAgentFallback.replace(/ (?:hane|Electron)\/\S+/gi, '');
 // 外の道具（chrome-devtools MCP や Playwright）を開発用の実体へつなぐ口。手元のどのプロセスからもつなげるので、普段使いでは開けない。
 const debugPort = process.env.HANE_CDP_PORT;
 if (debugPort && instance !== 'default') app.commandLine.appendSwitch('remote-debugging-port', debugPort);
