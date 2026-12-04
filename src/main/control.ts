@@ -7,9 +7,10 @@ import { judgePermission, permissionSite, type SavedPermissions } from '../share
 import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, headless, instance } from './instance.ts';
-import { hoistTab } from './control/args.ts';
-import { pageCommand } from './control/pageCommands.ts';
-import { pageHelp } from './control/help.ts';
+import { hoistTab, tabIndex, tabRef } from './control/args.ts';
+import { pageCommand, untilDialog } from './control/pageCommands.ts';
+import { helpFor, nearCommands, pageHelp } from './control/help.ts';
+import type { Page } from './page.ts';
 import { statsText } from './control/stats.ts';
 import { openSettings, settingsContents } from './settings.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
@@ -50,13 +51,14 @@ export function startControlServer(context: ControlContext): void {
 }
 
 const help = `命令:
+  help [命令]              この一覧。命令を指すと、その説明だけ
   ui                       窓の様子（実体、pid、作った時刻、組、タブ）
   tab                      選んでいるタブの一行（open や click などの返事も、この一行だけ）
-  tabs                     今の組のタブ（* が選んでいるもの）
-  open <URL か語>          選んでいるタブで開き、読み込み終わるまで待つ
+  tabs                     今の組のタブ（* が選んでいるもの。行の終わりの @… は、並びが変わっても同じタブを指す名札）
+  open <URL か語>          選んでいるタブで開き、読み込み終わるまで待つ（読み込めなければ失敗）
   new [URL]                タブを足す
-  select <番号>            今の組の n 番目のタブを選ぶ
-  close [番号]             タブを閉じる（省くと選んでいるもの）
+  select <番号|名札>       今の組の n 番目か、その名札のタブを選ぶ
+  close [番号|名札]        タブを閉じる（省くと選んでいるもの）
   back | forward | reload  戻る・進む・読み込み直す（読み込み終わるまで待つ）
   ui-eval <JS>             窓まわりの画面で JS を走らせる
   groups                   組の一覧（[ ] が今の組、^ がバーに並べている組）
@@ -82,7 +84,13 @@ ${keyNavHelp}`;
 function run(context: ControlContext, args: string[]): Reply {
   const [name = 'help', ...rest] = hoistTab(args);
   const arg = rest.join(' ');
-  if (name === 'help') return `${help}\n${pageHelp}`;
+  const fullHelp = `${help}\n${pageHelp}`;
+  if (name === 'help') {
+    if (!arg) return fullHelp;
+    const one = helpFor(fullHelp, arg);
+    if (!one) throw new Error(unknownCommand(fullHelp, arg));
+    return one;
+  }
   if (name === 'quit') {
     setImmediate(() => app.quit());
     return 'quit';
@@ -101,23 +109,20 @@ function run(context: ControlContext, args: string[]): Reply {
     case 'open': {
       const url = resolveAddress(arg);
       if (!url) throw new Error('開く先がない');
-      return waitLoad(w.open(url).webContents).then(() => tabText(w));
+      return loaded(w, w.open(url));
     }
     case 'new': {
       const url = arg ? resolveAddress(arg) : undefined;
-      const page = w.newTab(url ?? undefined);
-      return (page ? waitLoad(page.webContents) : Promise.resolve()).then(() => tabText(w));
+      return loaded(w, w.newTab(url ?? undefined));
     }
     case 'select': {
-      const tab = w.store.visibleTabs()[Number(arg) - 1];
-      if (!tab) throw new Error(`${arg} 番目のタブはない`);
-      w.select(tab.id);
+      const tabs = w.store.visibleTabs();
+      w.select(tabs[tabIndex(tabs.map((t) => t.id), arg)]!.id);
       return tabText(w);
     }
     case 'close': {
-      const tab = arg ? w.store.visibleTabs()[Number(arg) - 1] : undefined;
-      if (arg && !tab) throw new Error(`${arg} 番目のタブはない`);
-      w.closeTab(tab?.id);
+      const tabs = w.store.visibleTabs();
+      w.closeTab(arg ? tabs[tabIndex(tabs.map((t) => t.id), arg)]!.id : undefined);
       return tabText(w);
     }
     case 'back':
@@ -125,7 +130,7 @@ function run(context: ControlContext, args: string[]): Reply {
     case 'reload': {
       const page = requirePage(w);
       w.command({ type: name });
-      return waitLoad(page.webContents).then(() => tabText(w));
+      return loaded(w, page);
     }
     case 'ui-eval':
       return w.ui.webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
@@ -185,9 +190,24 @@ function run(context: ControlContext, args: string[]): Reply {
     default: {
       const reply = keyNavControl(name, arg, context.keyNav);
       if (reply !== undefined) return reply;
-      throw new Error(`知らない命令: ${name}\n${help}\n${pageHelp}`);
+      throw new Error(unknownCommand(fullHelp, name));
     }
   }
+}
+
+function unknownCommand(fullHelp: string, name: string): string {
+  const near = nearCommands(fullHelp, name);
+  return `知らない命令: ${name}${near.length > 0 ? `\n近い命令: ${near.join('、')}` : ''}\n一覧は help、命令ごとの説明は help <命令>。`;
+}
+
+/** 読み込みが終わるのを待ってタブの行を返す。読み込めなければ失敗にし、途中でダイアログが出たらそこで知らせる。 */
+function loaded(w: HaneWindow, page: Page | undefined): Promise<string> {
+  if (!page) return Promise.resolve(tabText(w));
+  const done = waitLoad(page.webContents).then(() => {
+    if (page.log.failure) throw new Error(`読み込みに失敗: ${page.log.failure}\n${tabText(w)}`);
+    return tabText(w);
+  });
+  return untilDialog(page, done, () => tabText(w));
 }
 
 function permissionsText(saved: SavedPermissions): string {
@@ -253,7 +273,7 @@ function tabLines(w: HaneWindow, onlySelected: boolean): string {
     .map((t, i) => {
       const mark = t.id === state.selectedId ? '*' : ' ';
       const kind = t.kind === 'live' ? '' : ` (${t.kind === 'blank' ? 'まっさら' : '眠り'})`;
-      return { selected: t.id === state.selectedId, line: `${mark}${i + 1}. ${t.title}${kind}${t.url ? `  ${t.url}` : ''}` };
+      return { selected: t.id === state.selectedId, line: `${mark}${i + 1}. ${t.title}${kind}${t.url ? `  ${t.url}` : ''}  ${tabRef(t.id)}` };
     })
     .filter((t) => !onlySelected || t.selected);
   return lines.map((t) => t.line).join('\n') || '（選んでいるタブなし）';

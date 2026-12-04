@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>道具</title>
+<table>
+  <tr><td>りんご</td><td><button onclick="document.getElementById('out').textContent = 'del:りんご'">削除</button></td></tr>
+  <tr><td>みかん</td><td><button onclick="document.getElementById('out').textContent = 'del:みかん'">削除</button></td></tr>
+</table>
+<input type="file" aria-label="添付" onchange="document.getElementById('out').textContent = 'file:' + this.files[0].name">
+<button onclick="document.getElementById('out').textContent = confirm('ほんと?') ? 'yes' : 'no'">確かめ</button>
+<p id="out"></p>

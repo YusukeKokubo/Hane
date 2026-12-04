@@ -4,7 +4,7 @@ import type { WebContents } from 'electron';
 import { ControlError } from './args.ts';
 import type { Cdp } from './cdp.ts';
 import * as scripts from './scripts.ts';
-import { formatSnapshot, iframeNodes, type AxNode, type FrameDump, type FrameRef, type Ref, type SnapshotResult } from './snapshot.ts';
+import { formatSnapshot, iframeNodes, type AxNode, type FrameDump, type FrameRef, type Ref, type SnapshotFilter, type SnapshotResult } from './snapshot.ts';
 
 export interface Point {
   x: number;
@@ -69,8 +69,8 @@ async function currentEntry(cdp: Cdp): Promise<number> {
   return history.entries[history.currentIndex]?.id ?? -1;
 }
 
-export async function takeSnapshot(cdp: Cdp, limit: number): Promise<SnapshotResult> {
-  const result = formatSnapshot(await loadFrames(cdp), limit);
+export async function takeSnapshot(cdp: Cdp, limit: number, filter?: SnapshotFilter): Promise<SnapshotResult> {
+  const result = formatSnapshot(await loadFrames(cdp), limit, filter);
   refsOf.set(cdp.wc, { refs: result.refs, entry: await currentEntry(cdp) });
   return result;
 }

@@ -26,7 +26,8 @@ export function integer(text: string | undefined, what: string): number {
 }
 
 export interface PageOptions {
-  tab?: number;
+  /** タブの番号か、@ で始まる名札。 */
+  tab?: string;
   limit?: number;
   clear: boolean;
 }
@@ -36,10 +37,29 @@ export function takePageOptions(args: string[]): PageOptions {
   const tab = takeOption(args, '--tab');
   const limit = takeOption(args, '--limit');
   return {
-    tab: tab === undefined ? undefined : integer(tab, 'タブ番号'),
+    tab,
     limit: limit === undefined ? undefined : integer(limit, '--limit'),
     clear: takeFlag(args, '--clear'),
   };
+}
+
+/** タブの名札。並びが変わっても同じタブを指せるよう、id の頭を見せる。 */
+export function tabRef(id: string): string {
+  return `@${id.slice(0, 8)}`;
+}
+
+/** 番号（今の組の n 番目）か名札（@…）から、今の組の並びの中の位置を引く。 */
+export function tabIndex(ids: string[], spec: string): number {
+  if (/^\d+$/.test(spec)) {
+    const index = Number(spec) - 1;
+    if (!ids[index]) throw new ControlError(`${spec} 番目のタブはない`);
+    return index;
+  }
+  if (!/^@.+/.test(spec)) throw new ControlError(`タブは番号か名札（@…）で指すこと: ${spec}`);
+  const found = ids.flatMap((id, i) => (id.startsWith(spec.slice(1)) ? [i] : []));
+  if (found.length === 0) throw new ControlError(`${spec} のタブは今の組にない（閉じられたか、別の組にいる）。tabs で確かめること。`);
+  if (found.length > 1) throw new ControlError(`${spec} に当てはまるタブが ${found.length} 個ある。tabs に出る名札をそのまま使うこと。`);
+  return found[0]!;
 }
 
 /** 先頭の `--tab N <命令>` を `<命令> --tab N` に直す（hanectl [--tab <番号>] <命令> の書式）。 */

@@ -5,6 +5,7 @@ import {
   Menu,
   app,
   clipboard,
+  dialog,
   nativeTheme,
   type ContextMenuParams,
   WebContentsView,
@@ -21,7 +22,7 @@ import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
 import { shouldSleep } from '../shared/sleep.ts';
 import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
-import { instance, instanceDir, present } from './instance.ts';
+import { headless, instance, instanceDir, present } from './instance.ts';
 import type { Downloads } from './downloads.ts';
 import { permissionSite } from '../shared/permissions.ts';
 import { Page } from './page.ts';
@@ -825,6 +826,21 @@ export class HaneWindow {
       },
       onOpen: (url, disposition) => this.newTab(url, { after: id, select: disposition !== 'background-tab', source: 'link' }),
       onContextMenu: (params) => this.pageMenu(id, page, params),
+      onDialog: (asked, signal) => {
+        // 窓を見せていない間は押す人がいないので、箱を出さずに hanectl の答えを待つ。
+        if (headless) return;
+        const confirm = asked.kind === 'confirm';
+        void dialog
+          .showMessageBox(this.window, {
+            message: asked.message,
+            detail: permissionSite(page.webContents.getURL()) ?? undefined,
+            buttons: confirm ? ['OK', 'キャンセル'] : ['OK'],
+            defaultId: 0,
+            cancelId: confirm ? 1 : 0,
+            signal,
+          })
+          .then((result) => asked.answer(result.response === 0));
+      },
     });
     this.contents.set(id, { kind: 'live', page });
     // 眠りから起こす復元の移動は、訪問として数えない。

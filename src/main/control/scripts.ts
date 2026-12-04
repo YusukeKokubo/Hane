@@ -108,6 +108,17 @@ export const fill = String.raw`function (text) {
   return '';
 }`;
 
+/** ファイルを選ぶ欄。番号が、欄の中の「ファイルを選択」のボタンや、欄を包むラベルを指していることがある。 */
+export const fileInput = String.raw`function () {
+  const is = e => e && e.localName === 'input' && e.type === 'file';
+  if (is(this)) return this;
+  const host = this.getRootNode().host;
+  if (is(host)) return host;
+  if (this.localName === 'label' && is(this.control)) return this.control;
+  const inner = this.querySelectorAll ? this.querySelectorAll('input[type=file]') : [];
+  return inner.length === 1 ? inner[0] : null;
+}`;
+
 // 以下は文書を this にして、関数本体として走らせる（引数は名前で渡る）。
 
 export const text = String.raw`const body = document.body ? document.body.innerText : '';

@@ -17,6 +17,15 @@ export interface PageHooks {
   /** ページが新しい窓を開こうとした。タブで開くかどうかは窓が決める。 */
   onOpen(url: string, disposition: string): void;
   onContextMenu(params: ContextMenuParams): void;
+  /** ページが alert / confirm を出した。箱を出すかどうかは窓が決める。signal は、ほかの口から答えが出たときに箱を閉じるため。 */
+  onDialog(dialog: PageDialog, signal: AbortSignal): void;
+}
+
+/** ページが出して答えを待っている alert / confirm。答えるまでページは止まっている。 */
+export interface PageDialog {
+  kind: string;
+  message: string;
+  answer(ok: boolean): void;
 }
 
 export class Page {
@@ -24,6 +33,8 @@ export class Page {
   private favicon: string | undefined;
   /** hanectl logs 用の記録。console は開発用の実体だけで溜める。 */
   readonly log = new PageLog();
+  dialog: PageDialog | undefined;
+  private dialogWaiters = new Set<(dialog: PageDialog) => void>();
 
   constructor(session: Session, hooks: PageHooks) {
     this.view = new WebContentsView({
@@ -45,6 +56,30 @@ export class Page {
       changed();
     });
     wc.on('context-menu', (_e, params) => hooks.onContextMenu(params));
+    // Electron は alert / confirm を内側の '-run-dialog' で受けて箱を出す。そのままだと hanectl からは見えも答えもできず、
+    // 命令が返ってこなくなるので、こちらで受けて控える。表に出ていない口なので、Electron を上げて変わったら e2e が落ちる。
+    const internal = wc as unknown as NodeJS.EventEmitter;
+    internal.removeAllListeners('-run-dialog');
+    internal.on('-run-dialog', (info: { dialogType: string; messageText: string }, callback: (ok: boolean, text: string) => void) => {
+      const abort = new AbortController();
+      const dialog: PageDialog = {
+        kind: info.dialogType,
+        message: info.messageText,
+        answer: (ok) => {
+          if (this.dialog !== dialog) return;
+          this.dialog = undefined;
+          abort.abort();
+          callback(ok, '');
+        },
+      };
+      this.dialog = dialog;
+      hooks.onDialog(dialog, abort.signal);
+      for (const waiter of this.dialogWaiters) waiter(dialog);
+    });
+    // ページが移るなどして Chromium の側で取り消された。答える先はもうない。
+    internal.on('-cancel-dialogs', () => {
+      this.dialog = undefined;
+    });
     wc.setWindowOpenHandler(({ url, disposition }) => {
       // 大きさを指定して開かれた窓（ログインや支払いの小窓）は、開いたページと window.opener でつながっている
       // 必要があるので、Electron に小窓として開かせる。それ以外はタブで開く。
@@ -70,6 +105,14 @@ export class Page {
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
     };
+  }
+
+  /** 次にダイアログが出たら決まる約束。待つのをやめるときは cancel。 */
+  nextDialog(): { promise: Promise<PageDialog>; cancel(): void } {
+    let waiter!: (dialog: PageDialog) => void;
+    const promise = new Promise<PageDialog>((resolve) => (waiter = resolve));
+    this.dialogWaiters.add(waiter);
+    return { promise, cancel: () => this.dialogWaiters.delete(waiter) };
   }
 
   load(url: string): Promise<void> {

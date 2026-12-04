@@ -1,14 +1,20 @@
 // ページを読む・触る命令の説明。読むのも押すのも CDP（Chromium の DevTools Protocol）で行う。
 export const pageHelp = `
-どの命令にも --tab <番号> が付けられる（tabs の番号。省くと選んでいるタブ）。眠っているタブには使えない。
+どの命令にも --tab <番号|名札> が付けられる（tabs の番号か、行の終わりの @… の名札。省くと選んでいるタブ）。
+番号は並びが変わるとずれるので、自分で開いたタブは名札で指すと取り違えない。眠っているタブには使えない。
+どの命令も --stdin を付けると、標準入力の中身を最後の引数にする（長い JavaScript や文章を、シェルの引用なしで渡せる）。
+例: hanectl eval --stdin < a.js、hanectl fill 3 --stdin < 本文.txt
 本物の入力（click・hover・drag・press・type・wheel）と screenshot は、窓に出ているタブにだけ効く。
 
 ページを読む
-  snapshot [--limit N]   操作できる要素を番号つきで一覧する（Chromium のアクセシビリティツリーから。
+  snapshot [--limit N] [--role <役割>] [--name <部分一致>]
+                         操作できる要素を番号つきで一覧する（Chromium のアクセシビリティツリーから。
                          shadow DOM の中も出る）。見出しも併せて出る。開いているダイアログやメニューの中身を
                          「（手前の層: …）」の下に先に出し、「（ここからページ）」から残りを出す。
                          名前のない同じ役割の要素が続く所は [4-30] gridcell ""（名前なしが 27 個）のように一行にまとめる。
                          iframe の中（別のサイトも）は、frame 1、frame 1.2 などの行の下に字下げして続く。
+                         同じ役割と名前の要素が並ぶ所は、[3] button "削除" （行: りんご）のように、いちばん近い行や項目の
+                         地の文を添える。--role button や --name 保存 で絞ると、当てはまる行だけを出す（番号は絞らないときと同じ）。
                          番号はページ全体の通しで、ページが移るか次の snapshot を取るまで使える
   text [--limit N] [--frame <フレーム>]
                          本文のテキスト。--frame 1.2 のように snapshot のフレームを指すと、その中の本文
@@ -34,6 +40,13 @@ export const pageHelp = `
   drag <番号|x,y> <番号|x,y>
                          押したまま元から先へ動かして離す。HTML5 のドラッグ＆ドロップも落とせる
   fill <番号> <文字列>     入力欄に文字列を入れる（値を入れて input と change を起こす）。select 要素なら選択肢を選ぶ
+  upload <番号> <ファイル>…
+                         ファイルを選ぶ欄（input type=file）にファイルを入れる。絶対パスで指す。
+                         欄を click すると OS の選ぶ窓が出て触れなくなるので、押さずにこれを使う
+  dialog [accept|dismiss]
+                         ページが出した alert / confirm に答える（accept は OK、dismiss はキャンセル）。何も指さなければ今の様子。
+                         答えるまでページは止まっていて、ほかの命令は「ダイアログが出ている」と断る。
+                         click などの最中に出たら、その命令はすぐ返って文面を知らせる
   press [--on <番号>] <キー> [キー…]
                          キーを押して離す。並べると順に送る。--on はその要素にフォーカスしてから。
                          a〜z、A〜Z、0〜9、記号、return、escape、tab、space、up、down、left、right、home、end、
@@ -83,3 +96,37 @@ export const pageHelp = `
   HANE_CDP_PORT=9222 で起こすと、remote debugging の口が開き、chrome-devtools MCP や
   Playwright（connectOverCDP）からつなげる。普段使いの実体では開けない
 `;
+
+/** 説明の行の頭（`  back | forward | reload  …`）から命令の名前を引く。 */
+function namesOf(line: string): string[] {
+  const head = /^  (\S.*?)(?:\s{2,}|$)/.exec(line)?.[1];
+  return head ? head.split(' | ').map((part) => part.split(' ')[0]!) : [];
+}
+
+/** 一つの命令の説明だけを抜く。続きの行（深い字下げ）も含める。なければ undefined。 */
+export function helpFor(full: string, name: string): string | undefined {
+  const out: string[] = [];
+  let taking = false;
+  for (const line of full.split('\n')) {
+    if (/^  \S/.test(line)) taking = namesOf(line).includes(name);
+    else if (!/^\s{3,}\S/.test(line)) taking = false;
+    if (taking) out.push(line);
+  }
+  return out.length > 0 ? out.join('\n') : undefined;
+}
+
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/** 打ち間違いに近い命令の名前。知らない命令に全文を返さずに済ませるため。 */
+export function nearCommands(full: string, name: string): string[] {
+  const names = [...new Set(full.split('\n').flatMap(namesOf))].filter((n) => /^[a-z][a-z-]*$/.test(n));
+  return names.filter((n) => n.includes(name) || name.includes(n) || distance(n, name) <= 2).slice(0, 6);
+}

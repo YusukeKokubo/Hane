@@ -88,6 +88,16 @@ export function iframeNodes(nodes: AxNode[]): AxNode[] {
   return treeOrder(nodes).filter((n) => !n.ignored && role(n) === 'Iframe' && n.backendDOMNodeId !== undefined);
 }
 
+/** 同じ名前の要素を見分けるために添える、まわりのまとまり。 */
+// Chromium は、見出しの行などを持たない表を「割り付けのための表」とみて LayoutTableRow と出す。
+const contextRoles: Record<string, string> = { row: '行', LayoutTableRow: '行', listitem: '項目', article: '記事' };
+
+/** 一覧を絞る条件。番号はページ全体の通しのまま、当てはまる行だけを出す。 */
+export interface SnapshotFilter {
+  role?: string;
+  name?: string;
+}
+
 type Entry =
   | { kind: 'item'; node: AxNode; options: string[] }
   | { kind: 'heading'; level: number; text: string }
@@ -133,6 +143,41 @@ function entries(nodes: AxNode[]): { layer: AxNode | null; entries: Entry[] }[] 
   return [...layers.reverse(), { layer: null, entries: rest }];
 }
 
+/**
+ * 同じ役割と名前の要素（行ごとの「削除」など）に、いちばん近い行や項目の地の文を引く。
+ * 全部の要素に添えると一覧が膨らむので、名前がかぶるものだけ。
+ */
+function contexts(nodes: AxNode[], items: AxNode[]): Map<AxNode, string> {
+  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+  const key = (n: AxNode) => `${role(n)}\0${text(n.name)}`;
+  const counts = new Map<string, number>();
+  for (const item of items) if (text(item.name)) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  const out = new Map<AxNode, string>();
+  for (const item of items) {
+    if ((counts.get(key(item)) ?? 0) < 2) continue;
+    let around = item.parentId === undefined ? undefined : byId.get(item.parentId);
+    while (around && !(role(around) in contextRoles)) around = around.parentId === undefined ? undefined : byId.get(around.parentId);
+    if (!around) continue;
+    const words: string[] = [];
+    const gather = (node: AxNode | undefined) => {
+      // 操作できる要素の名前（ボタンの字）は、見分けの足しにならないので拾わない。
+      if (!node || (node !== around && itemRoles.has(role(node)))) return;
+      if (role(node) === 'StaticText') words.push(text(node.name));
+      for (const id of node.childIds ?? []) gather(byId.get(id));
+    };
+    gather(around);
+    const joined = words.filter(Boolean).join(' ');
+    if (joined) out.set(item, `（${contextRoles[role(around)]}: ${clip(joined, 60)}）`);
+  }
+  return out;
+}
+
+function matches(filter: SnapshotFilter, node: AxNode): boolean {
+  const r = roleNames[role(node)] ?? role(node);
+  if (filter.role !== undefined && r.toLowerCase() !== filter.role.toLowerCase()) return false;
+  return filter.name === undefined || text(node.name).toLowerCase().includes(filter.name.toLowerCase());
+}
+
 function itemLine(number: number, node: AxNode, options: string[]): string {
   const r = role(node);
   let line = `[${number}] ${roleNames[r] ?? r} "${clip(text(node.name), 80)}"`;
@@ -160,20 +205,24 @@ export interface SnapshotResult {
   refs: Ref[];
   frames: FrameRef[];
   skipped: number;
+  /** 行に出した要素の数（絞ったときは当てはまった数）。 */
+  shown: number;
 }
 
 /** 操作できる要素の一覧。iframe の中は、その iframe の行の下に字下げして続ける。番号はページ全体の通し。 */
-export function formatSnapshot(root: FrameDump, limit: number): SnapshotResult {
-  const result: SnapshotResult = { lines: [], refs: [], frames: [], skipped: 0 };
-  writeFrame(result, root, 0, limit);
+export function formatSnapshot(root: FrameDump, limit: number, filter?: SnapshotFilter): SnapshotResult {
+  const result: SnapshotResult = { lines: [], refs: [], frames: [], skipped: 0, shown: 0 };
+  writeFrame(result, root, 0, limit, filter);
   return result;
 }
 
-function writeFrame(result: SnapshotResult, dump: FrameDump, depth: number, limit: number): void {
+function writeFrame(result: SnapshotResult, dump: FrameDump, depth: number, limit: number, filter: SnapshotFilter | undefined): void {
   const indent = '  '.repeat(depth);
   const push = (line: string) => result.lines.push(indent + line);
   const groups = entries(dump.nodes);
-  const hasLayers = groups.length > 1 && groups.slice(0, -1).some((g) => g.entries.length > 0);
+  // 絞っている間は、当てはまる行だけを出す（層の区切りも見出しも出さない）。
+  const hasLayers = !filter && groups.length > 1 && groups.slice(0, -1).some((g) => g.entries.length > 0);
+  const around = contexts(dump.nodes, groups.flatMap((g) => g.entries.flatMap((e) => (e.kind === 'item' ? [e.node] : []))));
   // 名前のない同じ役割の要素が続く所（表のセルなど）は、番号の範囲と数の一行にまとめる。
   let run: { from: number; to: number; role: string; line: string } | null = null;
   const flush = () => {
@@ -183,7 +232,7 @@ function writeFrame(result: SnapshotResult, dump: FrameDump, depth: number, limi
   };
   for (const group of groups) {
     if (group.entries.length === 0) continue;
-    if (group.layer) {
+    if (group.layer && !filter) {
       flush();
       if (result.refs.length < limit) push(`（手前の層: ${layerLabel(group.layer)}）`);
     } else if (hasLayers) {
@@ -192,7 +241,7 @@ function writeFrame(result: SnapshotResult, dump: FrameDump, depth: number, limi
     }
     for (const entry of group.entries) {
       if (entry.kind === 'heading') {
-        if (result.refs.length < limit) {
+        if (result.refs.length < limit && !filter) {
           flush();
           push(`${'#'.repeat(entry.level)} ${clip(entry.text, 100)}`);
         }
@@ -200,7 +249,7 @@ function writeFrame(result: SnapshotResult, dump: FrameDump, depth: number, limi
       }
       if (entry.kind === 'frame') {
         flush();
-        writeChild(result, dump, entry.node, depth, limit);
+        writeChild(result, dump, entry.node, depth, limit, filter);
         continue;
       }
       if (result.refs.length >= limit) {
@@ -210,7 +259,9 @@ function writeFrame(result: SnapshotResult, dump: FrameDump, depth: number, limi
       const node = entry.node;
       result.refs.push({ role: role(node), name: text(node.name), backendNodeId: node.backendDOMNodeId!, chain: dump.frame.chain });
       const number = result.refs.length;
-      const line = itemLine(number, node, entry.options);
+      if (filter && !matches(filter, node)) continue;
+      result.shown++;
+      const line = itemLine(number, node, entry.options) + (around.has(node) ? ` ${around.get(node)}` : '');
       const r = roleNames[role(node)] ?? role(node);
       const plain = line === `[${number}] ${r} ""`;
       if (plain && run && run.role === r && run.to === number - 1) {
@@ -225,7 +276,7 @@ function writeFrame(result: SnapshotResult, dump: FrameDump, depth: number, limi
   }
 }
 
-function writeChild(result: SnapshotResult, parent: FrameDump, node: AxNode, depth: number, limit: number): void {
+function writeChild(result: SnapshotResult, parent: FrameDump, node: AxNode, depth: number, limit: number, filter: SnapshotFilter | undefined): void {
   const indent = '  '.repeat(depth);
   const child = parent.children.get(node.nodeId);
   const name = text(node.name);
@@ -233,10 +284,13 @@ function writeChild(result: SnapshotResult, parent: FrameDump, node: AxNode, dep
   const label = 'frame' in child ? child.frame.label : child.label;
   const header = `${indent}frame ${label}${name ? ` "${clip(name, 60)}"` : ''}`;
   if ('error' in child) {
-    result.lines.push(`${header}（中を読めなかった: ${child.error}）`);
+    if (!filter) result.lines.push(`${header}（中を読めなかった: ${child.error}）`);
     return;
   }
   result.frames.push(child.frame);
   result.lines.push(`${header} — ${child.frame.url}`);
-  writeFrame(result, child, depth + 1, limit);
+  const before = result.lines.length;
+  writeFrame(result, child, depth + 1, limit, filter);
+  // 絞っていて中に当てはまる行がなければ、フレームの行も出さない。
+  if (filter && result.lines.length === before) result.lines.pop();
 }

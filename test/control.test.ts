@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ControlError, hoistTab, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
+import { ControlError, hoistTab, tabIndex, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
+import { helpFor, nearCommands } from '../src/main/control/help.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
 import { formatSnapshot, type AxNode, type FrameDump } from '../src/main/control/snapshot.ts';
@@ -20,6 +21,48 @@ test('引数: 共通オプションと先頭の --tab', () => {
   assert.deepEqual(args, ['a']);
   assert.deepEqual(hoistTab(['--tab', '2', 'text', '--limit', '1']), ['text', '--tab', '2', '--limit', '1']);
   assert.deepEqual(hoistTab(['text']), ['text']);
+});
+
+test('引数: タブは番号でも名札でも指せ、当てはまらなければ断る', () => {
+  const ids = ['aaaa1111-x', 'bbbb2222-y', 'bbbb3333-z'];
+  assert.equal(tabRef(ids[0]!), '@aaaa1111');
+  assert.equal(tabIndex(ids, '2'), 1);
+  assert.equal(tabIndex(ids, '@bbbb3333'), 2);
+  assert.throws(() => tabIndex(ids, '4'), /4 番目のタブはない/);
+  assert.throws(() => tabIndex(ids, '@cccc'), /今の組にない/);
+  assert.throws(() => tabIndex(ids, '@bbbb'), /2 個ある/);
+  assert.throws(() => tabIndex(ids, 'x'), /番号か名札/);
+});
+
+test('help: 一つの命令の説明だけを抜き、打ち間違いには近い名前を返す', () => {
+  const full = ['命令:', '  tab                 一行', '  back | forward      戻る・進む', '  click [--double] <番号>', '                      押す。', '                      続き', '  hover <番号>        動かす', '', '見出し', '  wait                待つ', '  wait [--text <字>]  条件'].join('\n');
+  assert.equal(helpFor(full, 'click'), '  click [--double] <番号>\n                      押す。\n                      続き');
+  assert.equal(helpFor(full, 'forward'), '  back | forward      戻る・進む');
+  assert.equal(helpFor(full, 'wait')!.split('\n').length, 2);
+  assert.equal(helpFor(full, 'nope'), undefined);
+  assert.deepEqual(nearCommands(full, 'clik'), ['click']);
+  assert.deepEqual(nearCommands(full, 'zzzzzz'), []);
+});
+
+test('snapshot: 同じ名前の要素に行の文を添え、役割と名前で絞っても番号は変わらない', () => {
+  const nodes = ax([
+    ['root', 'RootWebArea', 'page', { childIds: ['h', 'r1', 'r2', 'ok'] }],
+    ['h', 'heading', '一覧', { properties: [prop('level', 1)] }],
+    ['r1', 'row', '', { childIds: ['c1', 'd1'] }],
+    ['c1', 'StaticText', 'りんご'],
+    ['d1', 'button', '削除', { childIds: ['t1'] }],
+    ['t1', 'StaticText', '削除'],
+    ['r2', 'row', '', { childIds: ['c2', 'd2'] }],
+    ['c2', 'StaticText', 'みかん'],
+    ['d2', 'button', '削除'],
+    ['ok', 'button', '保存'],
+  ]);
+  const root: FrameDump = { frame: { label: '', frameId: 'F', chain: [], url: 'https://a/' }, nodes, children: new Map() };
+  assert.deepEqual(formatSnapshot(root, 100).lines, ['# 一覧', '[1] button "削除" （行: りんご）', '[2] button "削除" （行: みかん）', '[3] button "保存"']);
+  const filtered = formatSnapshot(root, 100, { role: 'Button', name: '保' });
+  assert.deepEqual(filtered.lines, ['[3] button "保存"']);
+  assert.equal(filtered.refs.length, 3);
+  assert.equal(filtered.shown, 1);
 });
 
 // AX ノードを短く書く。子は childIds でつなぐ。並びはわざとツリーの順にしない（getFullAXTree もそう）。

@@ -1,6 +1,8 @@
 // hanectl: 動いている Hane へ命令を送る。命令の意味は知らず、引数をそのまま送るだけ。
+// --stdin だけはここで読み、標準入力の中身を最後の引数にする（長い JavaScript や文章をシェルの引用なしで渡すため）。
 // 開発用の実体（HANE_INSTANCE が default 以外）が動いていなければ、隣の Electron で起こす。
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { instanceName, socketPath } from '../shared/paths.ts';
@@ -8,6 +10,11 @@ import { instanceName, socketPath } from '../shared/paths.ts';
 const instance = instanceName();
 const socket = socketPath(instance);
 const args = process.argv.slice(2);
+const stdinFlag = args.indexOf('--stdin');
+if (stdinFlag >= 0) {
+  args.splice(stdinFlag, 1);
+  args.push(fs.readFileSync(0, 'utf8').replace(/\n$/, ''));
+}
 
 function send(): Promise<{ ok: boolean; text: string }> {
   return new Promise((resolve, reject) => {

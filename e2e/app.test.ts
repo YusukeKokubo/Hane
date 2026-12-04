@@ -120,11 +120,61 @@ test('リンクで移り、戻って、進める', () => {
 test('別のタブで開くリンクはタブを足す', () => {
   hane('open', `${site}/links.html`);
   const before = hane('tabs').split('\n').length;
-  hane('click', numberOf(hane('snapshot'), '別のタブで'));
+  const reply = hane('click', numberOf(hane('snapshot'), '別のタブで'));
+  const opened = reply.match(/新しいタブが開いた: \d+\. (@\w+)。選ばれている/)?.[1];
+  assert.ok(opened, reply);
   hane('wait', '--text', '二枚目のページ');
+  // 名札は並びの番号と違って、ほかのタブを選んでも同じタブを指す。
+  hane('select', '1');
+  assert.match(hane('eval', '--tab', opened, 'document.title'), /二枚目/);
+  hane('select', opened);
   const tabs = hane('tabs').split('\n');
   assert.equal(tabs.length, before + 1);
   assert.match(tabs.find((l) => l.startsWith('*')) ?? '', /二枚目/);
+});
+
+test('読み込めない先を開くと失敗する', () => {
+  assert.match(fails('new', 'http://127.0.0.1:1/'), /読み込みに失敗/);
+  hane('close');
+});
+
+test('confirm が出たら命令はすぐ返り、答えるまでほかの命令は断る', () => {
+  hane('open', `${site}/tools.html`);
+  const reply = hane('click', numberOf(hane('snapshot'), '確かめ'));
+  assert.match(reply, /ダイアログが出ている: confirm "ほんと\?"/);
+  assert.match(fails('snapshot'), /ダイアログが出ている/);
+  assert.match(hane('dialog', 'accept'), /accepted confirm/);
+  assert.equal(evaluate('document.getElementById("out").textContent'), 'yes');
+  assert.match(hane('dialog'), /ダイアログは出ていない/);
+});
+
+test('同じ名前の要素は行の文で見分けられ、名前で絞れる', () => {
+  const snapshot = hane('snapshot');
+  assert.match(snapshot, /button "削除" （行: りんご）/);
+  const mikan = snapshot.split('\n').find((l) => l.includes('（行: みかん）'))!.match(/\[(\d+)\]/)![1]!;
+  const filtered = hane('snapshot', '--role', 'button', '--name', '削除').split('\n');
+  assert.equal(filtered.length, 3);
+  assert.match(filtered[2]!, new RegExp(`^\\[${mikan}\\]`));
+  hane('click', mikan);
+  assert.equal(evaluate('document.getElementById("out").textContent'), 'del:みかん');
+});
+
+test('ファイルを選ぶ欄にファイルを入れられる', () => {
+  const file = path.join(dataDir(instance), 'e2e-upload.txt');
+  fs.writeFileSync(file, 'x');
+  hane('upload', numberOf(hane('snapshot'), '添付'), file);
+  assert.equal(evaluate('document.getElementById("out").textContent'), 'file:e2e-upload.txt');
+  assert.match(fails('upload', numberOf(hane('snapshot'), '確かめ'), file), /ファイルを選ぶ欄/);
+});
+
+test('長い JavaScript は標準入力から渡せ、知らない命令には近い名前だけを返す', () => {
+  const out = execFileSync(process.execPath, [path.join(root, 'dist', 'hanectl.cjs'), 'eval', '--stdin'], { env, encoding: 'utf8', input: 'const a = "it\'s";\nreturn a + 1\n' });
+  assert.equal(JSON.parse(out), "it's1");
+  const unknown = fails('clik', '3');
+  assert.match(unknown, /近い命令: .*click/);
+  assert.ok(unknown.split('\n').length < 6, unknown);
+  assert.match(hane('help', 'click'), /^  click /);
+  assert.doesNotMatch(hane('help', 'click'), /hover/);
 });
 
 test('タブを足し、選び、閉じて、開き直せる', () => {

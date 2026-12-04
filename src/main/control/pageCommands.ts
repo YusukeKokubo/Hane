@@ -2,9 +2,10 @@
 // 読むのも押すのも CDP（Chromium のアクセシビリティツリーと Input）で行う。仕様の文面は help.ts。
 import type { WebContents } from 'electron';
 import fs from 'node:fs';
+import path from 'node:path';
 import type { HaneWindow } from '../window.ts';
-import type { Page } from '../page.ts';
-import { ControlError, integer, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
+import type { Page, PageDialog } from '../page.ts';
+import { ControlError, integer, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
 import { withCdp, type Cdp } from './cdp.ts';
 import { callOn, frameByLabel, locatePoint, locateRef, refOf, resolve, runIn, sessionOf, takeSnapshot, type Located } from './dom.ts';
 import * as input from './input.ts';
@@ -22,7 +23,7 @@ export interface PageCommandContext {
 
 const pageNames = new Set([
   'snapshot', 'text', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
-  'logs', 'requests', 'response', 'cdp', 'emulate',
+  'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog',
 ]);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
@@ -51,21 +52,65 @@ interface Surface {
   after(): Promise<string>;
 }
 
+function dialogText(dialog: PageDialog): string {
+  return `ダイアログが出ている: ${dialog.kind} "${dialog.message}"\nページは答えを待って止まっている。\`dialog accept\`（OK）か \`dialog dismiss\`（キャンセル）で答えること。`;
+}
+
+/**
+ * 命令の途中でページが alert / confirm を出すと、ページが止まって命令は返ってこない。出たらそこで切り上げて知らせる。
+ * 置いていかれた命令の続きは、答えが出た後に終わる（返事は捨てる）。
+ */
+export async function untilDialog(page: Page, body: Promise<string>, line: () => string): Promise<string> {
+  const opened = page.nextDialog();
+  body.catch(() => {});
+  try {
+    return await Promise.race([body, opened.promise.then((dialog) => `${line()}\n${dialogText(dialog)}`)]);
+  } finally {
+    opened.cancel();
+  }
+}
+
+/** 命令の間に足されたタブ。押した先が別のタブで開いたことを、tabs を打たなくても分かるようにする。 */
+function openedTabs(w: HaneWindow, before: ReadonlySet<string>): string {
+  const selected = w.store.selectedId();
+  return w.store
+    .visibleTabs()
+    .flatMap((t, i) => (before.has(t.id) ? [] : [`\n（新しいタブが開いた: ${i + 1}. ${tabRef(t.id)}${t.id === selected ? '。選ばれているので、続く命令はこのタブに効く' : '。裏で開いた'}）`]))
+    .join('');
+}
+
 async function pageExecute(context: PageCommandContext, name: string, args: string[]): Promise<string> {
   const { w } = context;
   const options = takePageOptions(args);
-  const { page, number } = target(w, options);
+  const { page, number, id } = target(w, options);
+  const before = new Set(w.store.visibleTabs().map((t) => t.id));
+  const line = () => {
+    const wc = page.webContents;
+    return `${w.selectedPage() === page ? '*' : ' '}${number}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}  ${tabRef(id)}`;
+  };
+  const reply = await untilDialog(page, pageRun(w, page, number, line, name, args, options), line);
+  return reply + openedTabs(w, before);
+}
+
+async function pageRun(w: HaneWindow, page: Page, number: number, line: () => string, name: string, args: string[], options: PageOptions): Promise<string> {
   const surface: Surface = {
     wc: page.webContents,
     page,
     shown: w.selectedPage() === page,
     showHint: `先に \`select ${number}\` を行うこと。`,
-    line() {
-      const wc = page.webContents;
-      return `${w.selectedPage() === page ? '*' : ' '}${number}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}`;
-    },
+    line,
     after: () => settled(page, surface),
   };
+  if (name === 'dialog') {
+    const how = args[0];
+    if (how === undefined) return `${surface.line()}\n${page.dialog ? dialogText(page.dialog) : '（ダイアログは出ていない）'}`;
+    if (how !== 'accept' && how !== 'dismiss') throw new ControlError('dialog は accept か dismiss で答えること。何も指さなければ今の様子を返す。');
+    if (!page.dialog) throw new ControlError('ダイアログは出ていない。');
+    const { kind, message } = page.dialog;
+    page.dialog.answer(how === 'accept');
+    return `${how === 'accept' ? 'accepted' : 'dismissed'} ${kind} "${message}"\n${await surface.after()}`;
+  }
+  if (page.dialog) throw new ControlError(`${dialogText(page.dialog)}\n${surface.line()}`);
   switch (name) {
     case 'logs': {
       const out = `${surface.line()}\n${page.log.format(options.limit ?? 50)}`;
@@ -107,8 +152,12 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
   const wc = surface.wc;
   switch (name) {
     case 'snapshot': {
-      const result = await takeSnapshot(cdp, options.limit ?? 300);
+      const filter = { role: takeOption(args, '--role'), name: takeOption(args, '--name') };
+      const filtering = filter.role !== undefined || filter.name !== undefined;
+      // 絞るときは、後ろのほうの要素も探せるよう上限をかけない。
+      const result = await takeSnapshot(cdp, options.limit ?? (filtering ? Number.MAX_SAFE_INTEGER : 300), filtering ? filter : undefined);
       const lines = result.lines;
+      if (filtering && result.shown === 0 && result.refs.length > 0) lines.push(`（当てはまる要素はない。操作できる要素は全部で ${result.refs.length} 個）`);
       if (result.skipped > 0) lines.push(`… ほか ${result.skipped} 個の要素を省略（snapshot --limit <数> で増やせる）`);
       if (result.refs.length === 0) {
         lines.push(
@@ -158,6 +207,20 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       const error = await callOn(cdp, element, scripts.fill, [args.slice(1).join(' ')]);
       if (error) throw new ControlError(`番号 ${number}: ${error}`);
       return surface.after();
+    }
+    case 'upload': {
+      const number = integer(args[0], '要素の番号');
+      const files = args.slice(1);
+      if (files.length === 0) throw new ControlError('ファイルがない。例: upload 3 /path/to/a.png');
+      for (const file of files) {
+        if (!path.isAbsolute(file)) throw new ControlError(`ファイルは絶対パスで指すこと: ${file}`);
+        if (!fs.existsSync(file)) throw new ControlError(`ファイルがない: ${file}`);
+      }
+      const element = await resolve(cdp, await refOf(cdp, number), number);
+      const field = await callOn(cdp, element, scripts.fileInput, [], false);
+      if (!field.objectId) throw new ControlError(`番号 ${number} はファイルを選ぶ欄（input type=file）ではない。`);
+      await cdp.send('DOM.setFileInputFiles', { files, objectId: field.objectId }, field.session);
+      return `uploaded ${files.map((f) => path.basename(f)).join('、')}\n${await surface.after()}`;
     }
     case 'press': {
       const on = takeOption(args, '--on');
@@ -209,14 +272,14 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
 
 // MARK: 相手のタブ
 
-function target(w: HaneWindow, options: PageOptions): { page: Page; number: number } {
+function target(w: HaneWindow, options: PageOptions): { page: Page; number: number; id: string } {
   const tabs = w.store.visibleTabs();
-  const index = options.tab === undefined ? tabs.findIndex((t) => t.id === w.store.selectedId()) : options.tab - 1;
+  const index = options.tab === undefined ? tabs.findIndex((t) => t.id === w.store.selectedId()) : tabIndex(tabs.map((t) => t.id), options.tab);
   const tab = tabs[index];
-  if (!tab) throw new ControlError(options.tab === undefined ? '選んでいるタブがない' : `${options.tab} 番目のタブはない`);
+  if (!tab) throw new ControlError('選んでいるタブがない');
   const page = w.pageOf(tab.id);
   if (!page) throw new ControlError('このタブにはまだページがない（まっさらか眠っている）。先に `open <URL>` か `select` を行うこと。');
-  return { page, number: index + 1 };
+  return { page, number: index + 1, id: tab.id };
 }
 
 /** 本物の入力と撮影は、窓に出ているものにしか効かない（裏のタブでは入力は何も起こさず、撮影は返ってこない）。 */
