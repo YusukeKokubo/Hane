@@ -3,6 +3,7 @@
 import {
   BaseWindow,
   Menu,
+  app,
   clipboard,
   nativeTheme,
   type ContextMenuParams,
@@ -18,6 +19,7 @@ import type { Bookmark } from '../shared/bookmarks.ts';
 import type { HistoryStore, VisitSource } from '../shared/history.ts';
 import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
+import { shouldSleep } from '../shared/sleep.ts';
 import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
 import { instance } from './instance.ts';
 import type { Downloads } from './downloads.ts';
@@ -60,8 +62,6 @@ export interface WindowHooks {
 
 const newId = () => crypto.randomUUID();
 
-/** 画面から外れてこれだけ経ったタブは、次に選択が変わったときに眠らせてページのプロセスを返す（ミリ秒）。 */
-const sleepDelay = 30 * 60 * 1000;
 /** 閉じたタブを開き直せる数。控えに履歴が入るので、際限なく溜めない。 */
 const closedTabLimit = 20;
 
@@ -819,16 +819,22 @@ export class HaneWindow {
   }
 
   /**
-   * しばらく画面に出していないページを眠らせ、履歴だけ残してプロセスを返す。決めるのは選択が変わったときだけで、タイマーは使わない。
+   * しばらく画面に出していないページを眠らせ、履歴だけ残してプロセスを返す。いつ眠らせるかは shared/sleep.ts。
    * 読み込み中のもの、音を出しているもの、カメラや画面を使っているものは眠らせない。
    */
   private sleepIdlePages(): void {
     const now = Date.now();
+    let metrics: Map<number, number> | undefined;
+    const memoryOf = (pid: number) => (metrics ??= new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize * 1024]))).get(pid);
+    const shownPid = this.shown?.webContents.getOSProcessId();
     for (const [id, content] of this.contents) {
       if (content.kind !== 'live' || content.page === this.shown) continue;
       const shown = this.lastShown.get(id);
-      if (shown === undefined || now - shown < sleepDelay) continue;
+      if (shown === undefined) continue;
       const wc = content.page.webContents;
+      const pid = wc.getOSProcessId();
+      // 見えているページとプロセスを共にしていれば、眠らせてもメモリは返らない。
+      if (!shouldSleep(now - shown, () => (pid === shownPid ? undefined : memoryOf(pid)))) continue;
       if (wc.isLoading() || wc.isCurrentlyAudible() || wc.isBeingCaptured()) continue;
       const saved = this.savedTab(id);
       if (!saved) continue;
