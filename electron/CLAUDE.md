@@ -51,6 +51,14 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
 
 データは `~/Library/Application Support/Hane Electron/`（dev などは `instances/<名前>/` の下）。
 
+## 測って決めたこと（2026-12）
+
+測り方は `../docs/measuring.md` の「Electron 版を狙って見る」。
+
+- 画面を窓いっぱいに敷いたままだと、GPU が窓ごとにその大きさの絵を抱える。ページを出している間は帯の高さまで縮めて、前の窓がページのとき GPU が 92MB から 77MB に減った（19e62e6）。
+- 閲覧状態の控え（`session.json`）は九割以上が履歴の `pageState`。題名や読み込みの変化では書かない（2413df6）。
+- やらないと決めたもの。起動での広告ブロックの用意（鍵作りと戻しで 25ms ほど）。題名が変わるたびに状態を丸ごと送ること（1 秒に 4 回変わっても本体 0.16%、画面 0.14%）。ページの枠ごとに入る preload（広告ブロックの部品の分も、こちらの三つも、外して測っても揺れの中で軽くならなかった）。
+
 ## 構成
 
 - `src/shared` — Electron に依らない部分。`tabs.ts`（タブと組、ブックマークから開いたページ、選択の決まり。組に入っていないタブは `UNGROUPED`（''）の置き場で、Swift 版の「グループなし」）、`bookmarks.ts`（どの組でも並ぶものと組の固定）、`titleEmoji.ts`（題名の頭の絵文字をアイコンに回す）、`address.ts`（アドレスバーの入力の解釈）、`protocol.ts`（本体と画面の受け渡し）、`paths.ts`（実体ごとの置き場）、`swiftImport.ts`（Swift 版のブックマークと組の写し）、`hidden-elements.ts`、`history.ts`（閲覧履歴と補完の候補選び）、`historyNewTab.ts`（新しいタブの提案）、`historyImport.ts`（Swift 版の履歴の引き継ぎ）。

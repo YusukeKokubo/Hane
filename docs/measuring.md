@@ -12,6 +12,10 @@
 
 `scripts/compare.sh` は Swift 版と Electron 版を bench.sh と同じ六つの段階で交互に測り、`build/compare/<日時>/summary.txt` に並べる。アプリの中の `stats` は Electron 版にないので、外から `scripts/procstat.swift`（`ProcessStats` と同じ数え方。初回に `build/procstat` へ組む）で測る。Swift 版はアプリと同じ責任者の `com.apple.WebKit.*`、Electron 版はアプリとその子孫を一家として数え、Electron の Helper の役目は引数の `--type=` で分ける。起動の段階は条件がそろわない（Electron 版は選んでいたタブのページを起動で起こし、Swift 版は起こさない）。2026-12 の結果では、土台の重さと閉じたあとの戻りは Swift 版、軽いページのタブ1枚あたりとページを移る間の CPU は Electron 版が軽く、本物のサイトのタブの重さはほぼ同じだった。いちばん差が出たのは CSS の無限アニメーション（Wikipedia の `mw-pulsating-dot`）を前に出している間で、Electron 版は GPU と renderer で 19〜26%、Swift 版は 0.3% だった。
 
+## Electron 版を狙って見る
+
+`compare.sh` の道を通らないものは、`dev` の実体を立てて `build/procstat <pid> <秒>` で外から測る（pid は `bin/hanectl ui` の二行目）。どの `renderer` がどのページかは引数では分からないので、知りたいときは本体で `app.getAppMetrics()` と `webContents.getAllWebContents()` の `getOSProcessId()` を突き合わせる一時の命令を足す。`dev` の実体はプロファイルを二つ持っていて窓が二枚開くので、前後で比べるときはその条件をそろえる。窓は前に出せず（`osascript` で前に出すには権限がない）、裏にいる窓のページは時計が 1 秒に 1 回ほどに絞られ、`ResizeObserver` などの知らせも遅れる。何かを外して比べるときは、`process.env` を見る一時の切り替えを入れて起動し直す。本物のサイト（ヤフーニュース）は広告で毎回中身が変わり、全体のメモリが 372〜770MB で揺れて比べられなかったので、比べるときは手元の HTTP サーバーで作ったページを `127.0.0.1` で引く（`localhost` は別のものにつながっていたことがある）。
+
 ## 起床回数とプロセスの見方
 
 起床回数（wakeups/s）は、タイマーや割り込みでスレッドが起こされた回数。何もしていないはずの時間にこれが増えていれば、常駐する処理が紛れ込んでいる。`hanectl stats --seconds N --json` で期間を延ばしたり、機械で読める形にしたりできる。ページのプロセス（WebContent）の行には、描いているタブの番号が付く（`PageProcess` が Web ビューの非公開のプロセス番号を読んでいる。WebKit が変わって引けなくなると `pageProcessIsFound` のテストが落ちる）。番号のないページのプロセスは、どのタブにも結びついていないもの。最後の行に測った実行ファイルが出るので、入れてある版を測っていないか確かめる。
