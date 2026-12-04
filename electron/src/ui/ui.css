@@ -65,10 +65,11 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .loading-line.top { top: 0; }
 .loading-line.bottom { bottom: 0; }
 .loading-line::before {
-  content: ''; position: absolute; top: 0; bottom: 0; width: 40%; background: var(--accent);
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 40%; background: var(--accent);
+  /* left を動かすとフレームごとにレイアウトが走るので、合成スレッドだけで済む transform を使う。 */
   animation: loading 1.2s ease-in-out infinite;
 }
-@keyframes loading { from { left: -40%; } to { left: 100%; } }
+@keyframes loading { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .new-tab { position: relative; display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
 .new-tab:hover { background: rgb(var(--ink) / 0.05); color: var(--text); }
 

@@ -1,5 +1,6 @@
 // セッションの preload。ページの main world には何も渡さず（隔離された world で動く）、
-// 隠した要素の CSS を当てることと、⌥右クリックで要素を選ぶことだけをする。
+// 広告ブロックの見た目ルール、隠した要素の CSS、⌥右クリックで要素を選ぶ処理を担う。
+import '@ghostery/adblocker-electron-preload';
 import { ipcRenderer, webFrame } from 'electron';
 import { startPicker } from './picker.ts';
 

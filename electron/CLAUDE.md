@@ -68,7 +68,7 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
 - `src/main` — 本体。
   - `index.ts`（入口。プロファイルを読み、セッションに広告ブロック・キー操作・ダウンロードを当て、終えたときの窓を戻す）、`profiles.ts`（プロファイル一つに窓は一枚。置き場は `profiles/<id>/`、初めて開くときに Swift 版から引き継ぐ）。
   - `window.ts`（窓一枚。画面が知らせた帯の高さ（`chromeHeight`）の下に、選んでいるタブのページを置く。ページを出している間は画面を帯の高さまで縮め（窓いっぱいの透けた画面は GPU のメモリを食う）、一覧などページに重なるものを出す間とまっさらなタブの間だけ、`overlay` で画面を窓いっぱいにして手前に出す。眠らせる・閉じたタブを戻す・右クリックのメニューもここ）、`page.ts`（`WebContentsView` 一つ。大きさを指定した window.open は opener つきの小窓で開く）。
-  - `menu.ts`、`downloads.ts`（アプリ全体で一つ）、`adblock/`（`@ghostery/adblocker-electron`。二つ目のセッションで ipc の口が重なるのを index.ts で避けている）、`keynav/`、`password/`（op CLI）、`history/`（履歴の読み書き。プロファイルごと）。
+  - `menu.ts`、`downloads.ts`（アプリ全体で一つ）、`adblock/`（`@ghostery/adblocker-electron` を main.cjs と preload-adblock.cjs へバンドルし、`onBeforeRequest`・`onHeadersReceived`・IPC を直接結ぶ。`MutationObserver` は無効）、`keynav/`、`password/`（op CLI）、`history/`（履歴の読み書き。プロファイルごと）。
   - `control.ts` と `control/`（hanectl の命令。ページの読み書きは `control/pageCommands.ts`、仕様の文面は `control/help.ts`）。
 - `src/preload` — `ui.ts`（画面に `window.hane` だけを渡す）、`keynav.ts`、`adblock/`（ページのセッションの preload。isolated world）、`passkey.ts`（パスキーの頼みをすぐ断る。Electron は答えずに待たせ続けるため。いちばん上のフレームだけ）。
 - `src/ui` — 窓まわりの画面（Solid 2.0）。`TabBar.tsx`（ブックマーク・組の切り替え・組の固定・タブ。ドラッグで行き来）、`AddressBar.tsx`、`GroupSwitcher.tsx`（バーに並べた組の名前と、組の一覧）、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`、`FindBar.tsx`（ページ内検索の帯。⌘F）。ページに重なるもの（ui-sdk の一覧も）は `useOverlay` を使う（いくつ重なっているかを数え、本体へは出し始めと全部消えたときだけ知らせる）。

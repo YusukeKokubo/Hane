@@ -18,11 +18,23 @@ const solid = {
     });
   },
 };
-const common = { bundle: true, sourcemap: 'linked', logLevel: 'warning' };
-const uiMode = dev ? { conditions: ['development'] } : { minify: true };
+// @ghostery/adblocker-electron の preload_path.js は実行時に node_modules から preload を探す。
+// preload は自前の preload-adblock.cjs にまとめて組み込むので、探索のコードを空にして main.cjs へバンドルする。
+const stubAdblockerPreloadPath = {
+  name: 'stub-adblocker-preload-path',
+  setup(b) {
+    b.onLoad({ filter: /@ghostery\/adblocker-electron\/dist\/.*\/preload_path\.js$/ }, () => ({
+      contents: 'export const PRELOAD_PATH = "";',
+      loader: 'js',
+    }));
+  },
+};
+
+const common = { bundle: true, sourcemap: 'linked', logLevel: 'warning', minify: !dev };
+const uiMode = dev ? { conditions: ['development'] } : {};
 fs.mkdirSync('dist', { recursive: true });
 await Promise.all([
-  build({ ...common, entryPoints: ['src/main/index.ts'], outfile: 'dist/main.cjs', platform: 'node', format: 'cjs', external: ['electron', '@ghostery/adblocker-electron'] }),
+  build({ ...common, entryPoints: ['src/main/index.ts'], outfile: 'dist/main.cjs', platform: 'node', format: 'cjs', external: ['electron'], plugins: [stubAdblockerPreloadPath] }),
   build({ ...common, entryPoints: ['src/preload/adblock/index.ts'], outfile: 'dist/preload-adblock.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/ui.ts'], outfile: 'dist/preload-ui.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/keynav.ts'], outfile: 'dist/preload-keynav.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),

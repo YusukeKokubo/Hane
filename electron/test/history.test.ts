@@ -76,6 +76,14 @@ test('古いものは軽くなる', () => {
   assert.equal(h.suggest('.', t0 + 0)[0]?.url, 'https://new.example/');
 });
 
+test('題名が後から変わっても候補に反映される', () => {
+  const h = new HistoryStore();
+  h.recordVisit('https://example.com/item', 'link', t0);
+  assert.equal(h.suggest('設計メモ', t0).length, 0);
+  h.setTitle('https://example.com/item', '設計メモ');
+  assert.equal(h.suggest('設計メモ', t0)[0]?.url, 'https://example.com/item');
+});
+
 test('Swift 版の履歴を写す。日付は 2001 年からの秒をミリ秒にする', () => {
   const [e] = convertSwiftHistory({
     version: 2,

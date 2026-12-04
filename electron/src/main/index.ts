@@ -19,7 +19,12 @@ if (!app.requestSingleInstanceLock()) {
 
 /** 前に出た順。先頭が今の窓。 */
 const windows: HaneWindow[] = [];
-const profiles: Profile[] = [];
+/** 未開のプロファイルは起動時にセッションや履歴を読まず、最初に開くときだけ実体化する。 */
+interface ProfileSlot {
+  info: ProfileInfo;
+  instance?: Profile;
+}
+const profiles: ProfileSlot[] = [];
 let quitting = false;
 const keyNav = new KeyNav(path.join(instanceDir, 'settings.json'), () => windows);
 const downloads = new Downloads(() => {
@@ -32,10 +37,24 @@ function front(): HaneWindow | undefined {
   return windows[0];
 }
 
+function sleepAllIdlePages(): void {
+  const activePids = new Set<number>();
+  for (const w of windows) {
+    const pid = w.shownProcessId();
+    if (pid !== undefined) activePids.add(pid);
+  }
+  let metrics: Map<number, number> | undefined;
+  const memoryOf = (pid: number) => (metrics ??= new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize * 1024]))).get(pid);
+  for (const w of windows) w.sleepIdlePages(activePids, memoryOf);
+}
+
 function saveProfileList(): void {
   // 終えるときに開いていた窓は、次に起動したとき戻す。
-  const open = profiles.filter((p) => p.window).map((p) => p.id);
-  saveProfiles(profiles, open.length > 0 || !quitting ? open : []);
+  const open = profiles.filter((p) => p.instance?.window).map((p) => p.info.id);
+  saveProfiles(
+    profiles.map((p) => p.info),
+    open.length > 0 || !quitting ? open : [],
+  );
 }
 
 /** ページのセッションへ、広告ブロック・キー操作・ダウンロードを当てる。ページを読ませる前に呼ぶ。 */
@@ -46,8 +65,18 @@ function prepareSession(profile: Profile): void {
   profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-passkey.cjs') });
 }
 
+function ensureProfile(slot: ProfileSlot): Profile {
+  if (!slot.instance) {
+    const profile = new Profile(slot.info);
+    prepareSession(profile);
+    slot.instance = profile;
+  }
+  return slot.instance;
+}
+
 /** プロファイルの窓を開く。開いていれば前に出す。 */
-function openProfile(profile: Profile): HaneWindow {
+function openProfile(slot: ProfileSlot): HaneWindow {
+  const profile = ensureProfile(slot);
   if (profile.window) {
     profile.window.window.focus();
     return profile.window;
@@ -65,6 +94,7 @@ function openProfile(profile: Profile): HaneWindow {
       profile.window = undefined;
       if (!quitting) saveProfileList();
     },
+    sleepIdle: sleepAllIdlePages,
   });
   profile.window = w;
   windows.unshift(w);
@@ -75,15 +105,14 @@ function openProfile(profile: Profile): HaneWindow {
 function createProfile(name: string): void {
   const trimmed = name.trim();
   if (!trimmed) return;
-  const existing = profiles.find((p) => p.name === trimmed);
+  const existing = profiles.find((p) => p.info.name === trimmed);
   if (existing) {
     openProfile(existing);
     return;
   }
-  const profile = new Profile({ id: crypto.randomUUID(), name: trimmed });
-  prepareSession(profile);
-  profiles.push(profile);
-  openProfile(profile);
+  const slot: ProfileSlot = { info: { id: crypto.randomUUID(), name: trimmed } };
+  profiles.push(slot);
+  openProfile(slot);
   rebuildMenu();
 }
 
@@ -91,7 +120,7 @@ function rebuildMenu(): void {
   installMenu({
     front,
     windows: () => [...windows],
-    profiles: () => profiles.map((p) => ({ name: p.name, open: !!p.window, activate: () => openProfile(p) })),
+    profiles: () => profiles.map((p) => ({ name: p.info.name, open: !!p.instance?.window, activate: () => openProfile(p) })),
     newProfile: () => front()?.askProfileName(),
     makeDefaultBrowser: () => {
       app.setAsDefaultProtocolClient('http');
@@ -119,7 +148,7 @@ app.on('before-quit', () => {
   quitting = true;
   saveProfileList();
   for (const w of windows) w.saveNow();
-  for (const p of profiles) p.history.saveNow();
+  for (const p of profiles) p.instance?.history.saveNow();
 });
 app.on('window-all-closed', () => {
   // macOS の作法どおり、窓を全部閉じても終えない。
@@ -130,23 +159,21 @@ app.on('activate', () => {
 
 void app.whenReady().then(() => {
   const { profiles: infos, lastWindows } = loadProfiles();
-  // 引き継ぎは初めて開くときに一度だけなので、どのプロファイルも先に作っておく。
-  for (const info of infos as ProfileInfo[]) {
-    const profile = new Profile(info);
-    prepareSession(profile);
-    profiles.push(profile);
-  }
-  const reopen = lastWindows.map((id) => profiles.find((p) => p.id === id)).filter((p) => p !== undefined);
-  for (const profile of (reopen.length > 0 ? reopen : [profiles[0]!]).reverse()) openProfile(profile);
+  for (const info of infos) profiles.push({ info });
+  const reopen = lastWindows.map((id) => profiles.find((p) => p.info.id === id)).filter((p) => p !== undefined);
+  for (const slot of (reopen.length > 0 ? reopen : [profiles[0]!]).reverse()) openProfile(slot);
   rebuildMenu();
   for (const url of pendingURLs.splice(0)) openExternal(url);
   const built = JSON.parse(fs.readFileSync(path.join(__dirname, 'build-info.json'), 'utf8')) as { time: string };
   const buildTime = new Date(built.time).toLocaleString('ja-JP');
   // 席を離れている間は見ていた時間を数えない。知らせを受けて切り替えるだけで、タイマーは使わない。
   const away = () => {
-    for (const p of profiles) p.history.store.view(undefined);
+    for (const p of profiles) p.instance?.history.store.view(undefined);
   };
-  const back = () => front()?.refreshViewing();
+  const back = () => {
+    front()?.refreshViewing();
+    sleepAllIdlePages();
+  };
   powerMonitor.on('lock-screen', away);
   powerMonitor.on('suspend', away);
   powerMonitor.on('unlock-screen', back);

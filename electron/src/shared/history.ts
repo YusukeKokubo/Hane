@@ -40,8 +40,18 @@ export const longestViewing = 60 * 60;
 
 const dayMs = 86_400_000;
 
+interface EntryIndex {
+  isRoot: boolean;
+  isSearch: boolean;
+  urlForms: { raw: string; lower: string }[];
+  title: string;
+  haystack: string;
+}
+
 export class HistoryStore {
   readonly entries = new Map<string, HistoryEntry>();
+  /** 補完のたびに URL の解析と小文字化を数千件やり直さないための控え。 */
+  private readonly indexCache = new WeakMap<HistoryEntry, EntryIndex>();
   /** 今見ているページと、見始めた時刻。 */
   private viewing: { url: string; since: number } | undefined;
 
@@ -116,22 +126,54 @@ export class HistoryStore {
     const contains: { s: Suggestion; score: number }[] = [];
     const terms = needle.split(/\s+/).filter(Boolean);
     for (const entry of this.entries.values()) {
-      const score = scoreOf(entry, now);
-      const form = completable(entry) ? forms(entry.url).find((f) => f.length > needle.length && f.toLowerCase().startsWith(needle)) : undefined;
+      const idx = this.indexOf(entry);
+      const form =
+        entry.typedCount > 0 || idx.isRoot
+          ? idx.urlForms.find((f) => f.lower.length > needle.length && f.lower.startsWith(needle))?.raw
+          : undefined;
       if (form !== undefined) {
-        completions.push({ s: { url: entry.url, title: entry.title, text: typed + form.slice(typed.length), completion: true }, score });
+        completions.push({
+          s: { url: entry.url, title: entry.title, text: typed + form.slice(typed.length), completion: true },
+          score: scoreOf(entry, now),
+        });
         continue;
       }
-      if (isSearch(entry.url)) continue;
-      const haystack = `${entry.url} ${entry.title}`.toLowerCase();
-      if (terms.every((t) => haystack.includes(t))) {
-        contains.push({ s: { url: entry.url, title: entry.title, text: entry.url, completion: false }, score });
+      if (idx.isSearch) continue;
+      if (terms.every((t) => idx.haystack.includes(t))) {
+        contains.push({ s: { url: entry.url, title: entry.title, text: entry.url, completion: false }, score: scoreOf(entry, now) });
       }
     }
     // 同じ重みなら短い形を先にする（補う一つを選ぶ決まりと同じ）。
     completions.sort((a, b) => b.score - a.score || a.s.text.length - b.s.text.length);
     contains.sort((a, b) => b.score - a.score);
     return [...completions, ...contains].slice(0, limit).map((x) => x.s);
+  }
+
+  private indexOf(entry: HistoryEntry): EntryIndex {
+    let cached = this.indexCache.get(entry);
+    if (!cached) {
+      let isRoot = false;
+      let urlForms: { raw: string; lower: string }[] = [];
+      try {
+        const parsed = new URL(entry.url);
+        isRoot = isSiteRoot(parsed);
+        urlForms = formsFromURL(parsed).map((raw) => ({ raw, lower: raw.toLowerCase() }));
+      } catch {
+        // URL として読めないものは補完の対象外。
+      }
+      cached = {
+        isRoot,
+        isSearch: isSearch(entry.url),
+        urlForms,
+        title: entry.title,
+        haystack: `${entry.url} ${entry.title}`.toLowerCase(),
+      };
+      this.indexCache.set(entry, cached);
+    } else if (cached.title !== entry.title) {
+      cached.title = entry.title;
+      cached.haystack = `${entry.url} ${entry.title}`.toLowerCase();
+    }
+    return cached;
   }
 
   private closeViewing(now: number): void {
@@ -188,21 +230,15 @@ function isSiteRoot(url: URL): boolean {
   return (url.pathname === '' || url.pathname === '/') && !url.search && !url.hash;
 }
 
-function completable(entry: HistoryEntry): boolean {
-  if (entry.typedCount > 0) return true;
-  try {
-    return isSiteRoot(new URL(entry.url));
-  } catch {
-    return false;
-  }
-}
-
 /**
  * 打ちかけの文字列と突き合わせる書き方。https:// や www. を省いて打つことが多いので省いた形も並べ、
  * サイトの入口は末尾の「/」も省く。短い形から試し、打ったものに近い形で補う。
  */
 export function forms(rawURL: string): string[] {
-  const url = new URL(rawURL);
+  return formsFromURL(new URL(rawURL));
+}
+
+function formsFromURL(url: URL): string[] {
   let full = url.href;
   if (isSiteRoot(url) && full.endsWith('/')) full = full.slice(0, -1);
   const result = [full];

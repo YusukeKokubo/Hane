@@ -58,6 +58,8 @@ export interface WindowHooks {
   history: HistoryStore;
   focused(window: HaneWindow): void;
   closed(window: HaneWindow): void;
+  /** タブ切り替えや窓の出入りを機に、全窓の休眠対象を見直す。 */
+  sleepIdle(): void;
 }
 
 const newId = () => crypto.randomUUID();
@@ -140,8 +142,12 @@ export class HaneWindow {
     this.window.on('focus', () => {
       hooks.focused(this);
       this.viewingChanged();
+      hooks.sleepIdle();
     });
-    this.window.on('blur', () => hooks.history.view(undefined));
+    this.window.on('blur', () => {
+      hooks.history.view(undefined);
+      hooks.sleepIdle();
+    });
     this.window.on('close', () => this.saveNow());
     this.window.on('closed', () => {
       for (const content of this.contents.values()) if (content.kind === 'live') content.page.destroy();
@@ -818,14 +824,22 @@ export class HaneWindow {
     if (this.closedTabs.length > closedTabLimit) this.closedTabs.shift();
   }
 
+  /** 今この窓に出しているページのプロセス番号。他窓の休眠判定で共有プロセスを避けるために使う。 */
+  shownProcessId(): number | undefined {
+    return this.shown?.webContents.getOSProcessId();
+  }
+
   /**
    * しばらく画面に出していないページを眠らせ、履歴だけ残してプロセスを返す。いつ眠らせるかは shared/sleep.ts。
    * 読み込み中のもの、音を出しているもの、カメラや画面を使っているものは眠らせない。
    */
-  private sleepIdlePages(): void {
+  sleepIdlePages(activePids?: ReadonlySet<number>, memoryOf?: (pid: number) => number | undefined): void {
+    if (this.lastShown.size === 0) return;
     const now = Date.now();
-    let metrics: Map<number, number> | undefined;
-    const memoryOf = (pid: number) => (metrics ??= new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize * 1024]))).get(pid);
+    let localMetrics: Map<number, number> | undefined;
+    const lookupMemory =
+      memoryOf ??
+      ((pid: number) => (localMetrics ??= new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize * 1024]))).get(pid));
     const shownPid = this.shown?.webContents.getOSProcessId();
     for (const [id, content] of this.contents) {
       if (content.kind !== 'live' || content.page === this.shown) continue;
@@ -833,8 +847,9 @@ export class HaneWindow {
       if (shown === undefined) continue;
       const wc = content.page.webContents;
       const pid = wc.getOSProcessId();
-      // 見えているページとプロセスを共にしていれば、眠らせてもメモリは返らない。
-      if (!shouldSleep(now - shown, () => (pid === shownPid ? undefined : memoryOf(pid)))) continue;
+      // いずれかの窓で見えているページとプロセスを共にしていれば、眠らせてもメモリは返らない。
+      const sharedWithVisible = pid === shownPid || (activePids?.has(pid) ?? false);
+      if (!shouldSleep(now - shown, () => (sharedWithVisible ? undefined : lookupMemory(pid)))) continue;
       if (wc.isLoading() || wc.isCurrentlyAudible() || wc.isBeingCaptured()) continue;
       const saved = this.savedTab(id);
       if (!saved) continue;
@@ -866,7 +881,7 @@ export class HaneWindow {
 
   private afterSelection(): void {
     this.showSelected();
-    this.sleepIdlePages();
+    this.hooks.sleepIdle();
     this.changed();
   }
 

@@ -11,7 +11,7 @@ import { engineKey } from './cache.ts';
 import { loadHidden, saveHidden } from './hidden.ts';
 
 /** 組み方（config）を変えたら上げる。 */
-const recipe = 1;
+const recipe = 2;
 const filtersDir = path.join(__dirname, '..', 'resources', 'filters');
 const engineFile = path.join(instanceDir, 'adblock-engine.bin');
 const metaFile = path.join(instanceDir, 'adblock-engine.json');
@@ -30,6 +30,7 @@ let state: State = { kind: 'preparing' };
 let blocked = 0;
 let engine: ElectronBlocker | undefined;
 let registered = false;
+const attachedSessions = new WeakSet<Session>();
 let enabledSessions = 0;
 
 function readLists(): { name: string; text: string }[] {
@@ -51,7 +52,9 @@ function loadEngine(): { blocker: ElectronBlocker; meta: EngineMeta; built: bool
       // 版違いなどで読めなければ組み直す。
     }
   }
-  const blocker = ElectronBlocker.parse(lists.map((l) => l.text).join('\n'));
+  // 動的 SPA で DOM 変更のたびに querySelectorAll と IPC が走り続けるのを避けるため、
+  // MutationObserver は止め、初期ルール（ホスト名ルール＋DOMContentLoaded 時の走査）だけを使う。
+  const blocker = ElectronBlocker.parse(lists.map((l) => l.text).join('\n'), { enableMutationObserver: false });
   const filters = blocker.getFilters();
   const built: EngineMeta = { key, network: filters.networkFilters.length, cosmetic: filters.cosmeticFilters.length };
   fs.mkdirSync(instanceDir, { recursive: true });
@@ -65,8 +68,6 @@ function loadEngine(): { blocker: ElectronBlocker; meta: EngineMeta; built: bool
  * （起動の初めにブロックしていないページが出る時間を作らない）。失敗してもブラウザは使えるよう、例外は投げず状態に残す。
  */
 export function enableAdBlock(session: Session): void {
-  registerHandlers();
-  session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-adblock.cjs') });
   if (state.kind !== 'ready') {
     try {
       const { blocker, meta, built } = loadEngine();
@@ -75,21 +76,23 @@ export function enableAdBlock(session: Session): void {
       state = { kind: 'ready', network: meta.network, cosmetic: meta.cosmetic, built };
     } catch (error) {
       state = { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+      registerHandlers();
+      session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-adblock.cjs') });
       return;
     }
   }
-  if (engine && !engine.isBlockingEnabled(session)) {
-    // 部品はセッションごとに ipcMain.handle で口を開くので、二つ目のプロファイルで同じ口が重なって投げる。
-    // 口の答えはどのセッションでも同じエンジンが返すだけなので、前のものを外してから当てる。
-    if (enabledSessions > 0) {
-      ipcMain.removeHandler('@ghostery/adblocker/inject-cosmetic-filters');
-      ipcMain.removeHandler('@ghostery/adblocker/is-mutation-observer-enabled');
-    }
-    engine.enableBlockingInSession(session);
-    // 部品は応答の頭を全部の通信で本体へ回すが、手を入れるのはページとフレームの CSP だけ。
-    // 本体への往復は通信一つごとに重いので、要る種類だけに掛け直す（同じ口は後から当てたもので置き換わる）。
+  registerHandlers();
+  if (attachedSessions.has(session)) return;
+  attachedSessions.add(session);
+  session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-adblock.cjs') });
+  if (engine) {
     const blocker = engine;
-    session.webRequest.onHeadersReceived({ urls: ['<all_urls>'], types: ['mainFrame', 'subFrame'] }, (details, callback) =>
+    // data: や blob: などの通信で本体を往復させないよう、外部通信のスキームに絞る。
+    session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (details, callback) =>
+      blocker.onBeforeRequest(details, callback),
+    );
+    // 応答の頭を手入れするのはページとフレームの CSP だけなので、種類も絞る。
+    session.webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'], types: ['mainFrame', 'subFrame'] }, (details, callback) =>
       blocker.onHeadersReceived(details, callback),
     );
     enabledSessions++;
@@ -99,6 +102,9 @@ export function enableAdBlock(session: Session): void {
 function registerHandlers(): void {
   if (registered) return;
   registered = true;
+  // 広告ブロックの preload から（どのセッションでも同じエンジンが答えるので口は一度だけ開く）。
+  ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (event, url, msg) => engine?.onInjectCosmeticFilters(event, url, msg));
+  ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', (event) => (engine ? engine.onIsMutationObserverEnabled(event) : false));
   // ページ内（preload）から。フレームの URL のサイトに当てる CSS を返す。
   ipcMain.handle('hane:hidden-css', (_event, url: unknown) => {
     const site = typeof url === 'string' ? siteFor(url) : undefined;
