@@ -77,7 +77,9 @@ export const pageHelp = `
   ui-type [--replace] [--on <番号>] <文字列>
                          フォーカスのある入力欄へ本物のキーで打つ。--replace は今の中身を選んでから
 
-外の道具から（開発用の実体だけ）
+開発用の実体だけ
+  HANE_HEADLESS=1 で起こすと、窓を見せずに動かす（透明でマウスも素通しの窓。Dock にも出ない）。
+  ページは見えているものとして描かれるので、本物の入力も撮影も普段どおり効く。
   HANE_CDP_PORT=9222 で起こすと、remote debugging の口が開き、chrome-devtools MCP や
   Playwright（connectOverCDP）からつなげる。普段使いの実体では開けない
 `;

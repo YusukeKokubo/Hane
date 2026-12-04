@@ -1,4 +1,5 @@
 // 設定の窓（⌘,）。アプリ全体で一枚。
+import { headless, present } from './instance.ts';
 import { BrowserWindow, app, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { settingsChannel, type SettingsCommand, type SettingsReply, type SettingsView } from '../shared/settings.ts';
@@ -15,8 +16,8 @@ export function makeDefaultBrowser(): void {
 export function openSettings(keyNav: KeyNav): BrowserWindow {
   listen(keyNav);
   if (settingsWindow) {
-    settingsWindow.show();
-    settingsWindow.focus();
+    present(settingsWindow);
+    if (!headless) settingsWindow.focus();
     return settingsWindow;
   }
   const w = new BrowserWindow({
@@ -30,7 +31,7 @@ export function openSettings(keyNav: KeyNav): BrowserWindow {
     webPreferences: { preload: path.join(__dirname, 'preload-settings.cjs'), sandbox: true },
   });
   settingsWindow = w;
-  w.once('ready-to-show', () => w.show());
+  w.once('ready-to-show', () => present(w));
   w.on('closed', () => {
     if (settingsWindow === w) settingsWindow = undefined;
   });

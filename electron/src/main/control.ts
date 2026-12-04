@@ -5,7 +5,7 @@ import net from 'node:net';
 import { resolveAddress } from '../shared/address.ts';
 import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
-import { controlSocket, instance } from './instance.ts';
+import { controlSocket, headless, instance } from './instance.ts';
 import { hoistTab } from './control/args.ts';
 import { pageCommand } from './control/pageCommands.ts';
 import { pageHelp } from './control/help.ts';
@@ -216,7 +216,7 @@ function groupsText(w: HaneWindow): string {
 }
 
 function uiText(w: HaneWindow, buildTime: string): string {
-  return [`実体: ${instance}`, `pid ${process.pid}、作った時刻 ${buildTime}`, `組: ${groupsText(w)}`, tabsText(w)].join('\n');
+  return [`実体: ${instance}`, `pid ${process.pid}、作った時刻 ${buildTime}${headless ? '、窓を見せずに動かしている' : ''}`, `組: ${groupsText(w)}`, tabsText(w)].join('\n');
 }
 
 function tabsText(w: HaneWindow): string {

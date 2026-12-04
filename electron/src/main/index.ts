@@ -6,7 +6,7 @@ import { resolveAddress } from '../shared/address.ts';
 import { enableAdBlock } from './adblock/index.ts';
 import { startControlServer } from './control.ts';
 import { Downloads } from './downloads.ts';
-import { instance, instanceDir, useInstanceDataDir } from './instance.ts';
+import { headless, instance, instanceDir, useInstanceDataDir } from './instance.ts';
 import { KeyNav } from './keynav/index.ts';
 import { installMenu } from './menu.ts';
 import { Profile, loadProfiles, saveProfiles, type ProfileInfo } from './profiles.ts';
@@ -85,7 +85,7 @@ function ensureProfile(slot: ProfileSlot): Profile {
 function openProfile(slot: ProfileSlot): HaneWindow {
   const profile = ensureProfile(slot);
   if (profile.window) {
-    profile.window.window.focus();
+    reveal(profile.window);
     return profile.window;
   }
   const w = new HaneWindow({ profile, downloads }, profile.savedWindow(), {
@@ -141,7 +141,7 @@ function openExternal(url: string): void {
   if (!resolved) return;
   const w = front() ?? openProfile(profiles[0]!);
   w.newTab(resolved);
-  w.window.focus();
+  reveal(w);
 }
 
 app.on('open-url', (event, url) => {
@@ -149,7 +149,15 @@ app.on('open-url', (event, url) => {
   if (app.isReady()) openExternal(url);
   else pendingURLs.push(url);
 });
-app.on('second-instance', () => front()?.window.focus());
+app.on('second-instance', () => {
+  const w = front();
+  if (w) reveal(w);
+});
+
+/** 前に出す。focus は出していない窓も出すので、窓を出さずに動かしているときは何もしない。 */
+function reveal(w: HaneWindow): void {
+  if (!headless) w.window.focus();
+}
 app.on('before-quit', () => {
   quitting = true;
   saveProfileList();
@@ -164,6 +172,7 @@ app.on('activate', () => {
 });
 
 void app.whenReady().then(() => {
+  if (headless) app.dock?.hide();
   const { profiles: infos, lastWindows } = loadProfiles();
   for (const info of infos) profiles.push({ info });
   const reopen = lastWindows.map((id) => profiles.find((p) => p.info.id === id)).filter((p) => p !== undefined);

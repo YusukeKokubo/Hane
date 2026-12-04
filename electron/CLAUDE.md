@@ -52,7 +52,7 @@ bin/hanectl help
 bin/hanectl quit              # ビルドし直したら quit してから触る（ui の作った時刻で確かめる）
 ```
 
-入力（click・press・type など）と screenshot は窓に出ているタブにだけ効く（裏のタブでは CDP の入力が何も起こさず、撮影は返ってこない）。`HANE_CDP_PORT=9222` を付けて dev を起こすと remote debugging の口が開き、chrome-devtools MCP などからつなげる。
+入力（click・press・type など）と screenshot は窓に出ているタブにだけ効く（裏のタブでは CDP の入力が何も起こさず、撮影は返ってこない）。`HANE_CDP_PORT=9222` を付けて dev を起こすと remote debugging の口が開き、chrome-devtools MCP などからつなげる。`HANE_HEADLESS=1` を付けて起こすと窓を見せずに動かす（`ui` の二行目に出る）。窓を出さないままだと Chromium がページを隠れたものと扱い、`requestAnimationFrame` が止まり、時計が 1 秒に 1 回に絞られ、撮れもしなかったので、透明でマウスも素通しの窓を前に出さずに出している。
 
 データは `~/Library/Application Support/Hane Electron/`（dev などは `instances/<名前>/` の下）。
 

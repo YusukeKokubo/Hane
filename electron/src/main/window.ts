@@ -21,7 +21,7 @@ import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
 import { shouldSleep } from '../shared/sleep.ts';
 import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
-import { instance, instanceDir } from './instance.ts';
+import { instance, instanceDir, present } from './instance.ts';
 import type { Downloads } from './downloads.ts';
 import { Page } from './page.ts';
 import type { Profile } from './profiles.ts';
@@ -159,7 +159,7 @@ export class HaneWindow {
     this.ui.webContents.ipc.on(uiChannel.command, (_e, command: UiCommand) => this.command(command));
     this.ui.webContents.once('did-finish-load', () => {
       this.emit();
-      this.window.show();
+      present(this.window);
       this.showSelected();
     });
     void this.ui.webContents.loadFile(path.join(__dirname, 'ui.html'));
