@@ -12,7 +12,7 @@ import { dataDir } from '../src/shared/paths.ts';
 const root = path.resolve(import.meta.dirname, '..');
 const instance = process.env.HANE_E2E_INSTANCE || 'e2e';
 assert.notEqual(instance, 'default', '普段使いの実体では回さない');
-const env = { ...process.env, HANE_INSTANCE: instance, HANE_HEADLESS: '1' };
+const env: NodeJS.ProcessEnv = { ...process.env, HANE_INSTANCE: instance, HANE_HEADLESS: '1' };
 
 /** hanectl を一つ走らせて返事を返す。失敗は返事の文面ごと投げる。 */
 function hane(...args: string[]): string {
@@ -258,4 +258,18 @@ test('終えて起こし直すと、タブは眠ったまま戻り、選ぶと�
   hane('select', String(sleeping));
   hane('wait');
   assert.doesNotMatch(hane('tab'), /眠り/);
+});
+
+// 眠らせるまでの時間を縮めた実体で起こし直すので、いちばん後ろに置く（裏のタブがすぐ眠り、ほかの確かめの邪魔になる）。
+test('画面から外れたページは、何も操作しなくても期限が来れば眠る', async () => {
+  hane('quit');
+  await new Promise((r) => setTimeout(r, 1500));
+  env.HANE_SLEEP_DELAY_MS = '1500';
+  hane('open', `${site}/second.html`);
+  hane('new', `${site}/form.html`);
+  assert.doesNotMatch(hane('tabs').split('\n').find((l) => l.includes('second.html'))!, /眠り/);
+  await new Promise((r) => setTimeout(r, 3000));
+  const tabs = hane('tabs').split('\n');
+  assert.match(tabs.find((l) => l.includes('second.html'))!, /眠り/);
+  assert.doesNotMatch(tabs.find((l) => l.startsWith('*'))!, /眠り/);
 });

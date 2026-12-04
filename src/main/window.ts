@@ -20,9 +20,9 @@ import type { Bookmark } from '../shared/bookmarks.ts';
 import type { HistoryStore, VisitSource } from '../shared/history.ts';
 import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
-import { shouldSleep } from '../shared/sleep.ts';
+import { nextSleepCheck, pageBytes, shouldSleep } from '../shared/sleep.ts';
 import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
-import { headless, instance, instanceDir, present } from './instance.ts';
+import { headless, instance, instanceDir, present, sleepDelays } from './instance.ts';
 import type { Downloads } from './downloads.ts';
 import { permissionSite } from '../shared/permissions.ts';
 import { Page } from './page.ts';
@@ -892,39 +892,41 @@ export class HaneWindow {
     if (this.closedTabs.length > closedTabLimit) this.closedTabs.shift();
   }
 
-  /** 今この窓に出しているページのプロセス番号。他窓の休眠判定で共有プロセスを避けるために使う。 */
-  shownProcessId(): number | undefined {
-    return this.shown?.webContents.getOSProcessId();
+  /** 今この窓に出しているページのプロセス（別のサイトの iframe のものも）。眠らせても返らないプロセスを数えないために使う。 */
+  shownProcessIds(): number[] {
+    return this.shown ? processIds(this.shown.webContents) : [];
   }
 
   /**
    * しばらく画面に出していないページを眠らせ、履歴だけ残してプロセスを返す。いつ眠らせるかは shared/sleep.ts。
    * 読み込み中のもの、音を出しているもの、カメラや画面を使っているものは眠らせない。
+   * 残したページを次に見直すまでの時間を返す（残したものがなければ undefined）。
    */
-  sleepIdlePages(activePids?: ReadonlySet<number>, memoryOf?: (pid: number) => number | undefined): void {
-    if (this.lastShown.size === 0) return;
+  sleepIdlePages(activePids: ReadonlySet<number>, memoryOf: (pid: number) => number | undefined): number | undefined {
     const now = Date.now();
-    let localMetrics: Map<number, number> | undefined;
-    const lookupMemory =
-      memoryOf ??
-      ((pid: number) => (localMetrics ??= new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize * 1024]))).get(pid));
-    const shownPid = this.shown?.webContents.getOSProcessId();
+    let next: number | undefined;
     for (const [id, content] of this.contents) {
       if (content.kind !== 'live' || content.page === this.shown) continue;
       const shown = this.lastShown.get(id);
       if (shown === undefined) continue;
       const wc = content.page.webContents;
-      const pid = wc.getOSProcessId();
-      // いずれかの窓で見えているページとプロセスを共にしていれば、眠らせてもメモリは返らない。
-      const sharedWithVisible = pid === shownPid || (activePids?.has(pid) ?? false);
-      if (!shouldSleep(now - shown, () => (sharedWithVisible ? undefined : lookupMemory(pid)))) continue;
-      if (wc.isLoading() || wc.isCurrentlyAudible() || wc.isBeingCaptured()) continue;
-      const saved = this.savedTab(id);
-      if (!saved) continue;
+      // いずれかの窓で見えているページと共にしているプロセスは、眠らせてもメモリが返らないので数えない。
+      const memory = () =>
+        pageBytes(
+          processIds(wc)
+            .filter((pid) => !activePids.has(pid))
+            .map((pid) => memoryOf(pid) ?? 0),
+        );
+      const saved = shouldSleep(now - shown, memory, sleepDelays) && !wc.isLoading() && !wc.isCurrentlyAudible() && !wc.isBeingCaptured() ? this.savedTab(id) : undefined;
+      if (!saved) {
+        next = Math.min(next ?? Infinity, nextSleepCheck(now - shown, sleepDelays));
+        continue;
+      }
       this.contents.set(id, { kind: 'asleep', ...saved });
       this.lastShown.delete(id);
       content.page.destroy();
     }
+    return next;
   }
 
   private dropContent(id: string): void {
@@ -966,6 +968,8 @@ export class HaneWindow {
       if (shownId !== undefined) this.lastShown.set(shownId, Date.now());
     }
     this.shown = page;
+    // 出している間は外れてからの時間を数えない。
+    if (id !== undefined && page) this.lastShown.delete(id);
     this.layout();
     if (this.find.open) this.runFind(true, true);
     if (page) {
@@ -1043,4 +1047,9 @@ export class HaneWindow {
 function sameDestination(a: string, b: string): boolean {
   const normalize = (url: string) => url.replace(/#.*$/, '').replace(/\/$/, '');
   return normalize(a) === normalize(b);
+}
+
+/** ページを描いているプロセス。別のサイトの iframe は別のプロセスになる。 */
+function processIds(wc: WebContents): number[] {
+  return [...new Set([wc.getOSProcessId(), ...wc.mainFrame.framesInSubtree.map((frame) => frame.osProcessId)])];
 }

@@ -52,15 +52,23 @@ function front(): HaneWindow | undefined {
   return windows[0];
 }
 
+/** 次に眠らせるかを見直す予約。生きたまま画面から外れているページがある間だけ、一本だけ持つ。 */
+let sleepTimer: NodeJS.Timeout | undefined;
+
 function sleepAllIdlePages(): void {
-  const activePids = new Set<number>();
-  for (const w of windows) {
-    const pid = w.shownProcessId();
-    if (pid !== undefined) activePids.add(pid);
-  }
+  clearTimeout(sleepTimer);
+  sleepTimer = undefined;
+  const activePids = new Set(windows.flatMap((w) => w.shownProcessIds()));
   let metrics: Map<number, number> | undefined;
   const memoryOf = (pid: number) => (metrics ??= new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize * 1024]))).get(pid);
-  for (const w of windows) w.sleepIdlePages(activePids, memoryOf);
+  let next: number | undefined;
+  for (const w of windows) {
+    const wait = w.sleepIdlePages(activePids, memoryOf);
+    if (wait !== undefined) next = Math.min(next ?? Infinity, wait);
+  }
+  // Hane を裏に回したまま別のアプリで過ごしていると、選択も窓の前後も変わらず、眠らせる機会が来ない。
+  // 常駐させず、次の期限に一度だけ鳴らす。
+  if (next !== undefined) sleepTimer = setTimeout(sleepAllIdlePages, next).unref();
 }
 
 function saveProfileList(): void {
