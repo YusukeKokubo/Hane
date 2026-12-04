@@ -50,7 +50,8 @@ fi
 
 # 既定のブラウザとしてリンクを受け持つのは、置いた方だけにする（build/ のものが候補に並ばないように）。
 /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$APP/Contents/Info.plist"
-codesign --force --deep --sign - "$APP" 2>/dev/null
+# 変えたのは Info.plist だけで、中の Helper や Framework の署名はそのまま生きているので、外側だけ署名し直す。
+codesign --force --sign - "$APP" 2>/dev/null
 "$LSREGISTER" -f "$APP"
 if [ "$INSTALL" = 1 ]; then
     APP="$DEST"
