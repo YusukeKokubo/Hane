@@ -61,26 +61,36 @@ async function loadFrame(cdp: Cdp, frame: FrameRef, urls: Map<string, string>): 
   return { frame, nodes, children };
 }
 
-const refsOf = new WeakMap<WebContents, Ref[]>();
+/** 番号の控えと、振ったときの履歴の項目。backendNodeId はプロセスごとに振り直されるので、ページが移ったら使わない。 */
+const refsOf = new WeakMap<WebContents, { refs: Ref[]; entry: number }>();
+
+async function currentEntry(cdp: Cdp): Promise<number> {
+  const history = await cdp.send('Page.getNavigationHistory');
+  return history.entries[history.currentIndex]?.id ?? -1;
+}
 
 export async function takeSnapshot(cdp: Cdp, limit: number): Promise<SnapshotResult> {
   const result = formatSnapshot(await loadFrames(cdp), limit);
-  refsOf.set(cdp.wc, result.refs);
+  refsOf.set(cdp.wc, { refs: result.refs, entry: await currentEntry(cdp) });
   return result;
 }
 
-export function refOf(wc: WebContents, number: number): Ref {
-  const refs = refsOf.get(wc);
-  if (!refs) throw new ControlError('番号を振っていない。先に snapshot を取ること。');
-  const ref = refs[number - 1];
-  if (!ref) throw new ControlError(`番号 ${number} の要素はない（直前の snapshot は ${refs.length} 個）。`);
+export async function refOf(cdp: Cdp, number: number): Promise<Ref> {
+  const taken = refsOf.get(cdp.wc);
+  if (!taken) throw new ControlError('番号を振っていない。先に snapshot を取ること。');
+  if (taken.entry !== (await currentEntry(cdp))) throw new ControlError('snapshot の後にページが移った。snapshot を取り直すこと。');
+  const ref = taken.refs[number - 1];
+  if (!ref) throw new ControlError(`番号 ${number} の要素はない（直前の snapshot は ${taken.refs.length} 個）。`);
   return ref;
 }
 
 /** `--frame 1.2` のフレーム。省けば主フレーム。 */
 export async function frameByLabel(cdp: Cdp, label: string | undefined): Promise<FrameRef> {
+  if (!label) {
+    const { frameTree } = await cdp.send('Page.getFrameTree');
+    return { label: '', frameId: frameTree.frame.id, chain: [], url: frameTree.frame.url };
+  }
   const root = await loadFrames(cdp);
-  if (!label) return root.frame;
   const find = (dump: FrameDump): FrameRef | undefined => {
     for (const child of dump.children.values()) {
       if ('error' in child) continue;
@@ -216,7 +226,8 @@ export async function locateRef(cdp: Cdp, ref: Ref, number: number): Promise<Loc
   }
   let target = await callOn(cdp, element, scripts.describe);
   const hit = await hitAt(cdp, element.session, local);
-  if (hit && !(await callOn(cdp, element, scripts.contains, [hit]))) {
+  // 当たった要素が別のフレームのものだと、同じワールドでないので比べられない。それは覆われているということ。
+  if (hit && !(await callOn(cdp, element, scripts.contains, [hit]).catch(() => false))) {
     target += `（手前の ${await callOn(cdp, hit, scripts.describe)} が受ける）`;
   }
   const xs = [model.border[0], model.border[2], model.border[4], model.border[6]];
@@ -227,7 +238,7 @@ export async function locateRef(cdp: Cdp, ref: Ref, number: number): Promise<Loc
 
 async function hitAt(cdp: Cdp, session: string, at: Point): Promise<Handle | undefined> {
   try {
-    const { backendNodeId } = await cdp.send('DOM.getNodeForLocation', { x: Math.round(at.x), y: Math.round(at.y), ignorePointerEventsNone: true }, session);
+    const { backendNodeId } = await cdp.send('DOM.getNodeForLocation', { x: Math.round(at.x), y: Math.round(at.y), ignorePointerEventsNone: false }, session);
     const { object } = await cdp.send('DOM.resolveNode', { backendNodeId }, session);
     return { session, objectId: object.objectId };
   } catch {

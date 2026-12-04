@@ -9,7 +9,7 @@ export const pageHelp = `
                          「（手前の層: …）」の下に先に出し、「（ここからページ）」から残りを出す。
                          名前のない同じ役割の要素が続く所は [4-30] gridcell ""（名前なしが 27 個）のように一行にまとめる。
                          iframe の中（別のサイトも）は、frame 1、frame 1.2 などの行の下に字下げして続く。
-                         番号はページ全体の通しで、次の snapshot まで使える
+                         番号はページ全体の通しで、ページが移るか次の snapshot を取るまで使える
   text [--limit N] [--frame <フレーム>]
                          本文のテキスト。--frame 1.2 のように snapshot のフレームを指すと、その中の本文
   eval [--frame <フレーム>] <JavaScript>
@@ -66,8 +66,8 @@ export const pageHelp = `
   response <番号> [--save <保存先>] [--limit N]
                          その通信の頼みと応答の頭、中身（記録中だけ）。--save で中身をそのまま書き出す
   cdp [--frame <フレーム>] <メソッド> [引数の JSON]
-                         Chrome DevTools Protocol をそのまま送り、返事を JSON で返す。--frame は別のサイトの
-                         iframe の session へ。例: cdp Runtime.evaluate '{"expression":"location.href"}'
+                         Chrome DevTools Protocol をそのまま送り、返事を JSON で返す。--frame はそのフレームを
+                         描くプロセスの session へ（同じサイトの iframe なら主フレームと同じ session）。例: cdp Runtime.evaluate '{"expression":"location.href"}'
 
 窓まわりの画面（タブバーやアドレスバー。Web の画面なので、ページと同じ仕組みで読んで触る）
   ui-snapshot             窓まわりの部品を番号つきで一覧する

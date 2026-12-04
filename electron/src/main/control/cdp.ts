@@ -17,14 +17,18 @@ export class Cdp {
   readonly targets = new Map<string, SessionId>();
   private holders = new Set<string>();
   private listeners = new Map<string, Set<Listener>>();
-  private pending: Promise<unknown>[] = [];
+  /** 付けた直後にそろうのを待つ間だけの控え。そろった後は undefined。 */
+  private pending: Promise<unknown>[] | undefined = [];
   private ready: Promise<void> = Promise.resolve();
+  private disposed = false;
+  private onDestroyed = () => this.dispose();
 
   private onMessage = (_event: unknown, method: string, params: any, sessionId: string) => {
     if (method === 'Target.attachedToTarget' && params.targetInfo.type === 'iframe') {
       this.targets.set(params.targetInfo.targetId, params.sessionId);
       // 入れ子の別サイトの iframe も拾う。知らせは返事より先に届くので、返事を待てばそろう。
-      this.pending.push(this.send('Target.setAutoAttach', autoAttach, params.sessionId).catch(() => {}));
+      const nested = this.send('Target.setAutoAttach', autoAttach, params.sessionId).catch(() => {});
+      if (this.pending) this.pending.push(nested);
     }
     if (method === 'Target.detachedFromTarget') {
       for (const [frame, session] of this.targets) if (session === params.sessionId) this.targets.delete(frame);
@@ -71,22 +75,32 @@ export class Cdp {
   }
 
   private async settle(): Promise<void> {
-    while (this.pending.length > 0) await Promise.all(this.pending.splice(0));
+    while (this.pending!.length > 0) await Promise.all(this.pending!.splice(0));
+    this.pending = undefined;
   }
 
   private dispose(): void {
-    if (sessions.get(this.wc) === this) sessions.delete(this.wc);
+    // 外から外されたあと、走っていた命令の release でもう一度来る。そのときには別の Cdp が付いているかもしれない。
+    if (this.disposed) return;
+    this.disposed = true;
+    sessions.delete(this.wc);
     this.listeners.clear();
     this.targets.clear();
     if (this.wc.isDestroyed()) return;
+    this.wc.off('destroyed', this.onDestroyed);
     this.wc.debugger.off('message', this.onMessage);
     this.wc.debugger.off('detach', this.onDetach);
     if (this.wc.debugger.isAttached()) this.wc.debugger.detach();
   }
 
-  static async open(wc: WebContents): Promise<Cdp> {
+  /** 付けて holder に持たせる。持たせるのを待ちの前にするので、ほかの命令の release で外れない。 */
+  static async open(wc: WebContents, holder: string): Promise<Cdp> {
     const existing = sessions.get(wc);
-    if (existing) return existing.ready.then(() => existing);
+    if (existing) {
+      existing.hold(holder);
+      await existing.ready;
+      return existing;
+    }
     try {
       wc.debugger.attach('1.3');
     } catch (error) {
@@ -94,12 +108,18 @@ export class Cdp {
     }
     const cdp = new Cdp(wc);
     sessions.set(wc, cdp);
+    cdp.hold(holder);
     wc.debugger.on('message', cdp.onMessage);
     wc.debugger.on('detach', cdp.onDetach);
-    wc.once('destroyed', () => cdp.dispose());
-    cdp.pending.push(cdp.send('Target.setAutoAttach', autoAttach));
+    wc.once('destroyed', cdp.onDestroyed);
+    cdp.pending!.push(cdp.send('Target.setAutoAttach', autoAttach));
     cdp.ready = cdp.settle();
-    await cdp.ready;
+    try {
+      await cdp.ready;
+    } catch (error) {
+      cdp.dispose();
+      throw error;
+    }
     return cdp;
   }
 }
@@ -111,16 +131,10 @@ let nextUse = 0;
 /** 命令の間だけ付ける。ほかに持つ者（記録や真似）がいれば、終えても外さない。 */
 export async function withCdp<T>(wc: WebContents, body: (cdp: Cdp) => Promise<T>): Promise<T> {
   const holder = `use ${nextUse++}`;
-  const cdp = await Cdp.open(wc);
-  cdp.hold(holder);
+  const cdp = await Cdp.open(wc, holder);
   try {
     return await body(cdp);
   } finally {
     cdp.release(holder);
   }
-}
-
-/** 持つ者がいて付いたままなら返す。付けずに様子だけ見たいとき。 */
-export function attachedCdp(wc: WebContents): Cdp | undefined {
-  return sessions.get(wc);
 }

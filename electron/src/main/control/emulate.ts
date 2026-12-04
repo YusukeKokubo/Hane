@@ -52,7 +52,7 @@ export function emulationText(wc: WebContents): string {
 export async function emulate(wc: WebContents, change: Emulation | 'reset'): Promise<void> {
   if (change === 'reset') {
     states.delete(wc);
-    const cdp = await Cdp.open(wc);
+    const cdp = await Cdp.open(wc, holder);
     // 外せば Chromium が真似を全部解くが、通信の記録が付けたままにしていることがあるので、名指しでも解く。
     await Promise.all([
       cdp.send('Emulation.setEmulatedMedia', { features: [] }),
@@ -65,8 +65,7 @@ export async function emulate(wc: WebContents, change: Emulation | 'reset'): Pro
     return;
   }
   const state = { ...states.get(wc), ...change };
-  const cdp = await Cdp.open(wc);
-  cdp.hold(holder);
+  const cdp = await Cdp.open(wc, holder);
   states.set(wc, state);
   if (state.scheme) await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: state.scheme }] });
   if (state.size || state.mobile) {

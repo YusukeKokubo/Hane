@@ -15,16 +15,22 @@ interface Recording {
 
 const recordings = new WeakMap<WebContents, Recording>();
 
+// 中身はレンダラが応答ごとに抱えるので、記録を長く付けたままでも膨らみすぎないよう上限を決める。
+const networkBuffer = { maxTotalBufferSize: 20 * 1024 * 1024, maxResourceBufferSize: 5 * 1024 * 1024 };
+
 async function enable(cdp: Cdp, session: string): Promise<void> {
-  await Promise.all(['Network.enable', 'Page.enable', 'Log.enable'].map((m) => cdp.send(m, {}, session).catch(() => {})));
+  await Promise.all([
+    cdp.send('Network.enable', networkBuffer, session),
+    cdp.send('Page.enable', {}, session),
+    cdp.send('Log.enable', {}, session),
+  ].map((p) => p.catch(() => {})));
 }
 
 /** 記録を空にして始める。もう記録中なら、付けたまま空にする。 */
 export async function startRecording(wc: WebContents, browserLog: (level: string, text: string) => void): Promise<RequestLog> {
   await stopRecording(wc);
   const log = new RequestLog();
-  const cdp = await Cdp.open(wc);
-  cdp.hold(holder);
+  const cdp = await Cdp.open(wc, holder);
   // Log.enable はそれまでの知らせを出し直すので、始めた時より前のものは捨てる。
   const since = Date.now();
   const off = [
@@ -38,13 +44,18 @@ export async function startRecording(wc: WebContents, browserLog: (level: string
     cdp.on('Target.attachedToTarget', (params) => void enable(cdp, params.sessionId)),
   ];
   await Promise.all(cdp.sessions().map((session) => enable(cdp, session)));
+  // 最初の通信が iframe からでも、主フレームを f0 にする。
+  const { frameTree } = await cdp.send('Page.getFrameTree');
+  log.receive('Page.frameNavigated', { frame: frameTree.frame }, '');
   recordings.set(wc, {
     log,
     cdp,
     stop: async () => {
       off.forEach((f) => f());
       if (!cdp.isHeld(holder)) return;
-      await Promise.all(cdp.sessions().map((s) => Promise.all(['Network.disable', 'Log.disable'].map((m) => cdp.send(m, {}, s).catch(() => {})))));
+      // 回線を真似ている間に Network を切ると、真似も解けてしまう。
+      const methods = cdp.isHeld('emulate') ? ['Log.disable'] : ['Network.disable', 'Log.disable'];
+      await Promise.all(cdp.sessions().map((s) => Promise.all(methods.map((m) => cdp.send(m, {}, s).catch(() => {})))));
       cdp.release(holder);
     },
   });

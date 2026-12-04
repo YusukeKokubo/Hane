@@ -14,6 +14,12 @@ interface PageStats {
 }
 
 async function pageStats(wc: WebContents): Promise<PageStats | undefined> {
+  // JS が回りっぱなしのページは答えないので、待たずに先へ進む。重いタブを探すときにこそ止まってはいけない。
+  const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, 1000));
+  return Promise.race([measure(wc), timeout]);
+}
+
+async function measure(wc: WebContents): Promise<PageStats | undefined> {
   try {
     return await withCdp(wc, async (cdp) => {
       await cdp.send('Performance.enable');

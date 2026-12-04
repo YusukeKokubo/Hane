@@ -154,7 +154,7 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     case 'fill': {
       if (args.length < 2) throw new ControlError('入力する文字列がない。例: fill 3 "hello"');
       const number = integer(args[0], '要素の番号');
-      const element = await resolve(cdp, refOf(wc, number), number);
+      const element = await resolve(cdp, await refOf(cdp, number), number);
       const error = await callOn(cdp, element, scripts.fill, [args.slice(1).join(' ')]);
       if (error) throw new ControlError(`番号 ${number}: ${error}`);
       return surface.after();
@@ -243,7 +243,7 @@ async function locate(cdp: Cdp, wc: WebContents, reference: string | undefined):
   if (reference === undefined) throw new ControlError('要素の番号か位置がない');
   if (/^\d+$/.test(reference)) {
     const number = Number(reference);
-    return locateRef(cdp, refOf(wc, number), number);
+    return locateRef(cdp, await refOf(cdp, number), number);
   }
   const parts = reference.split(',').map((p) => Number(p.trim()));
   if (parts.length !== 2 || parts.some((n) => Number.isNaN(n))) throw new ControlError(`要素の番号か、x,y の位置で指すこと: ${reference}`);
@@ -256,7 +256,7 @@ function at(located: Located): string {
 
 async function focus(cdp: Cdp, wc: WebContents, reference: string): Promise<void> {
   const number = integer(reference, '--on の要素の番号');
-  const ref = refOf(wc, number);
+  const ref = await refOf(cdp, number);
   const { session } = await resolve(cdp, ref, number);
   await cdp.send('DOM.focus', { backendNodeId: ref.backendNodeId }, session);
 }
@@ -281,7 +281,7 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   }
 
   const number = Number(reference);
-  const ref = refOf(wc, number);
+  const ref = await refOf(cdp, number);
   const element = await resolve(cdp, ref, number);
   // 押した後に何かが変わったかを見る。本物の入力でも、覆われていて別の要素が受けることがある。
   const watch = await callOn(cdp, element, scripts.watch, [], false);
@@ -308,7 +308,7 @@ async function scroll(cdp: Cdp, surface: Surface, args: string[]): Promise<strin
   const amount = args[1] === undefined ? 0 : integer(args[1], '画素数');
   if (/^\d+$/.test(where)) {
     const number = Number(where);
-    const located = await locateRef(cdp, refOf(surface.wc, number), number);
+    const located = await locateRef(cdp, await refOf(cdp, number), number);
     return `${surface.line()}\nscrolled to ${where}（${at(located)}）`;
   }
   if (!['down', 'up', 'top', 'bottom', 'pagedown', 'pageup'].includes(where)) {
@@ -327,7 +327,7 @@ async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<s
   const params: Record<string, unknown> = { format: 'png' };
   if (on !== undefined) {
     const number = integer(on, '--on の要素の番号');
-    const { box } = await locateRef(cdp, refOf(surface.wc, number), number);
+    const { box } = await locateRef(cdp, await refOf(cdp, number), number);
     const { cssVisualViewport: v } = await cdp.send('Page.getLayoutMetrics');
     if (box.width < 1 || box.height < 1) throw new ControlError(`番号 ${number} の要素は大きさがなく、撮れない。`);
     params.clip = { x: box.x + v.pageX, y: box.y + v.pageY, width: box.width, height: box.height, scale: 1 };
