@@ -50,6 +50,7 @@ export function startControlServer(context: ControlContext): void {
 
 const help = `命令:
   ui                       窓の様子（実体、pid、作った時刻、組、タブ）
+  tab                      選んでいるタブの一行（open や click などの返事も、この一行だけ）
   tabs                     今の組のタブ（* が選んでいるもの）
   open <URL か語>          選んでいるタブで開き、読み込み終わるまで待つ
   new [URL]                タブを足す
@@ -87,36 +88,38 @@ function run(context: ControlContext, args: string[]): Reply {
   switch (name) {
     case 'ui':
       return uiText(w, context.buildTime);
+    case 'tab':
+      return tabText(w);
     case 'tabs':
       return tabsText(w);
     case 'open': {
       const url = resolveAddress(arg);
       if (!url) throw new Error('開く先がない');
-      return waitLoad(w.open(url).webContents).then(() => tabsText(w));
+      return waitLoad(w.open(url).webContents).then(() => tabText(w));
     }
     case 'new': {
       const url = arg ? resolveAddress(arg) : undefined;
       const page = w.newTab(url ?? undefined);
-      return (page ? waitLoad(page.webContents) : Promise.resolve()).then(() => tabsText(w));
+      return (page ? waitLoad(page.webContents) : Promise.resolve()).then(() => tabText(w));
     }
     case 'select': {
       const tab = w.store.visibleTabs()[Number(arg) - 1];
       if (!tab) throw new Error(`${arg} 番目のタブはない`);
       w.select(tab.id);
-      return tabsText(w);
+      return tabText(w);
     }
     case 'close': {
       const tab = arg ? w.store.visibleTabs()[Number(arg) - 1] : undefined;
       if (arg && !tab) throw new Error(`${arg} 番目のタブはない`);
       w.closeTab(tab?.id);
-      return tabsText(w);
+      return tabText(w);
     }
     case 'back':
     case 'forward':
     case 'reload': {
       const page = requirePage(w);
       w.command({ type: name });
-      return waitLoad(page.webContents).then(() => tabsText(w));
+      return waitLoad(page.webContents).then(() => tabText(w));
     }
     case 'ui-eval':
       return w.ui.webContents.executeJavaScript(arg, true).then((v) => JSON.stringify(v, null, 2) ?? 'undefined');
@@ -147,7 +150,7 @@ function run(context: ControlContext, args: string[]): Reply {
       const item = findMenuItem(Menu.getApplicationMenu()?.items ?? [], arg);
       if (!item) throw new Error(`メニューに「${arg}」がない`);
       item.click();
-      return new Promise((resolve) => setTimeout(() => resolve(tabsText(w)), 100));
+      return new Promise((resolve) => setTimeout(() => resolve(tabText(w)), 100));
     }
     case 'window-screenshot':
       return windowScreenshot(w).then((png) => save(arg, png));
@@ -219,17 +222,27 @@ function uiText(w: HaneWindow, buildTime: string): string {
   return [`実体: ${instance}`, `pid ${process.pid}、作った時刻 ${buildTime}${headless ? '、窓を見せずに動かしている' : ''}`, `組: ${groupsText(w)}`, tabsText(w)].join('\n');
 }
 
-function tabsText(w: HaneWindow): string {
+function tabLines(w: HaneWindow, onlySelected: boolean): string {
   const state = w.state();
   const visible = state.tabs.filter((t) => t.groupId === state.currentGroupId);
   if (visible.length === 0) return '（タブなし）';
-  return visible
+  const lines = visible
     .map((t, i) => {
       const mark = t.id === state.selectedId ? '*' : ' ';
       const kind = t.kind === 'live' ? '' : ` (${t.kind === 'blank' ? 'まっさら' : '眠り'})`;
-      return `${mark}${i + 1}. ${t.title}${kind}${t.url ? `  ${t.url}` : ''}`;
+      return { selected: t.id === state.selectedId, line: `${mark}${i + 1}. ${t.title}${kind}${t.url ? `  ${t.url}` : ''}` };
     })
-    .join('\n');
+    .filter((t) => !onlySelected || t.selected);
+  return lines.map((t) => t.line).join('\n') || '（選んでいるタブなし）';
+}
+
+function tabsText(w: HaneWindow): string {
+  return tabLines(w, false);
+}
+
+/** 操作の返事。ほかのタブの題名（メールの件名など）まで出さないよう、選んでいるタブの一行だけ。 */
+function tabText(w: HaneWindow): string {
+  return tabLines(w, true);
 }
 
 /** 窓まわりの画面とページを別々に撮り、ページを枠の位置へ重ねる。 */
