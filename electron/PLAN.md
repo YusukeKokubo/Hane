@@ -15,6 +15,7 @@
 - [x] 6. 1Password: op CLI で ⌘\
 - [x] 7. 残り: ダウンロード、プロファイルと窓、既定のブラウザ、設定の窓（⌘,。既定のブラウザ、キー操作の入切と使わないサイト。ポップアップのブロックは持ち主の判断で入れない）。あわせて Swift 版のメニューにあった、今のサイトでキー操作を使わない、隠した要素を元に戻す、1Password で入れる場所を教える・忘れる（⌥⌘\）、プロファイルの ⌃数字
 - [x] 8. hanectl を Swift 版並みに: snapshot・click・fill・press・wait・logs・requests・page-click など（PageScripts を移した。ui-snapshot と ui-click も）
+  - その後、読み書きを CDP に作り替えた（アクセシビリティツリーの snapshot、本物の入力、通信の記録、emulate、stats）。命令の名前は Swift 版と別になった
 - [ ] 9. アプリとしてまとめる（済。scripts/bundle.sh）、普段使いへ乗り換え、Swift 版を消してこちらを直下へ
 
 ログインの状態（クッキー）は WebKit から移せないので、乗り換えたら各サイトにログインし直す。

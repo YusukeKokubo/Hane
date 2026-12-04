@@ -45,9 +45,14 @@ export HANE_INSTANCE=dev      # 必ず付ける。付けないと普段使いの
 bin/hanectl open example.com  # dev が動いていなければ、この置き場の Electron で起こす
 bin/hanectl ui                # 実体、pid、作った時刻、組、タブ
 bin/hanectl window-screenshot /path/to/x.png   # 窓まわり＋ページを撮って Read で見る
+bin/hanectl snapshot          # 操作できる要素を番号つきで（click 3、fill 3 …、press --on 3 …）
+bin/hanectl requests --reload # 読み直して通信を記録する（response <番号> で中身）
+bin/hanectl stats             # どのプロセスがどのページと iframe を描いているか、メモリと JS ヒープ
 bin/hanectl help
 bin/hanectl quit              # ビルドし直したら quit してから触る（ui の作った時刻で確かめる）
 ```
+
+入力（click・press・type など）と screenshot は窓に出ているタブにだけ効く（裏のタブでは CDP の入力が何も起こさず、撮影は返ってこない）。`HANE_CDP_PORT=9222` を付けて dev を起こすと remote debugging の口が開き、chrome-devtools MCP などからつなげる。
 
 データは `~/Library/Application Support/Hane Electron/`（dev などは `instances/<名前>/` の下）。
 
@@ -69,7 +74,7 @@ bin/hanectl quit              # ビルドし直したら quit してから触る
   - `index.ts`（入口。プロファイルを読み、セッションに広告ブロック・キー操作・ダウンロードを当て、終えたときの窓を戻す）、`profiles.ts`（プロファイル一つに窓は一枚。置き場は `profiles/<id>/`、初めて開くときに Swift 版から引き継ぐ）。
   - `window.ts`（窓一枚。画面が知らせた帯の高さ（`chromeHeight`）の下に、選んでいるタブのページを置く。ページを出している間は画面を帯の高さまで縮め（窓いっぱいの透けた画面は GPU のメモリを食う）、一覧などページに重なるものを出す間とまっさらなタブの間だけ、`overlay` で画面を窓いっぱいにして手前に出す。眠らせる・閉じたタブを戻す・右クリックのメニューもここ）、`page.ts`（`WebContentsView` 一つ。大きさを指定した window.open は opener つきの小窓で開く）。
   - `menu.ts`、`downloads.ts`（アプリ全体で一つ）、`adblock/`（`@ghostery/adblocker-electron` を main.cjs と preload-adblock.cjs へバンドルし、`onBeforeRequest`・`onHeadersReceived`・IPC を直接結ぶ。`MutationObserver` は無効）、`keynav/`、`swipe.ts`（払って戻る・進むの頼みを受けて移る。Electron は Chrome の払って戻るを持たず、窓の `swipe` の出来事は三本指の設定でしか来ないため、ページの中で決める）、`password/`（op CLI）、`history/`（履歴の読み書き。プロファイルごと）、`settings.ts`（設定の窓。アプリ全体で一枚。画面は `src/settings` の素の DOM で、受け渡しは `src/shared/settings.ts`）。1Password で教わった入れる場所は `password/places.ts`（アプリ全体で一つ、Swift 版の login-fields.json を引き継ぐ）と `src/shared/loginFields.ts`。
-  - `control.ts` と `control/`（hanectl の命令。ページの読み書きは `control/pageCommands.ts`、仕様の文面は `control/help.ts`）。
+  - `control.ts` と `control/`（hanectl の命令。仕様の文面は `control/help.ts`）。ページと窓まわりの画面は CDP（`webContents.debugger`）で読み書きする。`cdp.ts`（付け外し。使う者がいる間だけ付け、別のサイトの iframe には自動で session を張る）、`snapshot.ts`（アクセシビリティツリーから番号つきの一覧を組む純粋な部分）、`dom.ts`（ツリーの読み込み、番号から要素、位置の測り方）、`pageCommands.ts`（命令）、`input.ts`（マウスとキーは CDP の Input。`sendInputEvent` は別のプロセスの iframe に届かず、`webContents.insertText` はその iframe を落とした）、`network.ts` と `requests.ts`（通信の記録）、`emulate.ts`、`stats.ts`。
 - `src/preload` — `ui.ts`（画面に `window.hane` だけを渡す）、`settings.ts`（設定の窓に `window.haneSettings` だけを渡す）、`keynav.ts`、`swipe.ts`（横向きの wheel を拾い、端に矢印を出す。ページの listener の後で決めるため一拍おく）、`adblock/`（ページのセッションの preload。isolated world）、`passkey.ts`（パスキーの頼みをすぐ断る。Electron は答えずに待たせ続けるため。いちばん上のフレームだけ）。
 - `src/ui` — 窓まわりの画面（Solid 2.0）。`TabBar.tsx`（ブックマーク・組の切り替え・組の固定・タブ。ドラッグで行き来）、`AddressBar.tsx`、`GroupSwitcher.tsx`（バーに並べた組の名前と、組の一覧）、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`、`FindBar.tsx`（ページ内検索の帯。⌘F）。ページに重なるもの（ui-sdk の一覧も）は `useOverlay` を使う（いくつ重なっているかを数え、本体へは出し始めと全部消えたときだけ知らせる）。
 - `src/hanectl` — 命令を送るだけの CLI。
