@@ -761,7 +761,9 @@ export class HaneWindow {
         const info = page.info();
         this.hooks.history.setTitle(info.url, info.title);
         this.learnFavicon(id);
-        this.changed();
+        // 読み込みの始まり・終わりや題名の変化は控えの中身をほとんど変えないので、書き出しは移動のときだけ予約する。
+        this.viewingChanged();
+        this.emit();
       },
       onOpen: (url, disposition) => this.newTab(url, { after: id, select: disposition !== 'background-tab', source: 'link' }),
       onContextMenu: (params) => this.pageMenu(id, page, params),
@@ -769,7 +771,9 @@ export class HaneWindow {
     this.contents.set(id, { kind: 'live', page });
     // 眠りから起こす復元の移動は、訪問として数えない。
     let skipVisit = content?.kind === 'asleep';
+    page.webContents.on('did-navigate-in-page', () => this.scheduleSave());
     page.webContents.on('did-navigate', (_e, url) => {
+      this.scheduleSave();
       if (skipVisit) {
         skipVisit = false;
         return;
@@ -923,7 +927,12 @@ export class HaneWindow {
   private changed(): void {
     this.viewingChanged();
     this.emit();
-    clearTimeout(this.saveTimer);
+    this.scheduleSave();
+  }
+
+  /** 待っている間に変化が続いても先へ延ばさない。延ばすと、変わり続けるページがあるあいだ一度も書かれない。 */
+  private scheduleSave(): void {
+    if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => this.saveNow(), 1000);
   }
 
