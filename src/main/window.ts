@@ -915,7 +915,8 @@ export class HaneWindow {
         pageBytes(
           processIds(wc)
             .filter((pid) => !activePids.has(pid))
-            .map((pid) => memoryOf(pid) ?? 0),
+            .map(memoryOf)
+            .filter((bytes) => bytes !== undefined),
         );
       const saved = shouldSleep(now - shown, memory, sleepDelays) && !wc.isLoading() && !wc.isCurrentlyAudible() && !wc.isBeingCaptured() ? this.savedTab(id) : undefined;
       if (!saved) {
@@ -925,6 +926,8 @@ export class HaneWindow {
       this.contents.set(id, { kind: 'asleep', ...saved });
       this.lastShown.delete(id);
       content.page.destroy();
+      // ブックマークから移っていた印などは生きているページから出しているので、眠らせたら画面も描き直す。
+      this.emit();
     }
     return next;
   }
