@@ -4,7 +4,7 @@
 # 普段使いの Hane Electron が終わるのを待って ~/Applications のものを入れ替える。
 #   --force  版が同じでも作り直して入れ替える（仕組みの確かめ用）
 set -eu
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # 手元の作業ツリーには作りかけの変更があるので、それを普段使いに入れないよう、main の写しで組む。
 WORKTREE="$HOME/Library/Caches/hane-electron-update"
 APP="$HOME/Applications/Hane Electron.app"
@@ -31,15 +31,15 @@ installed="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' \
     "$APP/Contents/Frameworks/Electron Framework.framework/Resources/Info.plist" 2>/dev/null || echo なし)"
 # リポジトリが固めている版も見る。入れ替えだけ済んで main へのコミットを見送ったまま止まると、
 # 手で bundle.sh --install したときに古い版へ戻ってしまう。
-locked="$(node -p "require('$REPO/electron/package-lock.json').packages['node_modules/electron'].version")"
+locked="$(node -p "require('$REPO/package-lock.json').packages['node_modules/electron'].version")"
 if [ "$FORCE" = 0 ]; then
     [ "$latest" = "$installed" ] && [ "$latest" = "$locked" ] && exit 0
     [ "$latest" = "$(cat "$FAILED" 2>/dev/null)" ] && exit 0
 fi
 log "入っている版 ${installed}、main の版 ${locked}、最新 $latest"
 
-if git -C "$REPO" diff --quiet HEAD -- electron/package.json electron/package-lock.json; then :; else
-    fail "手元で electron/package.json か package-lock.json を変えている最中なので見送った"
+if git -C "$REPO" diff --quiet HEAD -- package.json package-lock.json; then :; else
+    fail "手元で package.json か package-lock.json を変えている最中なので見送った"
 fi
 base="$(git -C "$REPO" rev-parse main)"
 
@@ -47,7 +47,7 @@ if [ ! -d "$WORKTREE" ]; then
     git -C "$REPO" worktree add --detach "$WORKTREE" "$base" >/dev/null || fail "作業ツリーを作れなかった"
 fi
 git -C "$WORKTREE" checkout --quiet --force --detach "$base" || fail "作業ツリーを main にそろえられなかった"
-cd "$WORKTREE/electron"
+cd "$WORKTREE"
 
 $NPM ci --no-audit --no-fund >/dev/null || fail "npm ci が通らなかった"
 $NPM install --save-dev --no-audit --no-fund "electron@$latest" >/dev/null || fail "electron@$latest を入れられなかった"
@@ -62,13 +62,13 @@ log "electron@$latest で型・テスト・通し確認が通った"
 
 # main がこの間に依存を変えていたら、そちらを潰さないようにコミットは次の回へ回す。
 if ! git diff --quiet -- package.json package-lock.json; then
-    if git -C "$REPO" diff --quiet "$base" HEAD -- electron/package.json electron/package-lock.json \
-        && git -C "$REPO" diff --quiet HEAD -- electron/package.json electron/package-lock.json \
+    if git -C "$REPO" diff --quiet "$base" HEAD -- package.json package-lock.json \
+        && git -C "$REPO" diff --quiet HEAD -- package.json package-lock.json \
         && [ "$(git -C "$REPO" branch --show-current)" = main ]; then
-        cp package.json package-lock.json "$REPO/electron/"
+        cp package.json package-lock.json "$REPO/"
         git -C "$REPO" commit --quiet -m "Electron を $latest に上げる（update-electron.sh）" \
-            -- electron/package.json electron/package-lock.json || fail "main にコミットできなかった"
-        (cd "$REPO/electron" && $NPM install --no-audit --no-fund >/dev/null && node node_modules/electron/install.js) \
+            -- package.json package-lock.json || fail "main にコミットできなかった"
+        (cd "$REPO" && $NPM install --no-audit --no-fund >/dev/null && node node_modules/electron/install.js) \
             || log "手元の node_modules をそろえられなかった（npm install を手で回す）"
         log "main にコミットした"
     else

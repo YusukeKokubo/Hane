@@ -1,41 +1,29 @@
 #!/bin/sh
-# 決まった手順で負荷をかけ、メモリ・CPU・起床回数を測る。変更の前後で走らせて見比べる。
+# 決まった手順で負荷をかけて、メモリ・CPU・起床回数を六つの段階で測り、前回の要約と並べる。
 #
-# 手順は「起動して何もしない」「ページを開き終えて何もしない」「同じタブでページを5回移る」
-# 「タブを閉じて何もしない」「タブを BENCH_TABS 枚（既定 10）足して何もしない」「それを閉じて何もしない」の六つ。
-# 後ろの二つで、タブ1枚あたりに増えるメモリと、閉じたあとに戻りきらない分（漏れの目安）を出す。
-# 足すタブはどれも、別のサイトへ一度移る。WebKit は別のサイトへ移るとプロセスを乗り換え、戻るときのために
-# 前のページをプロセスごと残すので、普段の使い方に近い重さになる（同じサイトの中だけだと少なく出る）。
-# 別のサイトは、手元で立てた HTTP サーバーを localhost と 127.0.0.1 の二つの名前で引いて作る。
-# 何もしない段階は BENCH_SETTLE 秒（既定 15）待ってから BENCH_SECONDS 秒（既定 10）の平均を取る。ページを移る段階は、移っている間の CPU が操作の重さの目安になる。
-# 読み込みの直後は WebKit がしばらく動いていて起床回数が跳ねるので、落ち着くのを待つ。
-# 何もしていないはずの時間に CPU や起床回数が増えていたら、常駐する処理が紛れ込んでいる。
+# アプリの外から測る（scripts/procstat.swift）。アプリとその子孫（Helper）を一家として数える。
 #
-# 使い方: scripts/bench.sh [--no-build] [--runs N] [URL…]
-#   一度の計測でも数割ぶれるので、差が小さいときは --runs 3 などで起動からやり直して何度か測る。
-#   要約には真ん中の値と、括弧の中に最小〜最大が出る。
-#   URL を省くと Tests/Fixtures のページを使う（ネットワークに出ない）。URL を渡したときは、
-#   タブを足す段階で一つ目を開いてから二つ目へ移る。
-#   実体は HANE_INSTANCE（既定 bench）で分けるので、普段使いにも verify.sh の dev にも触れない。
-#   結果は build/bench/<日時>/ に段階ごとの JSON と要約を残し、前回の要約と並べて出す。
+# 使い方: scripts/bench.sh [--no-build] [--runs N] [URL1 URL2 [URL3 URL4]]
+#   URL1 と URL2 は開く二つで、同じタブで交互に5回移る。URL3 から URL4 へ移るタブを10枚足す（省くと URL1→URL2）。
+#   URL を省くと e2e/fixtures を手元の HTTP サーバーで引く（ネットワークに出ない）。
+#   実体 bench で動かすので、普段使いには触れない。--runs の既定は 3。
+#   結果は build/bench/<日時>/run*/ に段階ごとの JSON と、summary.txt に要約を残す。
 set -eu
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
-case "${HANE_INSTANCE:-}" in
-    ""|default) export HANE_INSTANCE=bench ;;
-    *) export HANE_INSTANCE ;;
-esac
-SECONDS_PER_PHASE="${BENCH_SECONDS:-10}"
+export HANE_INSTANCE=bench
 SETTLE="${BENCH_SETTLE:-15}"
-NAVIGATE_SECONDS="${BENCH_NAVIGATE:-6}"
-MANY_TABS="${BENCH_TABS:-10}"
-CTL="$ROOT/build/hanectl"
-# 前面で測る。裏のアプリは macOS に間引かれることがあり、前の結果と比べられなくなるため。
-export HANE_LAUNCH=front
+SECS="${BENCH_SECONDS:-10}"
+NAV="${BENCH_NAVIGATE:-20}"
+TABS="${BENCH_TABS:-10}"
+CTL="$ROOT/bin/hanectl"
+APP="$ROOT/build/Hane Electron-darwin-arm64/Hane Electron.app"
+BIN="$APP/Contents/MacOS/Hane Electron"
+PROCSTAT="$ROOT/build/procstat"
 
 BUILD=1
-RUNS=1
+RUNS=3
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --no-build) BUILD=0; shift ;;
@@ -43,113 +31,104 @@ while [ "$#" -gt 0 ]; do
         *) break ;;
     esac
 done
-DEFAULT_PAGES=0
-if [ "$#" -eq 0 ]; then
-    DEFAULT_PAGES=1
-    set -- "file://$ROOT/Tests/Fixtures/smoke.html" \
-           "file://$ROOT/Tests/Fixtures/second.html" \
-           "file://$ROOT/Tests/Fixtures/ads.html"
-fi
 
+SERVER_PID=""
+if [ "$#" -eq 0 ]; then
+    port="$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    python3 -I -m http.server "$port" --bind 127.0.0.1 --directory "$ROOT/e2e/fixtures" >/dev/null 2>&1 &
+    SERVER_PID=$!
+    set -- "http://localhost:$port/smoke.html" "http://localhost:$port/second.html" \
+           "http://localhost:$port/smoke.html" "http://127.0.0.1:$port/second.html"
+fi
 FIRST="$1"
 SECOND="${2:-$1}"
-# タブを足す段階で、開くページと、そこから移るページ。
-MANY_FROM="$FIRST"
-MANY_TO="$SECOND"
-SERVER_PID=""
-if [ "$DEFAULT_PAGES" = 1 ]; then
-    port="$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-    python3 -I -m http.server "$port" --bind 127.0.0.1 --directory "$ROOT/Tests/Fixtures" >/dev/null 2>&1 &
-    SERVER_PID=$!
-    MANY_FROM="http://localhost:$port/smoke.html"
-    MANY_TO="http://127.0.0.1:$port/second.html"
+MANY_FROM="${3:-$FIRST}"
+MANY_TO="${4:-$SECOND}"
+
+RUNNING=0
+trap '[ "$RUNNING" = 0 ] || "$CTL" quit >/dev/null 2>&1 || true; [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+[ "$BUILD" = 0 ] || scripts/bundle.sh | tail -1
+mkdir -p build
+if [ ! -x "$PROCSTAT" ] || [ scripts/procstat.swift -nt "$PROCSTAT" ]; then
+    swiftc -O scripts/procstat.swift -o "$PROCSTAT"
 fi
 
-if [ "$BUILD" = 1 ]; then
-    scripts/bundle.sh | tail -1
-fi
+start_app() {
+    RUNNING=1
+    open -n --env HANE_INSTANCE=bench "$APP"
+    PID=""
+    i=0
+    while [ -z "$PID" ] && [ "$i" -lt 60 ]; do
+        sleep 0.5; PID="$(pgrep -f "^$BIN" | head -1 || true)"; i=$((i + 1))
+    done
+    [ -n "$PID" ] || { echo "pid が分からない" >&2; exit 1; }
+    # ソケットを開くまで待つ。開く前に hanectl を呼ぶと、node_modules の Electron で別に起こしてしまう。
+    i=0
+    while ! lsof -a -p "$PID" -U 2>/dev/null | grep -q "instances/bench/control.sock" && [ "$i" -lt 60 ]; do
+        sleep 0.5; i=$((i + 1))
+    done
+    "$CTL" adblock >/dev/null
+}
+
+measure() { "$PROCSTAT" "$PID" "$SECS" > "$1"; }
+tab_count() { "$CTL" tabs | grep -cE '^[ *]*[0-9]+\. '; }
+close_to_one() {
+    while [ "$(tab_count)" -gt 1 ]; do "$CTL" close >/dev/null; done
+}
 
 PREVIOUS="$(ls -d build/bench/*/ 2>/dev/null | tail -1 || true)"
 OUT="build/bench/$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$OUT"
-trap '"$CTL" quit >/dev/null 2>&1 || true; [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true' EXIT
-
-# measure <回> <段階の名前>
-measure() {
-    "$CTL" stats --seconds "$SECONDS_PER_PHASE" --json > "$OUT/run$1/$2.json"
-}
-
-echo "== 計測（実体: ${HANE_INSTANCE}、${RUNS} 回、${SETTLE} 秒待って ${SECONDS_PER_PHASE} 秒ずつ）"
+echo "== 計測（${RUNS} 回、${SETTLE} 秒待って ${SECS} 秒ずつ）"
 run=1
 while [ "$run" -le "$RUNS" ]; do
-    mkdir -p "$OUT/run$run"
-    "$CTL" quit >/dev/null 2>&1 && sleep 1 || true
-    # 最初の命令で build/ のアプリが立ち上がる。フィルタリストの準備（初回はコンパイル）も待つ。
-    "$CTL" adblock >/dev/null
-    sleep "$SETTLE"
-    measure "$run" 1-launched
+    d="$OUT/run$run"
+    mkdir -p "$d"
+    start_app
+    sleep "$SETTLE"; measure "$d/1-launched.json"
 
-    first=1
-    for url in "$@"; do
-        if [ "$first" = 1 ]; then
-            "$CTL" open "$url" >/dev/null
-            first=0
-        else
-            "$CTL" new "$url" >/dev/null
-        fi
-    done
-    sleep "$SETTLE"
-    measure "$run" 2-loaded
+    "$CTL" open "$FIRST" >/dev/null
+    "$CTL" new "$SECOND" >/dev/null
+    sleep "$SETTLE"; measure "$d/2-loaded.json"
 
-    # 選んでいるタブで、最初の二つのページを交互に5回開く。測る期間は移り終えるまでより長くとり、
-    # 足りなければ知らせる（遅いページでは移り終える前に測り終えてしまうため）。
-    "$CTL" stats --seconds "$NAVIGATE_SECONDS" --json > "$OUT/run$run/3-navigate.json" &
+    "$PROCSTAT" "$PID" "$NAV" > "$d/3-navigate.json" &
     stats_pid=$!
     started=$(date +%s)
     for target in "$FIRST" "$SECOND" "$FIRST" "$SECOND" "$FIRST"; do
         "$CTL" open "$target" >/dev/null
     done
-    if [ $(( $(date +%s) - started )) -ge "$NAVIGATE_SECONDS" ]; then
-        echo "  注意: ページを移り終えるのに ${NAVIGATE_SECONDS} 秒以上かかった。BENCH_NAVIGATE を延ばすこと" >&2
-    fi
+    took=$(( $(date +%s) - started ))
+    echo "$took" > "$d/navigate-seconds"
+    [ "$took" -lt "$NAV" ] || echo "  注意: 移り終えるのに ${NAV} 秒以上かかった。BENCH_NAVIGATE を延ばすこと" >&2
     wait "$stats_pid"
     sleep "$SETTLE"
 
-    # 最初のタブだけ残して閉じる。閉じたタブのページとプロセスが手放されるかを見る。
-    while [ "$("$CTL" tabs | wc -l)" -gt 1 ]; do
-        "$CTL" close >/dev/null
-    done
-    sleep "$SETTLE"
-    measure "$run" 4-closed
+    close_to_one
+    sleep "$SETTLE"; measure "$d/4-closed.json"
 
-    # タブを足して、1枚あたりの重さを見る。どのタブも別のサイトへ一度移る。
     added=0
-    while [ "$added" -lt "$MANY_TABS" ]; do
+    while [ "$added" -lt "$TABS" ]; do
         "$CTL" new "$MANY_FROM" >/dev/null
         "$CTL" open "$MANY_TO" >/dev/null
         added=$((added + 1))
     done
-    sleep "$SETTLE"
-    measure "$run" 5-many-tabs
+    sleep "$SETTLE"; measure "$d/5-many-tabs.json"
 
-    # また最初のタブだけにする。4-closed より増えたまま戻らない分が、閉じたタブの残りかす。
-    while [ "$("$CTL" tabs | wc -l)" -gt 1 ]; do
-        "$CTL" close >/dev/null
-    done
-    sleep "$SETTLE"
-    measure "$run" 6-closed-again
+    close_to_one
+    sleep "$SETTLE"; measure "$d/6-closed-again.json"
+    "$CTL" quit >/dev/null 2>&1 || true
+    RUNNING=0
+    sleep 3
     echo "  $run 回目 済"
     run=$((run + 1))
 done
 
-# 段階ごとに、回をまたいだ真ん中の値を一行にまとめる。
-python3 -I - "$OUT" "$MANY_TABS" > "$OUT/summary.txt" <<'PY'
-import glob, json, os, statistics, sys
+python3 -I - "$OUT" "$TABS" "${PREVIOUS:--}" > "$OUT/summary.txt" <<'PY'
+import glob, json, os, re, statistics, sys
 
 out = sys.argv[1]
-many_tabs = int(sys.argv[2])
-runs = sorted(glob.glob(os.path.join(out, "run*")))
-phases = sorted(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(runs[0], "*.json")))
+tabs = int(sys.argv[2])
+previous = sys.argv[3]
 
 
 def cell(values, digits=1):
@@ -159,33 +138,63 @@ def cell(values, digits=1):
     return f"{middle:.{digits}f} ({min(values):.{digits}f}-{max(values):.{digits}f})"
 
 
-print(f"{'phase':<15} {'processes':>9} {'memory MB':>20} {'app MB':>20} {'cpu %':>16} {'app cpu %':>16} {'wakeups/s':>20}")
-for phase in phases:
-    reports = [json.load(open(os.path.join(run, phase + ".json")))["report"] for run in runs]
-    app = [next(p for p in r["processes"] if p["name"] == "Hane (app)") for r in reports]
-    print(f"{phase:<15} {cell([len(r['processes']) for r in reports], 0):>9}"
-          f" {cell([r['total']['memoryBytes'] / 1048576 for r in reports]):>20}"
-          f" {cell([a['memoryBytes'] / 1048576 for a in app]):>20}"
-          f" {cell([r['total']['cpuPercent'] for r in reports], 2):>16}"
-          f" {cell([a['cpuPercent'] for a in app], 2):>16}"
-          f" {cell([r['total']['wakeupsPerSecond'] for r in reports]):>20}")
+def role(process):
+    found = re.search(r"--type=(\S+)", process["args"])
+    if not found:
+        return "app"
+    if found.group(1) == "utility":
+        sub = re.search(r"--utility-sub-type=(\S+)", process["args"])
+        return "utility:" + (sub.group(1).split(".")[-2] if sub else "?")
+    return found.group(1)
 
 
-def memory(run, phase):
-    return json.load(open(os.path.join(run, phase + ".json")))["report"]["total"]["memoryBytes"] / 1048576
+def load(run, phase):
+    return json.load(open(os.path.join(run, phase + ".json")))
 
 
-if {"4-closed", "5-many-tabs", "6-closed-again"} <= set(phases) and many_tabs > 0:
-    per_tab = [(memory(run, "5-many-tabs") - memory(run, "4-closed")) / many_tabs for run in runs]
-    left = [memory(run, "6-closed-again") - memory(run, "4-closed") for run in runs]
-    print(f"タブ1枚あたり: {cell(per_tab)} MB（5-many-tabs と 4-closed の差を {many_tabs} 枚で割る）")
-    print(f"閉じても戻らない分: {cell(left)} MB（6-closed-again − 4-closed。増え続けるなら閉じたタブが残っている）")
-print(f"回数: {len(runs)}、実行ファイル: {reports[0]['executable']}")
+def mb(value):
+    return value / 1048576
+
+
+def section(where, label):
+    runs = sorted(glob.glob(os.path.join(where, "run*")))
+    if not runs:
+        return
+    phases = sorted(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(runs[0], "*.json")))
+    print(f"### {label}（{len(runs)} 回）")
+    print(f"{'phase':<15} {'procs':>9} {'memory MB':>20} {'app MB':>18} {'cpu %':>18} {'wakeups/s':>20}")
+    for phase in phases:
+        reports = [load(run, phase) for run in runs]
+        app = [mb(sum(p["memoryBytes"] for p in r["processes"] if role(p) == "app")) for r in reports]
+        print(f"{phase:<15} {cell([len(r['processes']) for r in reports], 0):>9}"
+              f" {cell([mb(r['total']['memoryBytes']) for r in reports]):>20}"
+              f" {cell(app):>18}"
+              f" {cell([r['total']['cpuPercent'] for r in reports], 2):>18}"
+              f" {cell([r['total']['wakeupsPerSecond'] for r in reports]):>20}")
+    total = lambda run, phase: mb(load(run, phase)["total"]["memoryBytes"])
+    print(f"タブ1枚あたり: {cell([(total(r, '5-many-tabs') - total(r, '4-closed')) / tabs for r in runs])} MB")
+    print(f"閉じても戻らない分: {cell([total(r, '6-closed-again') - total(r, '4-closed') for r in runs])} MB")
+    print(f"5回移るのにかかった秒: {cell([float(open(os.path.join(r, 'navigate-seconds')).read()) for r in runs], 0)}")
+    for phase in ["1-launched", "2-loaded", "5-many-tabs"]:
+        roles = {}
+        for run in runs:
+            per_run = {}
+            for p in load(run, phase)["processes"]:
+                c = per_run.setdefault(role(p), [0, 0.0])
+                c[0] += 1
+                c[1] += mb(p["memoryBytes"])
+            for name, c in per_run.items():
+                roles.setdefault(name, []).append(c)
+        parts = sorted(((statistics.median(v[1] for v in cs), statistics.median(v[0] for v in cs), name)
+                        for name, cs in roles.items()), reverse=True)
+        print(f"  {phase} の内訳: " + ", ".join(f"{name}×{count:.0f} {memory:.0f}MB" for memory, count, name in parts))
+    print()
+
+
+section(out, "今回")
+if previous != "-":
+    section(previous, "前回 " + os.path.basename(os.path.normpath(previous)))
 PY
 
 cat "$OUT/summary.txt"
-if [ -n "$PREVIOUS" ] && [ -f "$PREVIOUS/summary.txt" ]; then
-    echo "== 前回（${PREVIOUS}）"
-    cat "$PREVIOUS/summary.txt"
-fi
 echo "回ごとの内訳: $OUT/run*/*.json"

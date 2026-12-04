@@ -2,7 +2,7 @@
   "name": "hane",
   "version": "0.1.0",
   "private": true,
-  "description": "個人用の軽量Webブラウザ（Electron 版）",
+  "description": "個人用の軽量Webブラウザ",
   "main": "dist/main.cjs",
   "type": "module",
   "scripts": {
