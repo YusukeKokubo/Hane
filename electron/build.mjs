@@ -39,6 +39,7 @@ await Promise.all([
   build({ ...common, entryPoints: ['src/preload/ui.ts'], outfile: 'dist/preload-ui.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/keynav.ts'], outfile: 'dist/preload-keynav.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/passkey.ts'], outfile: 'dist/preload-passkey.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({ ...common, entryPoints: ['src/preload/swipe.ts'], outfile: 'dist/preload-swipe.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/settings.ts'], outfile: 'dist/preload-settings.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/settings/index.ts'], outfile: 'dist/settings.js', platform: 'browser', format: 'iife' }),
   build({ ...common, entryPoints: ['src/hanectl/index.ts'], outfile: 'dist/hanectl.cjs', platform: 'node', format: 'cjs' }),

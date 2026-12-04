@@ -18,7 +18,7 @@ export interface PageCommandContext {
 
 const names = new Set([
   'snapshot', 'text', 'eval', 'click', 'dblclick', 'fill', 'type', 'press', 'scroll', 'wait',
-  'page-click', 'page-hover', 'page-key', 'page-type', 'logs', 'requests',
+  'page-click', 'page-hover', 'page-wheel', 'page-key', 'page-type', 'logs', 'requests',
   'ui-snapshot', 'ui-click', 'ui-fill',
 ]);
 
@@ -82,6 +82,16 @@ async function execute(context: PageCommandContext, name: string, args: string[]
       const { point, description } = await locate(page.webContents, args[0]);
       await input.hover(page.webContents, point.x, point.y);
       return `hovering ${description} at ${Math.round(point.x)},${Math.round(point.y)}`;
+    }
+    case 'page-wheel': {
+      const count = integer(takeOption(args, '--count') ?? '10', '--count');
+      const at = takeOption(args, '--at') ?? '100,100';
+      const [dx, dy] = args.map(Number);
+      if (args.length !== 2 || Number.isNaN(dx) || Number.isNaN(dy)) throw new ControlError('横と縦の量を数で並べること。例: page-wheel -20 0');
+      requireShown(w, page, number);
+      const { point, description } = await locate(page.webContents, at);
+      await input.wheel(page.webContents, point.x, point.y, dx!, dy!, count);
+      return `wheeled ${dx},${dy} x${count} on ${description}\n${surface.line()}`;
     }
     case 'page-key': {
       if (args.length === 0) throw new ControlError('キーがない。例: page-key j、page-key g g、page-key shift+g');

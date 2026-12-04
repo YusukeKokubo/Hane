@@ -33,6 +33,10 @@ export const pageHelp = `
                          iframe の中の要素は iframe の位置を足して押す。押した位置で事象を受ける要素を返す
                          --with opt や --with cmd+shift で修飾キーを押しながら
   page-hover <番号|x,y>  ポインタをそこへ動かす
+  page-wheel <横> <縦> [--count N] [--at <番号|x,y>]
+                         トラックパッドの wheel を 16ms おきに N 回（既定 10）送る。量は WheelEvent の
+                         deltaX・deltaY の向き（負の横は右へ払う＝戻る）。--at の既定は 100,100。
+                         横に払って戻る・進むの確かめに使う（慣性の分は送らない）
   page-key <キー> [キー…]  キーを押して離す。並べると順に送る。a〜z、A〜Z、0〜9、記号、return、escape、
                          tab、space、up、down、left、right、home、end、pageup、pagedown、delete など。
                          修飾は cmd+ ctrl+ opt+ shift+。例: page-key j、page-key g g、page-key shift+return
