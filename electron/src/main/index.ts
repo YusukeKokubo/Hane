@@ -15,6 +15,12 @@ import { Swipe } from './swipe.ts';
 import { HaneWindow } from './window.ts';
 
 useInstanceDataDir();
+// 窓を見せずに動かす実体の窓は、ほかの窓の下に丸ごと隠れることがある。macOS がそれを知らせると Chromium は
+// ページを隠れたものと扱い、本物の入力も撮影も効かなくなるので、隠れたかどうかを見るのをやめさせる。
+if (headless) {
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  app.commandLine.appendSwitch('disable-features', 'MacWebContentsOcclusion');
+}
 // 外の道具（chrome-devtools MCP や Playwright）を開発用の実体へつなぐ口。手元のどのプロセスからもつなげるので、普段使いでは開けない。
 const debugPort = process.env.HANE_CDP_PORT;
 if (debugPort && instance !== 'default') app.commandLine.appendSwitch('remote-debugging-port', debugPort);

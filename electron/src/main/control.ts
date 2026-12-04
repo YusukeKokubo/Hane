@@ -274,13 +274,13 @@ async function windowScreenshot(w: HaneWindow): Promise<Buffer> {
   const [width, height] = w.window.getContentSize().map((n) => Math.round(n * scale)) as [number, number];
   const canvas = Buffer.alloc(width * height * 4, 0xff);
   const drawUi = async () => {
-    const ui = await w.ui.webContents.capturePage();
+    const ui = await capture(w.ui.webContents);
     blit(canvas, width, height, ui.toBitmap({ scaleFactor: scale }), ui.getSize(scale).width, 0, 0);
   };
   const drawPage = async () => {
     const page = w.selectedPage();
     if (!page) return;
-    const shot = await page.webContents.capturePage();
+    const shot = await capture(page.webContents);
     const rect = w.pageRect;
     blit(canvas, width, height, shot.toBitmap({ scaleFactor: scale }), shot.getSize(scale).width, Math.round(rect.x * scale), Math.round(rect.y * scale));
   };
@@ -293,6 +293,20 @@ async function windowScreenshot(w: HaneWindow): Promise<Buffer> {
     await drawPage();
   }
   return nativeImage.createFromBitmap(canvas, { width, height, scaleFactor: scale }).toPNG();
+}
+
+/**
+ * 中身を撮る。選んだばかりや起こしたばかりのページは、最初の絵が出るまで撮れずに失敗するので、少し待って撮り直す。
+ */
+async function capture(wc: WebContents): Promise<Electron.NativeImage> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await wc.capturePage();
+    } catch (error) {
+      if (attempt >= 20) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
 }
 
 function blit(dst: Buffer, dstWidth: number, dstHeight: number, src: Buffer, srcWidth: number, x: number, y: number): void {

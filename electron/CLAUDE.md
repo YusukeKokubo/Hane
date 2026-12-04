@@ -19,12 +19,15 @@ npm run build       # esbuild で dist/ にまとめる（1秒かからない）
 SOLID_DEV=1 npm run build  # 画面に Solid の開発版を使う。読み書きの置き場の誤りを画面の console に出す
 npm run typecheck   # tsc で型を見る（build は型を見ない）
 npm test            # node:test で src/shared の純粋な部分を見る
+npm run e2e         # 窓を見せない使い捨ての実体（e2e）を hanectl で通しで動かす（16 秒ほど）。本体のつなぎを見る
 scripts/bundle.sh [--install] [--run]  # build/ に Hane Electron.app を作る。--install で ~/Applications に置く
 scripts/update-agent.sh install|uninstall  # Electron を latest に追従させるジョブを launchd に載せる・外す（1 時間おき）
 scripts/update-electron.sh [--force]       # そのジョブの中身。記録は ~/Library/Logs/hane-electron-update.log
 ```
 
-Electron（Chromium）はセキュリティのため常に npm の latest（メジャー版も）へ追従させる。`update-electron.sh` は main の写しの作業ツリー（`~/Library/Caches/hane-electron-update`）で上げて、型・テスト・起動を確かめ、`electron/package.json` と lock だけを main にコミットし、普段使いの実体が終わるのを待って `~/Applications` のものを入れ替える。手元の作りかけの変更は普段使いに入らない。通らなかった版は `~/Library/Caches/hane-electron-update.failed` に覚えて知らせを一度にとどめるので、直したらそのファイルを消すか `--force` で回す。
+Electron（Chromium）はセキュリティのため常に npm の latest（メジャー版も）へ追従させる。`update-electron.sh` は main の写しの作業ツリー（`~/Library/Caches/hane-electron-update`）で上げて、型・テスト・通し確認（`npm run e2e`）を確かめ、`electron/package.json` と lock だけを main にコミットし、普段使いの実体が終わるのを待って `~/Applications` のものを入れ替える。手元の作りかけの変更は普段使いに入らない。通らなかった版は `~/Library/Caches/hane-electron-update.failed` に覚えて知らせを一度にとどめるので、直したらそのファイルを消すか `--force` で回す。
+
+確かめは変更の大きさに合わせる。`src/shared` だけの変更なら `npm run typecheck` と `npm test`。本体（`src/main`）や preload、hanectl の命令を変えたら `npm run e2e` も回す（起動と終了、タブの復元、入力、iframe、権限、広告ブロック、通信の記録を一通り触る。`e2e/app.test.ts`）。本体に振る舞いを足したら、e2e にも一本足す。e2e は dev の実体にも普段使いにも触れないので、ほかの作業と並べて回せる（同時に二つ回すときは `HANE_E2E_INSTANCE` で名前を分ける）。ページは手元のサーバーが `127.0.0.1` と `localhost` で配るので、広告ブロックの見た目のルールは確かめられない（エンジンが、登録できるドメインのないホストにはサイトを問わないルールを当てない）。
 
 新しい作業ツリーでは、`npm install` のあとに `node node_modules/electron/install.js` も回す（npm の allowScripts で Electron 本体の取り込みが止まるため）。
 
@@ -52,7 +55,7 @@ bin/hanectl help
 bin/hanectl quit              # ビルドし直したら quit してから触る（ui の作った時刻で確かめる）
 ```
 
-入力（click・press・type など）と screenshot は窓に出ているタブにだけ効く（裏のタブでは CDP の入力が何も起こさず、撮影は返ってこない）。`HANE_CDP_PORT=9222` を付けて dev を起こすと remote debugging の口が開き、chrome-devtools MCP などからつなげる。`HANE_HEADLESS=1` を付けて起こすと窓を見せずに動かす（`ui` の二行目に出る）。窓を出さないままだと Chromium がページを隠れたものと扱い、`requestAnimationFrame` が止まり、時計が 1 秒に 1 回に絞られ、撮れもしなかったので、透明でマウスも素通しの窓を前に出さずに出している。
+入力（click・press・type など）と screenshot は窓に出ているタブにだけ効く（裏のタブでは CDP の入力が何も起こさず、撮影は返ってこない）。`HANE_CDP_PORT=9222` を付けて dev を起こすと remote debugging の口が開き、chrome-devtools MCP などからつなげる。`HANE_HEADLESS=1` を付けて起こすと窓を見せずに動かす（`ui` の二行目に出る）。窓を出さないままだと Chromium がページを隠れたものと扱い、`requestAnimationFrame` が止まり、時計が 1 秒に 1 回に絞られ、撮れもしなかったので、透明でマウスも素通しの窓を前に出さずに出している。その窓がほかの窓の下に丸ごと隠れても同じことが起きた（クリックもキーも届かず、撮影は `UnknownVizError`）ので、窓を見せないときは隠れたかどうかを Chromium に見させない（`disable-backgrounding-occluded-windows` と `MacWebContentsOcclusion` の無効化）。窓を見せて動かす dev の実体では切っていないので、窓が丸ごと隠れると入力が効かなくなる。hanectl で確かめるときは `HANE_HEADLESS=1` で起こす。
 
 データは `~/Library/Application Support/Hane Electron/`（dev などは `instances/<名前>/` の下）。
 

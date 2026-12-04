@@ -9,7 +9,8 @@
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
     "typecheck": "tsc --noEmit -p .",
-    "test": "node --test 'test/**/*.test.ts'"
+    "test": "node --test 'test/**/*.test.ts'",
+    "e2e": "node build.mjs && node --test e2e/app.test.ts"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.1",

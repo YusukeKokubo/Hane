@@ -56,19 +56,9 @@ node node_modules/electron/install.js || fail "Electron 本体を取ってこら
 
 npm run typecheck >/dev/null || fail "electron@$latest で型が通らなかった"
 npm test >/dev/null 2>&1 || fail "electron@$latest でテストが通らなかった"
-npm run build >/dev/null || fail "electron@$latest で build が通らなかった"
-
-# メジャー版が上がると API の振る舞いが変わることがあるので、使い捨ての実体で起こしてページを一つ開く。
-export HANE_INSTANCE=update-check
-bin/hanectl quit >/dev/null 2>&1 || true
-if bin/hanectl open "file://$PWD/test/fixtures/form.html" >/dev/null && bin/hanectl ui >/dev/null; then
-    bin/hanectl quit >/dev/null 2>&1 || true
-else
-    bin/hanectl quit >/dev/null 2>&1 || true
-    fail "electron@$latest で起こしてページを開けなかった"
-fi
-unset HANE_INSTANCE
-log "electron@$latest で型・テスト・起動が通った"
+# メジャー版が上がると API の振る舞いが変わることがあるので、使い捨ての実体を通しで動かして確かめる（build も中でする）。
+HANE_E2E_INSTANCE=update-check npm run e2e >/dev/null 2>&1 || fail "electron@$latest で通し確認（npm run e2e）が通らなかった"
+log "electron@$latest で型・テスト・通し確認が通った"
 
 # main がこの間に依存を変えていたら、そちらを潰さないようにコミットは次の回へ回す。
 if ! git diff --quiet -- package.json package-lock.json; then

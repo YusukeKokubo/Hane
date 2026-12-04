@@ -1,0 +1,211 @@
+// 通し確認。窓を見せない使い捨ての実体を hanectl で動かし、単体テストの届かない本体のつなぎを見る。
+// 普段使いの実体にも dev にも触れず、ネットワークにも出ない。回し方: npm run e2e
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { once } from 'node:events';
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { dataDir } from '../src/shared/paths.ts';
+
+const root = path.resolve(import.meta.dirname, '..');
+const instance = process.env.HANE_E2E_INSTANCE || 'e2e';
+assert.notEqual(instance, 'default', '普段使いの実体では回さない');
+const env = { ...process.env, HANE_INSTANCE: instance, HANE_HEADLESS: '1' };
+
+/** hanectl を一つ走らせて返事を返す。失敗は返事の文面ごと投げる。 */
+function hane(...args: string[]): string {
+  try {
+    return execFileSync('node', [path.join(root, 'dist', 'hanectl.cjs'), ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
+  } catch (error) {
+    const { stdout, stderr } = error as { stdout?: string; stderr?: string };
+    throw new Error(`hanectl ${args.join(' ')} が失敗: ${stderr || stdout || String(error)}`);
+  }
+}
+
+function fails(...args: string[]): string {
+  try {
+    hane(...args);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error(`hanectl ${args.join(' ')} は失敗するはずだった`);
+}
+
+const evaluate = (code: string, ...flags: string[]): unknown => JSON.parse(hane('eval', ...flags, code));
+/** snapshot の中から、その名前の要素の番号を引く。 */
+function numberOf(snapshot: string, name: string): string {
+  const line = snapshot.split('\n').find((l) => l.includes(`"${name}"`));
+  const number = line?.match(/\[(\d+)\]/)?.[1];
+  assert.ok(number, `snapshot に「${name}」がない:\n${snapshot}`);
+  return number;
+}
+
+let site = '';
+let server: Worker;
+
+before(async () => {
+  // hanectl を同期で待つ間も返事ができるよう、ページを配るサーバーは別のスレッドに立てる。
+  server = new Worker(new URL('./server.ts', import.meta.url));
+  const [port] = (await once(server, 'message')) as [number];
+  site = `http://127.0.0.1:${port}`;
+  // 前の回の実体と控えを片付けて、まっさらから始める。
+  hane('quit');
+  await new Promise((r) => setTimeout(r, 500));
+  fs.rmSync(dataDir(instance), { recursive: true, force: true });
+});
+
+after(() => {
+  try {
+    hane('quit');
+  } catch {}
+  void server.terminate();
+});
+
+test('起動して、窓を見せずに動いている', () => {
+  const ui = hane('ui');
+  assert.match(ui, new RegExp(`実体: ${instance}`));
+  assert.match(ui, /窓を見せずに動かしている/);
+});
+
+test('ページを開き、読んで、入れて、押せる', () => {
+  assert.match(hane('open', `${site}/form.html`), /フォーム/);
+  const snapshot = hane('snapshot');
+  hane('fill', numberOf(snapshot, '検索語'), 'はね');
+  hane('click', numberOf(snapshot, '送信'));
+  assert.equal(evaluate('document.getElementById("out").textContent'), 'sent:はね');
+  assert.match(hane('text'), /フォームの試し/);
+});
+
+test('本物のキーがページに届く', () => {
+  hane('click', numberOf(hane('snapshot'), 'あとで出す'));
+  hane('wait', '--selector', '#late');
+  hane('press', 'a');
+  assert.match(String(evaluate('document.getElementById("keys").textContent')), /\[a\|true\]/);
+});
+
+test('同じサイトの iframe の中も読んで押せる', () => {
+  const snapshot = hane('snapshot');
+  hane('click', numberOf(snapshot, '中のボタン'));
+  assert.match(hane('text', '--frame', '1'), /inner-clicked:/);
+});
+
+test('別のサイトの iframe の中も読んで押せる', () => {
+  hane('open', `${site}/cross.html`);
+  hane('wait', '--js', 'true', '--frame', '1');
+  const snapshot = hane('snapshot');
+  hane('click', numberOf(snapshot, '中のボタン'));
+  assert.match(hane('text', '--frame', '1'), /inner-clicked:/);
+});
+
+test('console と例外が logs に残る', () => {
+  hane('open', `${site}/form.html`);
+  hane('click', numberOf(hane('snapshot'), 'エラー'));
+  hane('wait', '--js', 'true');
+  const logs = hane('logs');
+  assert.match(logs, /起動した/);
+  assert.match(logs, /えらー/);
+  assert.match(logs, /ぼん/);
+});
+
+test('リンクで移り、戻って、進める', () => {
+  hane('open', `${site}/links.html`);
+  hane('click', numberOf(hane('snapshot'), '次へ'));
+  hane('wait', '--text', '二枚目のページ');
+  assert.match(hane('back'), /リンク/);
+  assert.match(hane('forward'), /二枚目/);
+});
+
+test('別のタブで開くリンクはタブを足す', () => {
+  hane('open', `${site}/links.html`);
+  const before = hane('tabs').split('\n').length;
+  hane('click', numberOf(hane('snapshot'), '別のタブで'));
+  hane('wait', '--text', '二枚目のページ');
+  const tabs = hane('tabs').split('\n');
+  assert.equal(tabs.length, before + 1);
+  assert.match(tabs.find((l) => l.startsWith('*')) ?? '', /二枚目/);
+});
+
+test('タブを足し、選び、閉じて、開き直せる', () => {
+  hane('new', `${site}/second.html`);
+  const count = hane('tabs').split('\n').length;
+  hane('select', '1');
+  assert.match(hane('tabs').split('\n')[0]!, /^\*/);
+  hane('close', String(count));
+  assert.equal(hane('tabs').split('\n').length, count - 1);
+  hane('menu', '閉じたタブを開き直す');
+  hane('wait', '--text', '二枚目のページ');
+  assert.equal(hane('tabs').split('\n').length, count);
+});
+
+test('組を作ると空の組へ移り、戻すと元のタブが並ぶ', () => {
+  const before = hane('tabs');
+  hane('group-new', '調べもの');
+  assert.match(hane('groups'), /\[調べもの\]/);
+  assert.notEqual(hane('tabs'), before);
+  hane('group', 'グループなし');
+  assert.equal(hane('tabs'), before);
+});
+
+test('ページからの権限の頼みは、決めておかなければ断る', () => {
+  hane('open', `${site}/second.html`);
+  const ask = 'return (async () => ({ notify: await Notification.requestPermission(), clip: await navigator.clipboard.readText().then(() => "read", () => "denied") }))()';
+  assert.deepEqual(evaluate(ask), { notify: 'denied', clip: 'denied' });
+  hane('permission', site, 'notifications', 'allow');
+  assert.deepEqual(evaluate(ask), { notify: 'granted', clip: 'denied' });
+  hane('permission', site, 'notifications', 'forget');
+  assert.match(hane('permissions'), /覚えている答えはない/);
+  assert.match(fails('permission', site, 'fullscreen', 'allow'), /聞かずに決まる/);
+});
+
+// 見た目のルール（##.ad-slot など）はここでは見ない。エンジンが、登録できるドメインのないホスト
+// （127.0.0.1 や localhost）にはサイトを問わないルールを当てないため。
+test('広告ブロックが通信を止める', () => {
+  hane('open', `${site}/ads.html`);
+  hane('wait', '--js', 'window.adBlocked === true');
+  assert.equal(evaluate('window.adLoaded === true'), false);
+  assert.match(hane('adblock'), /フィルタリスト: 有効/);
+});
+
+test('通信を記録して読める', () => {
+  const requests = hane('requests', '--reload');
+  assert.match(requests, /200\s+document\s+.*ads\.html/);
+  assert.match(requests, /ERR_BLOCKED_BY_CLIENT.*flyad\.js/);
+  hane('requests', '--stop');
+});
+
+test('開いたページが履歴に残り、アドレスバーの候補に出る', () => {
+  assert.match(hane('history', '20'), /form\.html/);
+  assert.match(hane('suggest', '127.0.0.1'), /127\.0\.0\.1/);
+});
+
+test('窓まわりの画面を読んで、タブを押して選べる', () => {
+  hane('select', '1');
+  const second = hane('tabs').split('\n')[1]!;
+  const title = second.replace(/^[* ]*\d+\.\s+/, '').split('  ')[0]!;
+  hane('ui-click', numberOf(hane('ui-snapshot'), title));
+  assert.match(hane('tabs').split('\n')[1]!, /^\*/);
+});
+
+test('窓を撮れる', () => {
+  const file = path.join(dataDir(instance), 'e2e-window.png');
+  hane('window-screenshot', file);
+  assert.ok(fs.statSync(file).size > 1000);
+});
+
+test('終えて起こし直すと、タブは眠ったまま戻り、選ぶと起きる', async () => {
+  hane('open', `${site}/second.html`);
+  hane('new', `${site}/form.html`);
+  const before = hane('tabs').split('\n').map((l) => l.replace('（眠り）', '').replace(' (眠り)', ''));
+  hane('quit');
+  await new Promise((r) => setTimeout(r, 1500));
+  const after = hane('tabs').split('\n');
+  assert.equal(after.length, before.length);
+  assert.match(after.at(-1)!, /^\*.*フォーム/);
+  assert.match(after.find((l) => l.includes('second.html') && !l.startsWith('*')) ?? after.join('\n'), /眠り/);
+  const sleeping = after.findIndex((l) => l.includes('眠り')) + 1;
+  hane('select', String(sleeping));
+  hane('wait');
+  assert.doesNotMatch(hane('tab'), /眠り/);
+});
