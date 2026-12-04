@@ -86,6 +86,12 @@ export function enableAdBlock(session: Session): void {
       ipcMain.removeHandler('@ghostery/adblocker/is-mutation-observer-enabled');
     }
     engine.enableBlockingInSession(session);
+    // 部品は応答の頭を全部の通信で本体へ回すが、手を入れるのはページとフレームの CSP だけ。
+    // 本体への往復は通信一つごとに重いので、要る種類だけに掛け直す（同じ口は後から当てたもので置き換わる）。
+    const blocker = engine;
+    session.webRequest.onHeadersReceived({ urls: ['<all_urls>'], types: ['mainFrame', 'subFrame'] }, (details, callback) =>
+      blocker.onHeadersReceived(details, callback),
+    );
     enabledSessions++;
   }
 }
