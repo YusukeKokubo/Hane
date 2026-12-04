@@ -47,9 +47,18 @@ export const pageHelp = `
   logs [--limit N] [--clear]
                          console 出力、未処理の例外、読み込み失敗（時系列）。
                          console と例外は開発用の実体（HANE_INSTANCE が default 以外）だけ
-  requests [--limit N] [--url <部分一致>] [--type <種類,…>] [--json]
-                         ページが読み込んだものを、フレームごとに始まった順で。末尾の not loaded に、
-                         要素が指しているのに読み込んだ記録がないもの（広告ブロックで止めたものなど）が出る
+  requests --reload       記録を始めてページを読み直し、通信が落ち着いたら記録を出す
+  requests --start        今から記録する（ページを触った後に requests で読む）
+  requests [--stop] [--failed] [--url <部分一致>] [--type <種類,…>] [--limit N] [--json]
+                         記録した通信を、始まった順に番号つきで（新しいほう N 件。既定 200）。状態の欄は
+                         HTTP の状態か、失敗の名前（広告ブロックで止めたものは ERR_BLOCKED_BY_CLIENT）。
+                         別のサイトの iframe の通信も入り、[f1] のように出る。--failed は失敗と 400 以上だけ。
+                         --stop で記録を止める（記録は残る）。記録の間は、ブラウザの知らせ（CSP の違反など）も logs に入る
+  response <番号> [--save <保存先>] [--limit N]
+                         その通信の頼みと応答の頭、中身（記録中だけ）。--save で中身をそのまま書き出す
+  cdp <メソッド> [引数の JSON]
+                         Chrome DevTools Protocol をそのまま送り、返事を JSON で返す。
+                         例: cdp Runtime.evaluate '{"expression":"location.href"}'
 
 窓まわりの画面（タブバーやアドレスバー。Web の画面なので、ページと同じ仕組みで読む）
   ui-snapshot            窓まわりの部品を番号つきで一覧する

@@ -6,7 +6,7 @@ import { resolveAddress } from '../shared/address.ts';
 import { enableAdBlock } from './adblock/index.ts';
 import { startControlServer } from './control.ts';
 import { Downloads } from './downloads.ts';
-import { instanceDir, useInstanceDataDir } from './instance.ts';
+import { instance, instanceDir, useInstanceDataDir } from './instance.ts';
 import { KeyNav } from './keynav/index.ts';
 import { installMenu } from './menu.ts';
 import { Profile, loadProfiles, saveProfiles, type ProfileInfo } from './profiles.ts';
@@ -15,6 +15,9 @@ import { Swipe } from './swipe.ts';
 import { HaneWindow } from './window.ts';
 
 useInstanceDataDir();
+// 外の道具（chrome-devtools MCP や Playwright）を開発用の実体へつなぐ口。手元のどのプロセスからもつなげるので、普段使いでは開けない。
+const debugPort = process.env.HANE_CDP_PORT;
+if (debugPort && instance !== 'default') app.commandLine.appendSwitch('remote-debugging-port', debugPort);
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 }

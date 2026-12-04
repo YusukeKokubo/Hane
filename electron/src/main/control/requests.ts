@@ -1,149 +1,238 @@
-// フレームごとの通信の記録を、文字か JSON に整える（Swift 版の PageRequests）。純粋な部分。
-// 記録そのものは、ページが自分で持っている Resource Timing を命令のときだけ読む。
+// 通信の記録（CDP の Network の知らせ）を組み立てて、文字か JSON に整える。Electron に依らない純粋な部分。
 
 export interface RequestEntry {
+  /** requests と response で指す番号（1 から）。 */
+  number: number;
+  requestId: string;
+  /** 最後に知らせを受けた session（別のプロセスの iframe なら、その session）。中身を取るときに使う。 */
+  session: string;
+  frameId: string;
   type: string;
+  method: string;
   url: string;
-  /** フレームの時刻の起点からのミリ秒。 */
-  start: number;
-  duration: number;
-  transfer: number;
-  encoded: number;
-  decoded: number;
-  protocol: string;
-}
-
-export interface MissingResource {
-  type: string;
-  url: string;
-  hint: string;
-}
-
-export interface FrameRequests {
-  /** main、frame 1、frame 1.h1 など。 */
-  name: string;
-  /** iframe の名札（iframe#ad など）。主フレームは空。 */
-  element: string;
-  url: string;
-  /** このフレームの時刻の起点（performance.timeOrigin。1970 年からのミリ秒）。 */
-  origin: number;
-  entries: RequestEntry[];
-  missing: MissingResource[];
-  bufferFull: boolean;
+  /** 知らせの時刻（秒。単調）。 */
+  started: number;
+  ended?: number;
+  status?: number;
+  statusText?: string;
+  mime?: string;
+  protocol?: string;
+  cached?: boolean;
+  /** 運んだバイト数（頭も含む）。 */
+  transferred?: number;
   error?: string;
+  blocked?: string;
+  requestHeaders: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  postData?: string;
+}
+
+/** 長く記録したままでも膨らみ続けないよう、古いものから捨てる。 */
+const capacity = 2000;
+
+export class RequestLog {
+  entries: RequestEntry[] = [];
+  /** フレームを出てきた順に並べる（f0 が主フレーム）。 */
+  frames: { id: string; url: string }[] = [];
+  private next = 1;
+  private live = new Map<string, RequestEntry>();
+
+  /** CDP の Network と Page の知らせを一つ受ける。 */
+  receive(method: string, params: any, session: string): void {
+    switch (method) {
+      case 'Network.requestWillBeSent': {
+        const key = params.requestId as string;
+        const previous = this.live.get(key);
+        // 転送は同じ requestId で続けて来る。前の一件は転送の応答で閉じる。
+        if (previous && params.redirectResponse) this.respond(previous, params.redirectResponse, params.timestamp);
+        this.noteFrame(params.frameId, params.type === 'Document' ? params.request.url : undefined);
+        const entry: RequestEntry = {
+          number: this.next++,
+          requestId: params.requestId,
+          session,
+          frameId: params.frameId ?? '',
+          type: String(params.type ?? 'Other').toLowerCase(),
+          method: params.request.method,
+          url: params.request.url,
+          started: params.timestamp,
+          requestHeaders: params.request.headers ?? {},
+          postData: params.request.postData,
+        };
+        this.entries.push(entry);
+        if (this.entries.length > capacity) this.entries.splice(0, this.entries.length - capacity);
+        this.live.set(key, entry);
+        return;
+      }
+      case 'Network.responseReceived': {
+        const entry = this.live.get(params.requestId);
+        if (!entry) return;
+        entry.session = session;
+        this.respond(entry, params.response);
+        return;
+      }
+      case 'Network.loadingFinished': {
+        const entry = this.take(session, params.requestId);
+        if (!entry) return;
+        entry.ended = params.timestamp;
+        entry.transferred = params.encodedDataLength;
+        return;
+      }
+      case 'Network.loadingFailed': {
+        const entry = this.take(session, params.requestId);
+        if (!entry) return;
+        entry.ended = params.timestamp;
+        entry.error = params.canceled ? 'canceled' : params.errorText;
+        if (params.blockedReason && params.blockedReason !== 'other') entry.blocked = params.blockedReason;
+        return;
+      }
+      case 'Page.frameNavigated':
+        this.noteFrame(params.frame.id, params.frame.url);
+        return;
+    }
+  }
+
+  find(number: number): RequestEntry | undefined {
+    return this.entries.find((e) => e.number === number);
+  }
+
+  // iframe の文書は、頼みが親の session に、応答と終わりが iframe の session に来る。requestId はまたいで同じ。
+  private take(session: string, requestId: string): RequestEntry | undefined {
+    const entry = this.live.get(requestId);
+    this.live.delete(requestId);
+    if (entry) entry.session = session;
+    return entry;
+  }
+
+  private respond(entry: RequestEntry, response: any, ended?: number): void {
+    entry.status = response.status;
+    entry.statusText = response.statusText;
+    entry.mime = response.mimeType;
+    entry.protocol = response.protocol;
+    entry.cached = response.fromDiskCache || response.fromPrefetchCache || response.fromServiceWorker || undefined;
+    entry.responseHeaders = response.headers;
+    if (ended !== undefined) {
+      entry.ended = ended;
+      this.live.forEach((value, key) => value === entry && this.live.delete(key));
+    }
+  }
+
+  private noteFrame(id: string | undefined, url: string | undefined): void {
+    if (!id) return;
+    const frame = this.frames.find((f) => f.id === id);
+    if (frame) {
+      if (url) frame.url = url;
+    } else {
+      this.frames.push({ id, url: url ?? '' });
+    }
+  }
 }
 
 export interface RequestFilter {
   /** 小文字にした部分一致。 */
   url?: string;
   types?: Set<string>;
+  /** 失敗・止められた・400 以上だけ。 */
+  failed?: boolean;
 }
 
-/** Resource Timing の既定の上限。あふれた後の読み込みは記録されない。 */
-export const resourceTimingCapacity = 250;
-
-export function parseFilter(url: string | undefined, types: string | undefined): RequestFilter {
+export function parseFilter(url: string | undefined, types: string | undefined, failed = false): RequestFilter {
   return {
     url: url?.toLowerCase(),
     types: types ? new Set(types.toLowerCase().split(',')) : undefined,
+    failed,
   };
 }
 
-function matches(filter: RequestFilter, type: string, url: string): boolean {
-  return (filter.types?.has(type.toLowerCase()) ?? true) && (filter.url === undefined || url.toLowerCase().includes(filter.url));
+function isFailure(entry: RequestEntry): boolean {
+  return entry.error !== undefined || (entry.status ?? 0) >= 400;
 }
 
-/** 絞り込んだ記録を、フレームをまたいで始まった順に並べ、上限までを選ぶ。 */
-function select(frames: FrameRequests[], filter: RequestFilter, limit: number) {
-  const base = frames[0]?.origin ?? 0;
-  const all: { frame: number; entry: RequestEntry; at: number }[] = [];
-  frames.forEach((frame, index) => {
-    for (const entry of frame.entries) {
-      if (matches(filter, entry.type, entry.url)) all.push({ frame: index, entry, at: frame.origin + entry.start - base });
-    }
-  });
-  all.sort((a, b) => a.at - b.at);
-  const shown = all.slice(0, Math.max(0, limit));
-  const rows: { entry: RequestEntry; at: number }[][] = frames.map(() => []);
-  for (const item of shown) rows[item.frame]!.push({ entry: item.entry, at: item.at });
-  return { rows, omitted: all.length - shown.length };
+function select(log: RequestLog, filter: RequestFilter, limit: number): { shown: RequestEntry[]; omitted: number } {
+  const all = log.entries.filter(
+    (e) =>
+      (filter.types?.has(e.type) ?? true) &&
+      (filter.url === undefined || e.url.toLowerCase().includes(filter.url)) &&
+      (!filter.failed || isFailure(e)),
+  );
+  // 新しいほうを残す。ページを触った後の通信を見たいことが多い。
+  const shown = all.slice(Math.max(0, all.length - limit));
+  return { shown, omitted: all.length - shown.length };
 }
 
-export function requestsText(frames: FrameRequests[], filter: RequestFilter, limit: number): string {
-  const { rows, omitted } = select(frames, filter, limit);
+/** 状態の欄。応答がまだなら …、止められたなら ERR の名前。 */
+function outcome(entry: RequestEntry): string {
+  if (entry.error) return entry.error.replace(/^net::/, '');
+  if (entry.status !== undefined) return String(entry.status);
+  return '…';
+}
+
+export function requestsText(log: RequestLog, filter: RequestFilter, limit: number): string {
+  const { shown, omitted } = select(log, filter, limit);
+  if (log.entries.length === 0) return '（記録なし）';
+  if (shown.length === 0) return '（条件に合う記録なし）';
+  const base = log.entries[0]!.started;
+  const frameName = (id: string) => {
+    const index = log.frames.findIndex((f) => f.id === id);
+    return index <= 0 ? '' : ` [f${index}]`;
+  };
   const lines: string[] = [];
-  frames.forEach((frame, index) => {
-    lines.push(frame.name + (frame.element ? ` (${frame.element})` : '') + (frame.url ? ` — ${frame.url}` : ''));
-    if (frame.error) {
-      lines.push(`  （中を読めなかった: ${frame.error}）`);
-      return;
-    }
-    if (frame.bufferFull) {
-      lines.push(`  （資源の記録が上限の ${resourceTimingCapacity} 件に達している。これより後の読み込みは記録されず、not loaded に誤って出ることもある）`);
-    }
-    const row = rows[index]!;
-    if (row.length === 0) {
-      const matched = frame.entries.some((e) => matches(filter, e.type, e.url));
-      lines.push(matched ? '  （上限で省いた）' : '  （記録なし）');
-    }
-    for (const { entry, at } of row) {
-      lines.push(
-        `  ${pad(`+${Math.round(at)}ms`, 9, true)} ${pad(`${Math.round(entry.duration)}ms`, 7, true)} ${pad(byteCount(entry), 7, true)}  ${pad(entry.type, 13)} ${clip(entry.url, 300)}`,
-      );
-    }
-  });
-  if (omitted > 0) lines.push(`… ほか ${omitted} 件を省略（requests --limit <数> で増やせる）`);
-
-  const missing = frames.flatMap((f) => f.missing.filter((m) => matches(filter, m.type, m.url)).map((m) => ({ name: f.name, item: m })));
-  lines.push('');
-  if (missing.length === 0) {
-    lines.push('not loaded: なし');
-  } else {
-    lines.push('not loaded（要素が指しているのに読み込んだ記録がないもの。広告ブロックで止められたか、つながらなかったか、まだ読み込み中）:');
-    const width = Math.max(...missing.map((m) => m.name.length));
-    for (const { name, item } of missing) {
-      lines.push(`  ${pad(name, width)}  ${pad(item.type, 6)} ${clip(item.url, 300)}${item.hint ? ` — ${item.hint}` : ''}`);
-    }
+  if (omitted > 0) lines.push(`… 古い ${omitted} 件を省略（requests --limit <数> で増やせる）`);
+  for (const e of shown) {
+    const duration = e.ended === undefined ? '…' : `${Math.round((e.ended - e.started) * 1000)}ms`;
+    const size = e.cached ? 'cache' : e.transferred === undefined ? '-' : bytes(e.transferred);
+    const method = e.method === 'GET' ? '' : `${e.method} `;
+    lines.push(
+      `${pad(`#${e.number}`, 5)} ${pad(`+${Math.round((e.started - base) * 1000)}ms`, 9, true)} ${pad(duration, 7, true)} ${pad(size, 8, true)}  ${pad(outcome(e), 22)} ${pad(e.type, 10)} ${method}${clip(e.url, 300)}${frameName(e.frameId)}${e.blocked ? `（${e.blocked}）` : ''}`,
+    );
   }
+  const frames = log.frames.slice(1).map((f, i) => `  f${i + 1} ${clip(f.url, 200)}`);
+  if (frames.length > 0) lines.push('', 'フレーム:', ...frames);
   return lines.join('\n');
 }
 
-export function requestsJson(frames: FrameRequests[], tab: number, filter: RequestFilter, limit: number): string {
-  const { rows, omitted } = select(frames, filter, limit);
+export function requestsJson(log: RequestLog, tab: number, filter: RequestFilter, limit: number): string {
+  const { shown, omitted } = select(log, filter, limit);
+  const base = log.entries[0]?.started ?? 0;
   const tenth = (n: number) => Math.round(n * 10) / 10;
   return JSON.stringify(
     {
       tab,
       omitted,
-      frames: frames.map((frame, index) => {
-        const object: Record<string, unknown> = { frame: frame.name, url: frame.url };
-        if (frame.element) object.element = frame.element;
-        if (frame.error) return { ...object, error: frame.error };
-        object.bufferFull = frame.bufferFull;
-        object.requests = rows[index]!.map(({ entry, at }) => ({
-          type: entry.type,
-          url: entry.url,
-          start: tenth(at),
-          duration: tenth(entry.duration),
-          transferSize: Math.trunc(entry.transfer),
-          encodedBodySize: Math.trunc(entry.encoded),
-          decodedBodySize: Math.trunc(entry.decoded),
-          protocol: entry.protocol,
-        }));
-        object.notLoaded = frame.missing.filter((m) => matches(filter, m.type, m.url));
-        return object;
-      }),
+      frames: log.frames.map((f, i) => ({ frame: `f${i}`, url: f.url })),
+      requests: shown.map((e) => ({
+        number: e.number,
+        frame: `f${Math.max(0, log.frames.findIndex((f) => f.id === e.frameId))}`,
+        type: e.type,
+        method: e.method,
+        url: e.url,
+        start: tenth((e.started - base) * 1000),
+        duration: e.ended === undefined ? null : tenth((e.ended - e.started) * 1000),
+        status: e.status ?? null,
+        mime: e.mime ?? null,
+        protocol: e.protocol ?? null,
+        cached: e.cached ?? false,
+        transferred: e.transferred ?? null,
+        error: e.error ?? null,
+        blocked: e.blocked ?? null,
+      })),
     },
     null,
     2,
   );
 }
 
-/** 運んだ大きさ。0 でも本体の大きさが分かればキャッシュから読んだもの。どちらも 0 なら分からない。 */
-function byteCount(entry: RequestEntry): string {
-  if (entry.transfer > 0) return bytes(entry.transfer);
-  if (entry.encoded > 0) return 'cache';
-  return '-';
+/** response の頭の部分（頼みと応答の頭）。 */
+export function responseHead(entry: RequestEntry): string {
+  const headers = (h: Record<string, string> | undefined) => Object.entries(h ?? {}).map(([k, v]) => `  ${k}: ${v}`);
+  return [
+    `#${entry.number} ${entry.method} ${entry.url}`,
+    `状態: ${outcome(entry)}${entry.statusText ? ` ${entry.statusText}` : ''}${entry.blocked ? `（${entry.blocked}）` : ''}  ${entry.mime ?? ''}  ${entry.protocol ?? ''}`,
+    '頼みの頭:',
+    ...headers(entry.requestHeaders),
+    ...(entry.postData ? ['送った中身:', clip(entry.postData, 2000)] : []),
+    '応答の頭:',
+    ...(entry.responseHeaders ? headers(entry.responseHeaders) : ['  （応答なし）']),
+  ].join('\n');
 }
 
 function bytes(value: number): string {
@@ -158,6 +247,6 @@ function pad(text: string, width: number, right = false): string {
   return right ? space + text : text + space;
 }
 
-function clip(text: string, length: number): string {
+export function clip(text: string, length: number): string {
   return text.length > length ? text.slice(0, length - 1) + '…' : text;
 }

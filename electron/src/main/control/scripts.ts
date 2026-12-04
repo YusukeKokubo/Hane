@@ -328,63 +328,6 @@ if (!found.length) return JSON.stringify({ error: '合う要素がない: ' + se
 for (const el of found) el.style.setProperty('display', 'none', 'important');
 return JSON.stringify({ count: found.length });`;
 
-export const requests = childFrames + allFrames + String.raw`const strip = u => String(u).split('#')[0];
-const entries = performance.getEntriesByType('navigation').concat(performance.getEntriesByType('resource')).map(e => ({
-  type: e.entryType === 'navigation' ? 'navigation' : (e.initiatorType || 'other'),
-  url: e.name, start: e.startTime, duration: e.duration,
-  transfer: e.transferSize || 0, encoded: e.encodedBodySize || 0, decoded: e.decodedBodySize || 0,
-  protocol: e.nextHopProtocol || ''
-}));
-const seen = new Set(entries.map(e => strip(e.url)));
-const missing = [];
-const listed = new Set();
-const note = (type, url, hint) => {
-  const key = type + ' ' + strip(url);
-  if (seen.has(strip(url)) || listed.has(key)) return;
-  listed.add(key);
-  missing.push({ type, url, hint });
-};
-const web = u => /^https?:/i.test(u);
-// file: の資源は WebKit が記録しないので、状態で失敗が分かる要素だけ file: も見る。
-const fetched = u => /^(https?|file):/i.test(u);
-for (const el of document.querySelectorAll('script[src]')) {
-  const type = (el.getAttribute('type') || '').trim().toLowerCase();
-  if (el.noModule || (type && type !== 'module' && !/javascript|ecmascript/.test(type))) continue;
-  if (web(el.src)) note('script', el.src, '');
-}
-for (const el of document.querySelectorAll('img')) {
-  const url = el.currentSrc || el.src;
-  // 読み込み中や、遅延読み込みでまだ頼んでいないものは complete が false。
-  if (fetched(url) && el.complete && !el.naturalWidth) note('img', url, '画像が出ていない');
-}
-for (const el of document.querySelectorAll('link[href]')) {
-  if (!/(^|\s)stylesheet(\s|$)/i.test(el.rel) || el.disabled) continue;
-  if (fetched(el.href) && !el.sheet) note('link', el.href, 'スタイルが当たっていない');
-}
-for (const f of document.querySelectorAll('iframe[src], frame[src]')) {
-  if (!fetched(f.src)) continue;
-  // 止められたフレームは about:blank のまま残る。つながらなかったものはエラーのページになり、中を覗けない。
-  // 親の記録にはフレームの行がキャッシュから読んだとき出ないことがあるので、記録では決めない。
-  let href;
-  try { href = f.contentWindow && f.contentWindow.location.href; } catch { continue; }
-  if (href === 'about:blank') {
-    const key = f.localName + ' ' + strip(f.src);
-    if (!listed.has(key)) { listed.add(key); missing.push({ type: f.localName, url: f.src, hint: '中身が空のまま（about:blank）' }); }
-  }
-}
-const visible = childFrames();
-const frames = allFrames().map(f => {
-  let label = f.localName;
-  if (f.id) label += '#' + f.id;
-  const name = (f.getAttribute('title') || f.getAttribute('aria-label') || f.getAttribute('name') || '').replace(/\s+/g, ' ').trim();
-  if (name) label += ' "' + (name.length > 60 ? name.slice(0, 59) + '…' : name) + '"';
-  return { visible: visible.indexOf(f), label };
-});
-return {
-  origin: performance.timeOrigin, url: location.href, entries,
-  resources: performance.getEntriesByType('resource').length, missing, frames
-};`;
-
 export const text = String.raw`const body = document.body ? document.body.innerText : '';
 return body.length > limit ? body.slice(0, limit) + '\n… （以下省略。全' + body.length + '文字）' : body;`;
 

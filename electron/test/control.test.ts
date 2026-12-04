@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ControlError, frameLabel, framePath, hoistTab, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
-import { parseFilter, requestsJson, requestsText, type FrameRequests } from '../src/main/control/requests.ts';
+import { RequestLog, parseFilter, requestsJson, requestsText, responseHead } from '../src/main/control/requests.ts';
 
 test('引数: オプションを取り除いて値を返す', () => {
   const args = ['--text', 'あ', 'x', '--gone'];
@@ -60,40 +60,54 @@ test('ログ: 上限を越えたら古いものから捨て、時系列で最後
   assert.equal(log.entries.length, 0);
 });
 
-const frames: FrameRequests[] = [
-  {
-    name: 'main', element: '', url: 'https://a/', origin: 1000, bufferFull: false,
-    entries: [
-      { type: 'navigation', url: 'https://a/', start: 0, duration: 12.4, transfer: 2048, encoded: 0, decoded: 0, protocol: 'h2' },
-      { type: 'img', url: 'https://a/x.png', start: 30, duration: 5, transfer: 0, encoded: 10, decoded: 10, protocol: '' },
-    ],
-    missing: [{ type: 'script', url: 'https://ads/x.js', hint: '' }],
-  },
-  {
-    name: 'frame 1', element: 'iframe#ad', url: 'https://b/', origin: 1010, bufferFull: false,
-    entries: [{ type: 'script', url: 'https://b/y.js', start: 5, duration: 1, transfer: 0, encoded: 0, decoded: 0, protocol: '' }],
-    missing: [],
-  },
-];
+function recorded(): RequestLog {
+  const log = new RequestLog();
+  const sent = (id: string, url: string, type: string, t: number, frameId = 'main', extra: object = {}) =>
+    log.receive('Network.requestWillBeSent', { requestId: id, frameId, type, timestamp: t, request: { method: 'GET', url, headers: { accept: '*/*' } }, ...extra }, '');
+  sent('1', 'https://a/', 'Document', 1.0);
+  log.receive('Network.responseReceived', { requestId: '1', response: { status: 200, mimeType: 'text/html', headers: { 'content-type': 'text/html' } } }, '');
+  log.receive('Network.loadingFinished', { requestId: '1', timestamp: 1.012, encodedDataLength: 2048 }, '');
+  sent('2', 'https://ads/x.js', 'Script', 1.02);
+  log.receive('Network.loadingFailed', { requestId: '2', timestamp: 1.021, errorText: 'net::ERR_BLOCKED_BY_CLIENT' }, '');
+  // 転送されたものは、同じ requestId で次の頼みが来る。
+  sent('3', 'http://a/old.png', 'Image', 1.03);
+  sent('3', 'https://a/new.png', 'Image', 1.04, 'main', { redirectResponse: { status: 301, headers: {} } });
+  log.receive('Network.responseReceived', { requestId: '3', response: { status: 200, fromDiskCache: true, headers: {} } }, '');
+  log.receive('Network.loadingFinished', { requestId: '3', timestamp: 1.05, encodedDataLength: 0 }, '');
+  log.receive('Network.requestWillBeSent', { requestId: '9', frameId: 'child', type: 'Document', timestamp: 1.06, request: { method: 'POST', url: 'https://b/', headers: {}, postData: 'q=1' } }, 's1');
+  return log;
+}
 
-test('requests: フレームをまたいで始まった順に選び、not loaded を末尾に出す', () => {
-  const text = requestsText(frames, parseFilter(undefined, undefined), 10);
-  assert.match(text, /main — https:\/\/a\//);
-  assert.match(text, /\+0ms +12ms +2\.0KB +navigation/);
-  assert.match(text, / cache +img /);
-  assert.match(text, /frame 1 \(iframe#ad\) — https:\/\/b\//);
-  assert.match(text, /\+15ms +1ms +- +script/);
-  assert.match(text, /not loaded.*:\n {2}main {2}script https:\/\/ads\/x\.js/);
+test('requests: 知らせから記録を組み、始まった順に状態と大きさを出す', () => {
+  const text = requestsText(recorded(), parseFilter(undefined, undefined), 10);
+  assert.match(text, /#1 +\+0ms +12ms +2\.0KB +200 +document +https:\/\/a\//);
+  assert.match(text, /#2 .*ERR_BLOCKED_BY_CLIENT +script/);
+  assert.match(text, /#3 .* 301 +image +http:\/\/a\/old\.png/);
+  assert.match(text, /#4 .* cache +200 +image +https:\/\/a\/new\.png/);
+  assert.match(text, /#5 .*… +- +… +document +POST https:\/\/b\/ \[f1\]/);
+  assert.match(text, /フレーム:\n {2}f1 https:\/\/b\//);
 });
 
-test('requests: 絞り込みと上限', () => {
-  const only = requestsText(frames, parseFilter('y.js', 'script'), 10);
-  assert.match(only, /y\.js/);
-  assert.doesNotMatch(only, /x\.png/);
-  assert.match(only, /not loaded: なし/);
-  assert.match(requestsText(frames, parseFilter(undefined, undefined), 1), /ほか 2 件を省略/);
-  const json = JSON.parse(requestsJson(frames, 3, parseFilter(undefined, 'img'), 10));
+test('requests: 絞り込みと上限（新しいほうを残す）', () => {
+  const log = recorded();
+  const only = requestsText(log, parseFilter('new', 'image'), 10);
+  assert.match(only, /new\.png/);
+  assert.doesNotMatch(only, /old\.png/);
+  assert.match(requestsText(log, parseFilter(undefined, undefined, true), 10), /^#2 .*x\.js$/m);
+  const limited = requestsText(log, parseFilter(undefined, undefined), 1);
+  assert.match(limited, /古い 4 件を省略/);
+  assert.match(limited, /#5/);
+  const json = JSON.parse(requestsJson(log, 3, parseFilter(undefined, 'document'), 10));
   assert.equal(json.tab, 3);
-  assert.equal(json.frames[0].requests[0].url, 'https://a/x.png');
-  assert.equal(json.frames[0].notLoaded.length, 0);
+  assert.deepEqual(json.requests.map((r: { frame: string }) => r.frame), ['f0', 'f1']);
+  assert.match(responseHead(log.find(5)!), /POST https:\/\/b\/[\s\S]*送った中身:\nq=1[\s\S]*（応答なし）/);
+});
+
+test('requests: iframe の文書は、親の session の頼みを子の session の終わりで閉じる', () => {
+  const log = new RequestLog();
+  log.receive('Network.requestWillBeSent', { requestId: 'L1', frameId: 'child', type: 'Document', timestamp: 1, request: { method: 'GET', url: 'https://b/', headers: {} } }, '');
+  log.receive('Network.responseReceived', { requestId: 'L1', response: { status: 200, headers: {} } }, 's1');
+  log.receive('Network.loadingFinished', { requestId: 'L1', timestamp: 1.5, encodedDataLength: 10 }, 's1');
+  assert.equal(log.find(1)!.session, 's1');
+  assert.match(requestsText(log, parseFilter(undefined, undefined), 10), /#1 +\+0ms +500ms +10B +200 /);
 });

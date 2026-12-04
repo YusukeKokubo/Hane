@@ -7,8 +7,11 @@ import { ControlError, framePath, frameLabel, integer, takeFlag, takeOption, tak
 import { frameAt, mainFrame, run, runFollowingFrames, runJson, snapshotLines, type Located, type Point, type Surface } from './frames.ts';
 import * as input from './input.ts';
 import { parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
-import { parseFilter, requestsJson, requestsText, resourceTimingCapacity, type FrameRequests } from './requests.ts';
+import { parseFilter, requestsJson, requestsText, responseHead } from './requests.ts';
+import { recordingOf, responseBody, startRecording, stopRecording } from './network.ts';
+import fs from 'node:fs';
 import * as scripts from './scripts.ts';
+import { withCdp } from './cdp.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -18,7 +21,7 @@ export interface PageCommandContext {
 
 const names = new Set([
   'snapshot', 'text', 'eval', 'click', 'dblclick', 'fill', 'type', 'press', 'scroll', 'wait',
-  'page-click', 'page-hover', 'page-wheel', 'page-key', 'page-type', 'logs', 'requests',
+  'page-click', 'page-hover', 'page-wheel', 'page-key', 'page-type', 'logs', 'requests', 'response', 'cdp',
   'ui-snapshot', 'ui-click', 'ui-fill',
 ]);
 
@@ -107,18 +110,21 @@ async function execute(context: PageCommandContext, name: string, args: string[]
       await input.sendStrokes(page.webContents, typedStrokes(text));
       return `typed ${[...text].length} characters\n${surface.line()}`;
     }
+    case 'cdp': {
+      const method = args[0];
+      if (!method) throw new ControlError('メソッドがない。例: cdp Page.getFrameTree、cdp Runtime.evaluate \'{"expression":"1+1"}\'');
+      const params = args[1] ? JSON.parse(args.slice(1).join(' ')) : {};
+      return withCdp(page.webContents, async (cdp) => JSON.stringify(await cdp.send(method, params), null, 2));
+    }
     case 'logs': {
       const out = `${surface.line()}\n${page.log.format(options.limit ?? 50)}`;
       if (options.clear) page.log.clear();
       return out;
     }
-    case 'requests': {
-      const json = takeFlag(args, '--json');
-      const filter = parseFilter(takeOption(args, '--url'), takeOption(args, '--type'));
-      const frames = await readRequests(page.webContents);
-      const limit = options.limit ?? 200;
-      return json ? requestsJson(frames, number, filter, limit) : `${surface.line()}\n${requestsText(frames, filter, limit)}`;
-    }
+    case 'requests':
+      return requests(page, surface, number, args, options);
+    case 'response':
+      return response(page, args, options);
   }
   throw new ControlError(`知らない命令: ${name}`);
 }
@@ -350,40 +356,70 @@ async function checkWait(
 
 // MARK: requests
 
-async function readRequests(wc: WebContents): Promise<FrameRequests[]> {
-  const frames: FrameRequests[] = [];
-  await collectRequests(frames, mainFrame(wc), [], '');
-  return frames;
+async function requests(page: Page, surface: Surface, number: number, args: string[], options: PageOptions): Promise<string> {
+  const wc = page.webContents;
+  const json = takeFlag(args, '--json');
+  const filter = parseFilter(takeOption(args, '--url'), takeOption(args, '--type'), takeFlag(args, '--failed'));
+  const start = takeFlag(args, '--start');
+  const reload = takeFlag(args, '--reload');
+  const stop = takeFlag(args, '--stop');
+  if (args[0]) throw new ControlError(`requests に余分な引数がある: ${args[0]}`);
+  const sink = (level: string, text: string) => page.log.append(level, text);
+  if (start) {
+    await startRecording(wc, sink);
+    return `${surface.line()}\n記録を始めた。ページを触ってから requests で読む（requests --stop で止める）`;
+  }
+  if (reload) {
+    await startRecording(wc, sink);
+    page.log.failure = undefined;
+    wc.reload();
+    await settled(page, surface);
+    await quiet(wc);
+  }
+  if (stop) await stopRecording(wc);
+  const recording = recordingOf(wc);
+  if (!recording) throw new ControlError('まだ記録していない。requests --reload（読み直して記録）か requests --start（今から記録）を使うこと。');
+  const limit = options.limit ?? 200;
+  if (json) return requestsJson(recording.log, number, filter, limit);
+  const state = recording.active ? '記録中（requests --stop で止める。response <番号> で中身）' : '記録は止めてある';
+  return `${surface.line()}\n${state}\n${requestsText(recording.log, filter, limit)}`;
 }
 
-async function collectRequests(frames: FrameRequests[], at: Located, path: string[], element: string): Promise<void> {
-  const object = (await run(at.frame, scripts.requests)) as Record<string, any>;
-  frames.push({
-    name: path.length === 0 ? 'main' : `frame ${path.join('.')}`,
-    element,
-    url: object.url ?? '',
-    origin: object.origin ?? 0,
-    entries: (object.entries ?? []).map((e: Record<string, any>) => ({
-      type: e.type ?? 'other', url: e.url ?? '', start: e.start ?? 0, duration: e.duration ?? 0,
-      transfer: e.transfer ?? 0, encoded: e.encoded ?? 0, decoded: e.decoded ?? 0, protocol: e.protocol ?? '',
-    })),
-    missing: (object.missing ?? []).map((m: Record<string, any>) => ({ type: m.type ?? '', url: m.url ?? '', hint: m.hint ?? '' })),
-    bufferFull: (object.resources ?? 0) >= resourceTimingCapacity,
-  });
-  // 見えているものは snapshot と同じ番号で、見えていないものは h1、h2 と名付ける。
-  let hidden = 0;
-  for (const [index, child] of ((object.frames ?? []) as { visible: number; label: string }[]).entries()) {
-    const part = child.visible >= 0 ? String(child.visible + 1) : `h${++hidden}`;
-    if (path.length >= 16) continue;
-    try {
-      await collectRequests(frames, await frameAt([index], at, { every: true }), [...path, part], child.label);
-    } catch (error) {
-      frames.push({
-        name: `frame ${[...path, part].join('.')}`, element: child.label, url: '', origin: 0, entries: [], missing: [], bufferFull: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+/** 通信が 500ms 途切れるまで待つ（最大 10 秒）。読み込みの後に遅れて出る通信も拾うため。 */
+async function quiet(wc: WebContents): Promise<void> {
+  const log = recordingOf(wc)?.log;
+  if (!log) return;
+  const deadline = Date.now() + 10_000;
+  let count = -1;
+  while (Date.now() < deadline) {
+    const pending = log.entries.filter((e) => e.ended === undefined).length;
+    if (log.entries.length === count && pending === 0) return;
+    count = log.entries.length;
+    await sleep(500);
   }
+}
+
+async function response(page: Page, args: string[], options: PageOptions): Promise<string> {
+  const save = takeOption(args, '--save');
+  const recording = recordingOf(page.webContents);
+  const entry = recording?.log.find(integer(args[0]?.replace(/^#/, ''), '通信の番号'));
+  if (!entry) throw new ControlError(`#${args[0]} の通信は記録にない。requests で番号を確かめること。`);
+  const head = responseHead(entry);
+  let body: { body: string; base64Encoded: boolean };
+  try {
+    body = await responseBody(page.webContents, entry.session, entry.requestId);
+  } catch (error) {
+    return `${head}\n中身: （取れなかった: ${error instanceof Error ? error.message : String(error)}）`;
+  }
+  const bytes = Buffer.from(body.body, body.base64Encoded ? 'base64' : 'utf8');
+  if (save) {
+    fs.writeFileSync(save, bytes);
+    return `${head}\n中身: ${bytes.length} バイトを ${save} に書いた`;
+  }
+  if (body.base64Encoded) return `${head}\n中身: バイナリ ${bytes.length} バイト（--save <保存先> で書き出せる）`;
+  const limit = options.limit ?? 20_000;
+  const text = body.body.length > limit ? `${body.body.slice(0, limit)}\n… （以下省略。全 ${body.body.length} 文字。--limit で増やせる）` : body.body;
+  return `${head}\n中身:\n${text}`;
 }
 
 // MARK: 窓まわりの画面（ui）
