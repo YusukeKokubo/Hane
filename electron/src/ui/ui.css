@@ -135,7 +135,7 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 }
 .address input:focus { background: var(--surface); box-shadow: 0 0 0 2px var(--accent); }
 
-.page-slot { flex: 1; position: relative; }
+.page-slot { flex: 1; min-height: 0; position: relative; }
 
 /* ページ内検索の帯。ナビゲーションの段の下に出し、ページの枠はその分だけ下がる。 */
 .findbar {
