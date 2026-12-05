@@ -3,6 +3,7 @@
 import { app, webContents, type WebContents } from 'electron';
 import type { HaneWindow } from '../window.ts';
 import { withCdp } from './cdp.ts';
+import { popupOf } from '../popups.ts';
 
 const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 
@@ -36,6 +37,8 @@ async function measure(wc: WebContents): Promise<PageStats | undefined> {
 function label(w: HaneWindow, wc: WebContents): string {
   if (wc === w.ui.webContents) return '窓まわりの画面';
   if (wc.getURL() === w.ui.webContents.getURL()) return '窓まわりの画面（ほかの窓）';
+  const popup = popupOf(wc);
+  if (popup) return `${popup.name}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}（小窓）`;
   const tabs = w.store.visibleTabs();
   const index = tabs.findIndex((t) => w.pageOf(t.id)?.webContents === wc);
   const mark = w.selectedPage()?.webContents === wc ? '*' : ' ';

@@ -30,9 +30,10 @@ export async function click(cdp: Cdp, x: number, y: number, options: ClickOption
   await sleep(30);
 }
 
-export async function hover(cdp: Cdp, x: number, y: number): Promise<void> {
+/** settle は、載せた後にページが描き直すのを待つ間（ミリ秒）。 */
+export async function hover(cdp: Cdp, x: number, y: number, settle = 200): Promise<void> {
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  await sleep(200);
+  await sleep(settle);
 }
 
 /**

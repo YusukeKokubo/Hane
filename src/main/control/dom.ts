@@ -75,6 +75,11 @@ export async function takeSnapshot(cdp: Cdp, limit: number, filter?: SnapshotFil
   return result;
 }
 
+/** 番号を振り直さずに、操作できる要素の数だけを数える。 */
+export async function countInteractive(cdp: Cdp): Promise<number> {
+  return formatSnapshot(await loadFrames(cdp), Number.MAX_SAFE_INTEGER).refs.length;
+}
+
 export async function refOf(cdp: Cdp, number: number): Promise<Ref> {
   const taken = refsOf.get(cdp.wc);
   if (!taken) throw new ControlError('番号を振っていない。先に snapshot を取ること。');

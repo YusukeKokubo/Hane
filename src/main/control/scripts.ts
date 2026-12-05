@@ -57,6 +57,17 @@ return function () {
 };
 })()`;
 
+/** 押しても何も起きなかったときに添える、押せなかったわけ。なければ空の配列。 */
+export const unclickable = String.raw`function () {
+  const reasons = [];
+  const style = getComputedStyle(this);
+  if (style.visibility !== 'visible') reasons.push('visibility: ' + style.visibility + ' で見えていない');
+  else if (!this.checkVisibility({ opacityProperty: true })) reasons.push('透明（opacity: 0）か、表示されていない');
+  if (style.pointerEvents === 'none') reasons.push('pointer-events: none でマウスを受けない');
+  if (this.disabled || this.getAttribute('aria-disabled') === 'true') reasons.push('disabled');
+  return reasons;
+}`;
+
 /** 裏のタブ（本物の入力が届かない）で押すとき。ページの中で作った click で、isTrusted は false。 */
 export const syntheticClick = String.raw`function (double) {
   this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });

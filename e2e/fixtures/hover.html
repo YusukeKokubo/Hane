@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>載せると出る</title>
+<style>
+  .row { display: flex; gap: 8px; padding: 4px; width: 240px; }
+  .add { visibility: hidden; }
+  @media (hover: hover) { .row:hover .add { visibility: visible; } }
+</style>
+<div class="row"><span>ページ</span><button class="add" aria-label="足す" onclick="document.getElementById('out').textContent = 'added'">＋</button></div>
+<p id="out"></p>

@@ -8,6 +8,7 @@ import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, headless, instance } from './instance.ts';
 import { hoistTab, tabIndex, tabRef } from './control/args.ts';
+import { openPopups } from './popups.ts';
 import { pageCommand, untilDialog } from './control/pageCommands.ts';
 import { helpFor, nearCommands, pageHelp } from './control/help.ts';
 import type { Page } from './page.ts';
@@ -54,11 +55,12 @@ const help = `命令:
   help [命令]              この一覧。命令を指すと、その説明だけ
   ui                       窓の様子（実体、pid、作った時刻、組、タブ）
   tab                      選んでいるタブの一行（open や click などの返事も、この一行だけ）
-  tabs                     今の組のタブ（* が選んでいるもの。行の終わりの @… は、並びが変わっても同じタブを指す名札）
+  tabs                     今の組のタブ（* が選んでいるもの。行の終わりの @… は、並びが変わっても同じタブを指す名札）。
+                           ページが開いた小窓（ログインや支払い）も popup-1 のような名前で後ろに並ぶ
   open <URL か語>          選んでいるタブで開き、読み込み終わるまで待つ（読み込めなければ失敗）
   new [URL]                タブを足す
   select <番号|名札>       今の組の n 番目か、その名札のタブを選ぶ
-  close [番号|名札]        タブを閉じる（省くと選んでいるもの）
+  close [番号|名札|popup-N]  タブか小窓を閉じる（省くと選んでいるタブ）
   back | forward | reload  戻る・進む・読み込み直す（読み込み終わるまで待つ）
   ui-eval <JS>             窓まわりの画面で JS を走らせる
   groups                   組の一覧（[ ] が今の組、^ がバーに並べている組）
@@ -121,6 +123,11 @@ function run(context: ControlContext, args: string[]): Reply {
       return tabText(w);
     }
     case 'close': {
+      const popup = openPopups().find((p) => p.name === arg);
+      if (popup) {
+        popup.window.close();
+        return tabText(w);
+      }
       const tabs = w.store.visibleTabs();
       w.closeTab(arg ? tabs[tabIndex(tabs.map((t) => t.id), arg)]!.id : undefined);
       return tabText(w);
@@ -279,8 +286,14 @@ function tabLines(w: HaneWindow, onlySelected: boolean): string {
   return lines.map((t) => t.line).join('\n') || '（選んでいるタブなし）';
 }
 
+/** 小窓は組に属さないので、どの組を見ていても後ろに並べる。 */
 function tabsText(w: HaneWindow): string {
-  return tabLines(w, false);
+  const popups = openPopups().map((p) => {
+    const wc = p.window.webContents;
+    const opener = w.store.visibleTabs().find((t) => w.pageOf(t.id)?.webContents === p.opener);
+    return `  ${p.name}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}  （小窓${opener ? `。開いたのは ${tabRef(opener.id)}` : ''}）`;
+  });
+  return [tabLines(w, false), ...popups].join('\n');
 }
 
 /** 操作の返事。ほかのタブの題名（メールの件名など）まで出さないよう、選んでいるタブの一行だけ。 */

@@ -7,13 +7,14 @@ import type { HaneWindow } from '../window.ts';
 import type { Page, PageDialog } from '../page.ts';
 import { ControlError, integer, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
 import { withCdp, type Cdp } from './cdp.ts';
-import { callOn, frameByLabel, locatePoint, locateRef, refOf, resolve, runIn, sessionOf, takeSnapshot, type Located } from './dom.ts';
+import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, refOf, resolve, runIn, sessionOf, takeSnapshot, type Located } from './dom.ts';
 import * as input from './input.ts';
 import { parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
 import { emulate, emulationText, parseEmulation } from './emulate.ts';
 import { recordingOf, responseBody, startRecording, stopRecording } from './network.ts';
 import { parseFilter, requestsJson, requestsText, responseHead } from './requests.ts';
 import * as scripts from './scripts.ts';
+import { openPopups } from '../popups.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -82,6 +83,7 @@ function openedTabs(w: HaneWindow, before: ReadonlySet<string>): string {
 async function pageExecute(context: PageCommandContext, name: string, args: string[]): Promise<string> {
   const { w } = context;
   const options = takePageOptions(args);
+  if (options.tab?.startsWith('popup-')) return popupExecute(name, args, options);
   const { page, number, id } = target(w, options);
   const before = new Set(w.store.visibleTabs().map((t) => t.id));
   const line = () => {
@@ -99,7 +101,7 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
     shown: w.selectedPage() === page,
     showHint: `先に \`select ${number}\` を行うこと。`,
     line,
-    after: () => settled(page, surface),
+    after: () => settled(surface),
   };
   if (name === 'dialog') {
     const how = args[0];
@@ -128,6 +130,27 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
     }
   }
   return withCdp(page.webContents, (cdp) => common(cdp, surface, name, args, options));
+}
+
+/** 小窓はタブと違って控え（logs・requests）もダイアログの横取りも持たないので、ページを読み書きする命令だけを受ける。 */
+async function popupExecute(name: string, args: string[], options: PageOptions): Promise<string> {
+  const popups = openPopups();
+  const popup = popups.find((p) => p.name === options.tab);
+  if (!popup) {
+    const names = popups.map((p) => p.name).join('、');
+    throw new ControlError(`${options.tab} の小窓はない（閉じられた）。${names ? `今ある小窓: ${names}` : '今は小窓がない'}`);
+  }
+  if (['logs', 'requests', 'response', 'emulate', 'dialog'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
+  const wc = popup.window.webContents;
+  const surface: Surface = {
+    wc,
+    shown: true,
+    showHint: '',
+    // ログインの小窓は、押すと答えを開いた側へ渡して自分で閉じる。
+    line: () => (wc.isDestroyed() ? `${popup.name}（小窓は閉じた）` : `${popup.name}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}（小窓）`),
+    after: () => (wc.isDestroyed() ? Promise.resolve(surface.line()) : settled(surface)),
+  };
+  return withCdp(wc, (cdp) => common(cdp, surface, name, args, options));
 }
 
 async function uiExecute(context: PageCommandContext, name: string, args: string[]): Promise<string> {
@@ -290,13 +313,13 @@ function requireShown(surface: Surface): void {
 // MARK: 読み込みを待つ
 
 /** 読み込みが終わるのを待ってから、タブの行を返す。 */
-async function settled(page: Page, surface: Surface): Promise<string> {
-  const wc = page.webContents;
+async function settled(surface: Surface): Promise<string> {
+  const wc = surface.wc;
   // 操作から読み込み開始までに少し間があるので、先に一拍おく。
   await sleep(250);
   const deadline = Date.now() + loadTimeout;
   while (wc.isLoading() && Date.now() < deadline) await sleep(100);
-  if (page.log.failure) throw new ControlError(`読み込みに失敗: ${page.log.failure}\n${surface.line()}`);
+  if (surface.page?.log.failure) throw new ControlError(`読み込みに失敗: ${surface.page.log.failure}\n${surface.line()}`);
   return surface.line() + (wc.isLoading() ? '\n（まだ読み込み中。`wait` で続きを待てる）' : '');
 }
 
@@ -350,6 +373,10 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   const watch = await callOn(cdp, element, scripts.watch, [], false);
   let head: string;
   if (surface.shown) {
+    // マウスを載せたときだけ出る要素（visibility で隠し :hover で出す）は、載せて描き直されるまで押せない。
+    // 先にポインタを載せてから測り直すので、手前の要素が受けるかもその後の様子で分かる。
+    const first = await locateRef(cdp, ref, number);
+    await input.hover(cdp, first.point.x, first.point.y, 50);
     const located = await locateRef(cdp, ref, number);
     await input.click(cdp, located.point.x, located.point.y, options);
     head = `${verb} ${located.target} at ${at(located)}`;
@@ -362,7 +389,10 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   // 移った後などで読めなければ、何かが変わったとみなす。
   const effect = (await callOn(cdp, watch, scripts.effect).catch(() => undefined)) as { changed: boolean; layers: string[] } | undefined;
   if (effect && effect.layers.length > 0) return `${head}\n${state}\n（手前の層が出た: ${effect.layers.join('、')}。中身は snapshot の頭に出る）`;
-  if (effect?.changed === false) return `${head}\n${state}\n（押した後、DOM もフォーカスも変わらなかった）`;
+  if (effect?.changed === false) {
+    const reasons = ((await callOn(cdp, element, scripts.unclickable).catch(() => [])) as string[]).join('、');
+    return `${head}\n${state}\n（押した後、DOM もフォーカスも変わらなかった${reasons ? `。押した要素は ${reasons}` : ''}）`;
+  }
   return `${head}\n${state}`;
 }
 
@@ -383,23 +413,34 @@ async function scroll(cdp: Cdp, surface: Surface, args: string[]): Promise<strin
 
 async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
   const full = takeFlag(args, '--full');
+  const hidpi = takeFlag(args, '--hidpi');
   const on = takeOption(args, '--on');
   const file = args[0];
   if (!file) throw new ControlError('保存先がない。例: screenshot /tmp/a.png、screenshot --full /tmp/a.png、screenshot --on 3 /tmp/a.png');
   requireShown(surface);
-  const params: Record<string, unknown> = { format: 'png' };
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true });
+  const ratio = Number(result.value) || 1;
+  // 既定は CSS の画素で撮り、画像の中の位置をそのまま click x,y に渡せるようにする。
+  const scale = hidpi ? 1 : 1 / ratio;
+  const metrics = await cdp.send('Page.getLayoutMetrics');
+  const v = metrics.cssVisualViewport;
+  let clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight };
   if (on !== undefined) {
     const number = integer(on, '--on の要素の番号');
     const { box } = await locateRef(cdp, await refOf(cdp, number), number);
-    const { cssVisualViewport: v } = await cdp.send('Page.getLayoutMetrics');
     if (box.width < 1 || box.height < 1) throw new ControlError(`番号 ${number} の要素は大きさがなく、撮れない。`);
-    params.clip = { x: box.x + v.pageX, y: box.y + v.pageY, width: box.width, height: box.height, scale: 1 };
+    const now = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
+    clip = { x: box.x + now.pageX, y: box.y + now.pageY, width: box.width, height: box.height };
   } else if (full) {
-    params.captureBeyondViewport = true;
+    clip = { x: 0, y: 0, width: metrics.cssContentSize.width, height: metrics.cssContentSize.height };
   }
-  const { data } = await cdp.send('Page.captureScreenshot', params);
-  fs.writeFileSync(file, Buffer.from(data, 'base64'));
-  return file;
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale }, captureBeyondViewport: full });
+  const png = Buffer.from(data, 'base64');
+  fs.writeFileSync(file, png);
+  // PNG の IHDR から、実際に撮れた大きさを読む。
+  const size = `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
+  const unit = hidpi && ratio !== 1 ? `端末の画素。CSS の画素の ${ratio} 倍なので、位置を click x,y に渡すときは ${ratio} で割る` : on !== undefined || full ? 'CSS の画素' : 'CSS の画素。画像の中の位置をそのまま click x,y に渡せる';
+  return `${file}（${size}、${unit}）`;
 }
 
 // MARK: eval と wait
@@ -445,27 +486,39 @@ async function waitCommand(cdp: Cdp, surface: Surface, args: string[]): Promise<
   const deadline = started + timeout * 1000;
   let last = '（まだ確かめられていない）';
   // 常駐の見張りを足さないよう、尋ねるのはこの命令の間だけ。読み込み中は終わるまで待ち、移った先で確かめ続ける。
+  // 中の枠（広告や通話の iframe）はいつまでも読み込み中のことがあり、主フレームの load もそれを待つので、
+  // 読み込みの終わりは待たない。移る先の最初の応答を待っている間だけは、移る前の文書で成り立ったのを取り違えないよう、成り立ったとしない。
   for (;;) {
-    if (!wc.isLoading()) {
-      if (page?.log.failure) throw new ControlError(`読み込みに失敗: ${page.log.failure}\n${surface.line()}`);
-      const report = await Promise.race([
-        checkWait(cdp, { text, selector, js, gone }, label),
-        sleep(Math.max(100, deadline - Date.now())).then(() => undefined),
-      ]);
-      if (report) {
-        last = report.detail;
-        if (report.met && !wc.isLoading()) {
-          const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-          return `${surface.line()}\nwait: 条件が成り立った（${elapsed} 秒後）\n${last}`;
-        }
+    if (!wc.isLoading() && page?.log.failure) throw new ControlError(`読み込みに失敗: ${page.log.failure}\n${surface.line()}`);
+    const report = await Promise.race([
+      checkWait(cdp, { text, selector, js, gone }, label),
+      sleep(Math.max(100, deadline - Date.now())).then(() => undefined),
+    ]);
+    if (report) {
+      last = report.detail;
+      if (report.met && !wc.isWaitingForResponse()) {
+        const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+        return `${surface.line()}\nwait: 条件が成り立った（${elapsed} 秒後）\n${last}`;
       }
     }
     if (Date.now() >= deadline) {
-      throw new ControlError(
-        `条件が成り立たないまま ${timeout} 秒たった。\n最後に見えた状態: ${last}${wc.isLoading() ? '\n（まだ読み込み中）' : ''}\n${surface.line()}`,
-      );
+      throw new ControlError(`条件が成り立たないまま ${timeout} 秒たった。\n最後に見えた状態: ${last}\n${await pageSummary(cdp, wc)}\n${surface.line()}`);
     }
     await sleep(100);
+  }
+}
+
+/** 時間切れのときに、まだ描いている途中なのか、探し方が違うのかを見分ける手がかり。 */
+async function pageSummary(cdp: Cdp, wc: WebContents): Promise<string> {
+  if (wc.isWaitingForResponse()) return 'ページの様子: 移る先の応答を待っている';
+  try {
+    const count = await countInteractive(cdp);
+    const page = (await runIn(cdp, await frameByLabel(cdp, undefined), 'return [document.body ? document.body.innerText.length : 0, document.readyState];')) as [number, string];
+    const loading =
+      page[1] === 'loading' ? '文書を読み込み中' : page[1] === 'interactive' ? '文書は読み終え、画像や中の枠（iframe）を待っている' : wc.isLoading() ? '読み込み中' : '読み込みは終わっている';
+    return `ページの様子: 操作できる要素 ${count} 個（iframe の中も）、主フレームの本文 ${page[0]} 字、${loading}`;
+  } catch {
+    return `ページの様子: ${wc.isLoading() ? '読み込み中' : '読み込みは終わっている'}（中は読めなかった）`;
   }
 }
 
@@ -518,7 +571,7 @@ async function requests(page: Page, surface: Surface, number: number, args: stri
     await startRecording(wc, sink);
     page.log.failure = undefined;
     wc.reload();
-    await settled(page, surface);
+    await settled(surface);
     await quiet(wc);
   }
   if (stop) await stopRecording(wc);

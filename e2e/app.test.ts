@@ -177,6 +177,44 @@ test('長い JavaScript は標準入力から渡せ、知らない命令には�
   assert.doesNotMatch(hane('help', 'click'), /hover/);
 });
 
+test('マウスを載せたときだけ出るボタンも押せる', () => {
+  hane('open', `${site}/hover.html`);
+  hane('hover', '30,15');
+  const add = numberOf(hane('snapshot'), '足す');
+  // ポインタを外へ逃がすとボタンはまた隠れる。押す前に載せ直さなければ、行が受けてしまう。
+  hane('hover', '400,300');
+  assert.match(hane('click', add), /clicked button "＋"/);
+  assert.equal(evaluate('document.getElementById("out").textContent'), 'added');
+});
+
+test('画面は CSS の画素で撮り、--hidpi で端末の画素で撮る', () => {
+  const file = path.join(dataDir(instance), 'e2e-page.png');
+  const [width, height, ratio] = evaluate('[innerWidth, innerHeight, devicePixelRatio]') as number[];
+  assert.match(hane('screenshot', file), new RegExp(`（${width}x${height}、CSS の画素`));
+  assert.match(hane('screenshot', '--hidpi', file), new RegExp(`（${width! * ratio!}x${height! * ratio!}、`));
+});
+
+test('中の枠がいつまでも読み込み中でも、wait は条件を確かめる', () => {
+  hane('eval', 'location.href = "/hang.html"; 1');
+  assert.match(hane('wait', '--text', '本文は出ている', '--timeout', '5'), /条件が成り立った/);
+  assert.match(fails('wait', '--text', 'ない文', '--timeout', '0.5'), /ページの様子: 操作できる要素 \d+ 個.*中の枠（iframe）を待っている/);
+});
+
+test('ページが開いた小窓を tabs に出し、--tab で触れる', async () => {
+  hane('open', `${site}/popup.html`);
+  hane('click', numberOf(hane('snapshot'), '小窓で開く'));
+  let popup: string | undefined;
+  for (let n = 0; n < 30 && !popup; n++) {
+    await new Promise((r) => setTimeout(r, 100));
+    popup = hane('tabs').match(/(popup-\d+)\. 小窓の中/)?.[1];
+  }
+  assert.ok(popup, hane('tabs'));
+  // 小窓は押されると開いた側へ答えを渡して自分で閉じる（ログインの小窓と同じ）。
+  assert.match(hane('click', '--tab', popup, numberOf(hane('snapshot', '--tab', popup), '同意する')), /小窓は閉じた/);
+  assert.equal(evaluate('document.getElementById("out").textContent'), 'message:ok');
+  assert.doesNotMatch(hane('tabs'), /popup-/);
+});
+
 test('タブを足し、選び、閉じて、開き直せる', () => {
   hane('new', `${site}/second.html`);
   const count = hane('tabs').split('\n').length;

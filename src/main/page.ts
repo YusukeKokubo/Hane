@@ -2,6 +2,7 @@
 import { WebContentsView, type ContextMenuParams, type NavigationEntry, type Session } from 'electron';
 import { PageLog, watchPage } from './control/log.ts';
 import { instance } from './instance.ts';
+import { addPopup } from './popups.ts';
 
 export interface PageInfo {
   url: string;
@@ -84,11 +85,13 @@ export class Page {
       // 大きさを指定して開かれた窓（ログインや支払いの小窓）は、開いたページと window.opener でつながっている
       // 必要があるので、Electron に小窓として開かせる。それ以外はタブで開く。
       if (disposition === 'new-window') {
-        return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { session, sandbox: true } } };
+        // 出すのは addPopup に任せる（窓を見せずに動かしているときは見せずに出す）。
+        return { action: 'allow', overrideBrowserWindowOptions: { show: false, autoHideMenuBar: true, webPreferences: { session, sandbox: true } } };
       }
       hooks.onOpen(url, disposition);
       return { action: 'deny' };
     });
+    wc.on('did-create-window', (window) => addPopup(window, wc));
   }
 
   get webContents() {

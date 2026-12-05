@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>小窓を開く</title>
+<button onclick="openPopup()">小窓で開く</button>
+<p id="out"></p>
+<script>
+  // 開いた小窓とつながっているか（ログインの小窓は popup.closed と postMessage で開いた側へ知らせる）。
+  function openPopup() {
+    const popup = window.open('popup-inner.html', '', 'width=400,height=300');
+    addEventListener('message', (e) => { document.getElementById('out').textContent = 'message:' + e.data; });
+    setTimeout(() => { if (popup.closed) document.getElementById('out').textContent = 'closed'; }, 500);
+  }
+</script>

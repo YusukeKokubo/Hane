@@ -2,6 +2,7 @@
 export const pageHelp = `
 どの命令にも --tab <番号|名札> が付けられる（tabs の番号か、行の終わりの @… の名札。省くと選んでいるタブ）。
 番号は並びが変わるとずれるので、自分で開いたタブは名札で指すと取り違えない。眠っているタブには使えない。
+ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog は使えない）。
 どの命令も --stdin を付けると、標準入力の中身を最後の引数にする（長い JavaScript や文章を、シェルの引用なしで渡せる）。
 例: hanectl eval --stdin < a.js、hanectl fill 3 --stdin < 本文.txt
 本物の入力（click・hover・drag・press・type・wheel）と screenshot は、窓に出ているタブにだけ効く。
@@ -23,17 +24,22 @@ export const pageHelp = `
   wait                   読み込みが終わるのを待つ
   wait [--text <文字列>] [--selector <CSSセレクタ>] [--js <式>] [--gone] [--timeout 秒] [--frame <フレーム>]
                          条件が成り立つまで待つ。複数並べるとすべてが成り立つまで。--gone は逆で、消えるまで。
-                         --timeout は既定 10 秒、最大 100 秒。時間切れは失敗で、最後に見えた状態を理由に出す
+                         --timeout は既定 10 秒、最大 100 秒。読み込みの途中でも、中の枠が読み込み中でも確かめる。
+                         時間切れは失敗で、最後に見えた状態と、操作できる要素の数・本文の字数・読み込みの様子を出す
   scroll [down|up|top|bottom|pagedown|pageup|<番号>] [画素]
                          ページをスクロールする。番号なら、その要素を画面の中へ
-  screenshot [--full] [--on <番号>] <保存先>
-                         見えている所を PNG で撮る。--full はページの下まで全部、--on はその要素だけ
+  screenshot [--full] [--on <番号>] [--hidpi] <保存先>
+                         見えている所を PNG で撮る。--full はページの下まで全部、--on はその要素だけ。
+                         CSS の画素で撮るので、画像の中の位置をそのまま click x,y に渡せる。
+                         --hidpi は端末の画素（Retina で 2 倍）で細かく撮る。返事に撮れた大きさと画素の単位が出る
 
 ページを操作する（番号は直前の snapshot のもの）
   click [--double] [--right] [--with <修飾>] <番号|x,y>
                          要素の真ん中か、位置 x,y（CSS の画素。ページの左上から）を本物のマウスで押す。
                          iframe の中（別のサイトも）も押せる。ほかの要素に覆われていれば、手前の要素が受けると添える。
-                         ダイアログやメニューが出たら（手前の層が出た: …）、何も変わらなければそう添える。
+                         マウスを載せたときだけ出る要素も押せるよう、先にポインタを載せて一拍おいてから押す。
+                         ダイアログやメニューが出たら（手前の層が出た: …）、何も変わらなければそう添え、
+                         visibility: hidden や pointer-events: none など、押せなかったわけが分かれば併せて出す。
                          --with opt や --with cmd+shift で修飾キーを押しながら。
                          裏のタブでは、番号の要素にページの中で作った click を送る（isTrusted は false）
   hover <番号|x,y>        ポインタをそこへ動かす
