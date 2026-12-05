@@ -390,7 +390,8 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   const effect = (await callOn(cdp, watch, scripts.effect).catch(() => undefined)) as
     | { pressed: boolean; hidden: boolean; changed: boolean; layers: string[] }
     | undefined;
-  if (surface.shown && effect && !effect.pressed && !effect.changed) {
+  // 時計や既読の表示などで DOM がいつも変わるページもあるので、変わったかどうかに関わらず知らせる。
+  if (surface.shown && effect && !effect.pressed) {
     const why = effect.hidden
       ? 'Hane の窓がほかの窓に隠れていて（ページの visibilityState が hidden）、Chromium が捨てたと見られる。窓を少しでも見える所に出してから押し直すこと'
       : 'ページが capture で止めたか、押した位置に別のものがある';
