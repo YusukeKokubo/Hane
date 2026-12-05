@@ -284,6 +284,14 @@ test('窓を撮れる', () => {
   assert.ok(fs.statSync(file).size > 1000);
 });
 
+test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
+  const pid = (text: string) => text.match(/^pid (\d+)/m)?.[1];
+  const before = pid(hane('ui'));
+  const after = pid(hane('restart'));
+  assert.ok(before && after && before !== after, `${before} → ${after}`);
+  assert.match(hane('start'), new RegExp(`もう動いている（pid ${after}）`));
+});
+
 test('終えて起こし直すと、タブは眠ったまま戻り、選ぶと起きる', async () => {
   hane('open', `${site}/second.html`);
   hane('new', `${site}/form.html`);

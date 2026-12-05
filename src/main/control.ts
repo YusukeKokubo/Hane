@@ -81,6 +81,8 @@ const help = `命令:
   settings-eval <JS>       設定の窓（開いていなければ開く）で JS を走らせ、値を JSON で返す
   settings-screenshot <保存先>  設定の窓を PNG で撮る
   quit                     終える
+  start                    動いていなければ起こす（普段使いの実体は ~/Applications の Hane.app で起こす）
+  restart                  終えて、プロセスが消えるのを待ってから起こし直す（作り直した Hane.app に入れ替えた後など）
 ${keyNavHelp}`;
 
 function run(context: ControlContext, args: string[]): Reply {
