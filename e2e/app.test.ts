@@ -157,6 +157,8 @@ test('同じ名前の要素は行の文で見分けられ、名前で絞れる',
   assert.match(filtered[2]!, new RegExp(`^\\[${mikan}\\]`));
   hane('click', mikan);
   assert.equal(evaluate('document.getElementById("out").textContent'), 'del:みかん');
+  // --limit で打ち切った後ろに当てはまる要素があっても、「ない」と言い切らない。
+  assert.match(hane('snapshot', '--role', 'button', '--name', '確かめ', '--limit', '1'), /先頭の 1 個には当てはまる要素はない。残りの \d+ 個は --limit で打ち切って見ていない/);
 });
 
 test('ファイルを選ぶ欄にファイルを入れられる', () => {

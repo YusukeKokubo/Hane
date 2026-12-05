@@ -180,8 +180,14 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       // 絞るときは、後ろのほうの要素も探せるよう上限をかけない。
       const result = await takeSnapshot(cdp, options.limit ?? (filtering ? Number.MAX_SAFE_INTEGER : 300), filtering ? filter : undefined);
       const lines = result.lines;
-      if (filtering && result.shown === 0 && result.refs.length > 0) lines.push(`（当てはまる要素はない。操作できる要素は全部で ${result.refs.length} 個）`);
-      if (result.skipped > 0) lines.push(`… ほか ${result.skipped} 個の要素を省略（snapshot --limit <数> で増やせる）`);
+      if (filtering && result.skipped > 0) {
+        // --limit で打ち切った後ろは、当てはまるかを見ていない。「ない」と言い切ると取り違える。
+        const head = result.shown === 0 ? `先頭の ${result.refs.length} 個には当てはまる要素はない。` : '';
+        lines.push(`（${head}残りの ${result.skipped} 個は --limit で打ち切って見ていない。--limit を外すと全部から探す）`);
+      } else {
+        if (filtering && result.shown === 0 && result.refs.length > 0) lines.push(`（当てはまる要素はない。操作できる要素は全部で ${result.refs.length} 個）`);
+        if (result.skipped > 0) lines.push(`… ほか ${result.skipped} 個の要素を省略（snapshot --limit <数> で増やせる）`);
+      }
       if (result.refs.length === 0) {
         lines.push(
           wc.isLoading()
