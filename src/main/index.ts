@@ -16,12 +16,12 @@ import { Swipe } from './swipe.ts';
 import { HaneWindow } from './window.ts';
 
 useInstanceDataDir();
-// 窓を見せずに動かす実体の窓は、ほかの窓の下に丸ごと隠れることがある。macOS がそれを知らせると Chromium は
-// ページを隠れたものと扱い、本物の入力も撮影も効かなくなるので、隠れたかどうかを見るのをやめさせる。
-if (headless) {
-  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-  app.commandLine.appendSwitch('disable-features', 'MacWebContentsOcclusion');
-}
+// 窓がほかの窓の下に丸ごと隠れると、Chromium はページを隠れたものと扱う。そのとき新しく出したタブのページは、
+// 一枚目の絵を出すまで押す・打つ事象を捨てるので、覆われた窓では hanectl の入力も撮影も効かなくなる。
+// 起こしたいときだけ起こす口（setBackgroundThrottling、capturePage）では、起こした直後の押す事象も捨てられたので、
+// 隠れたかどうかを見るのをやめさせる。代わりに、覆われた窓の選んでいるタブは描き続ける（窓は最小化すれば止まる）。
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'MacWebContentsOcclusion');
 // Electron は User-Agent にアプリの名前と Electron の版を足す。Google のログインは、それを見て「対応していないブラウザ」と断る
 // （myaccount.google.com/not-supported へ飛ばす）ので、Chrome と同じ形にする。
 app.userAgentFallback = app.userAgentFallback.replace(/ (?:hane|Electron)\/\S+/gi, '');

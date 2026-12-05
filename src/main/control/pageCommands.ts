@@ -408,7 +408,7 @@ async function clickReply(cdp: Cdp, head: string, state: string, watched: { elem
   // 時計や既読の表示などで DOM がいつも変わるページもあるので、変わったかどうかに関わらず知らせる。
   if (real && effect && !effect.pressed) {
     const why = effect.hidden
-      ? 'Hane の窓がほかの窓に隠れていて（ページの visibilityState が hidden）、Chromium が捨てたと見られる。窓を少しでも見える所に出してから押し直すこと'
+      ? 'Hane の窓が最小化されているなどで画面に出ておらず（ページの visibilityState が hidden）、Chromium が捨てたと見られる。窓を画面に出してから押し直すこと'
       : 'ページが capture で止めたか、押した位置に別のものがある';
     return `${head}\n${state}\n（押す事象（pointerdown・mousedown）がページに届かなかった。${why}）`;
   }

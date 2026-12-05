@@ -77,7 +77,7 @@ bin/hanectl help
 bin/hanectl quit              # ビルドし直したら quit してから触る（ui の作った時刻で確かめる）
 ```
 
-入力（click・press・type など）と screenshot は窓に出ているタブにだけ効く（裏のタブでは CDP の入力が何も起こさず、撮影は返ってこない）。`HANE_CDP_PORT=9222` を付けて dev を起こすと remote debugging の口が開き、chrome-devtools MCP などからつなげる。`HANE_HEADLESS=1` を付けて起こすと窓を見せずに動かす（`ui` の二行目に出る）。窓を出さないままだと Chromium がページを隠れたものと扱い、`requestAnimationFrame` が止まり、時計が 1 秒に 1 回に絞られ、撮れもしなかったので、透明でマウスも素通しの窓を前に出さずに出している。その窓がほかの窓の下に丸ごと隠れても同じことが起きた（クリックもキーも届かず、撮影は `UnknownVizError`）ので、窓を見せないときは隠れたかどうかを Chromium に見させない（`disable-backgrounding-occluded-windows` と `MacWebContentsOcclusion` の無効化）。窓を見せて動かす dev の実体では切っていないので、窓が丸ごと隠れると入力が効かなくなる。hanectl で確かめるときは `HANE_HEADLESS=1` で起こす。
+入力（click・press・type など）と screenshot は窓に出ているタブにだけ効く（裏のタブでは CDP の入力が何も起こさず、撮影は返ってこない）。`HANE_CDP_PORT=9222` を付けて dev を起こすと remote debugging の口が開き、chrome-devtools MCP などからつなげる。`HANE_HEADLESS=1` を付けて起こすと窓を見せずに動かす（`ui` の二行目に出る）。窓を出さないままだと Chromium がページを隠れたものと扱い、`requestAnimationFrame` が止まり、時計が 1 秒に 1 回に絞られ、撮れもしなかったので、透明でマウスも素通しの窓を前に出さずに出している。その窓がほかの窓の下に丸ごと隠れても同じことが起きた（クリックもキーも届かず、撮影は `UnknownVizError`）。普段使いでも、覆われた窓で新しく出したタブは一枚目の絵を出すまで押す事象を捨てる（mousemove だけ届く）ので、どの実体でも隠れたかどうかを Chromium に見させない（`disable-backgrounding-occluded-windows` と `MacWebContentsOcclusion` の無効化）。代わりに覆われた窓の選んでいるタブは描き続け、回るアニメーションがあると GPU 9% と renderer 5% ほどを使う。最小化した窓は、これでも止まって押せない。hanectl で確かめるときは `HANE_HEADLESS=1` で起こす。
 
 データは `~/Library/Application Support/Hane Electron/`（dev などは `instances/<名前>/` の下）。
 
