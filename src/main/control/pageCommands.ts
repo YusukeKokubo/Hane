@@ -387,7 +387,15 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   }
   const state = await surface.after();
   // 移った後などで読めなければ、何かが変わったとみなす。
-  const effect = (await callOn(cdp, watch, scripts.effect).catch(() => undefined)) as { changed: boolean; layers: string[] } | undefined;
+  const effect = (await callOn(cdp, watch, scripts.effect).catch(() => undefined)) as
+    | { pressed: boolean; hidden: boolean; changed: boolean; layers: string[] }
+    | undefined;
+  if (surface.shown && effect && !effect.pressed && !effect.changed) {
+    const why = effect.hidden
+      ? 'Hane の窓がほかの窓に隠れていて（ページの visibilityState が hidden）、Chromium が捨てたと見られる。窓を少しでも見える所に出してから押し直すこと'
+      : 'ページが capture で止めたか、押した位置に別のものがある';
+    return `${head}\n${state}\n（押す事象（pointerdown・mousedown）がページに届かなかった。${why}）`;
+  }
   if (effect && effect.layers.length > 0) return `${head}\n${state}\n（手前の層が出た: ${effect.layers.join('、')}。中身は snapshot の頭に出る）`;
   if (effect?.changed === false) {
     const reasons = ((await callOn(cdp, element, scripts.unclickable).catch(() => [])) as string[]).join('、');

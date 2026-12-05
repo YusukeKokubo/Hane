@@ -43,6 +43,11 @@ return function () {
                   checked: this.checked, element: this };
   watch.observer = new MutationObserver(() => { watch.changed = true; watch.observer.disconnect(); });
   watch.observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // 押す事象がページに届いたか。窓が隠れていると、動かす事象は届くのに押す事象は捨てられる。
+  watch.pressed = false;
+  watch.onPress = () => { watch.pressed = true; };
+  addEventListener('pointerdown', watch.onPress, true);
+  addEventListener('mousedown', watch.onPress, true);
   return watch;
 };
 })()`;
@@ -50,7 +55,11 @@ return function () {
 export const effect = '(function () {\n' + layers + String.raw`
 return function () {
   this.observer.disconnect();
+  removeEventListener('pointerdown', this.onPress, true);
+  removeEventListener('mousedown', this.onPress, true);
   return {
+    pressed: this.pressed,
+    hidden: document.visibilityState === 'hidden',
     changed: this.changed || document.activeElement !== this.focus || location.href !== this.url || this.element.checked !== this.checked,
     layers: frontLayers().filter(layer => !this.layers.has(layer)).reverse().map(layerLabel)
   };
