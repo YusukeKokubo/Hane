@@ -278,7 +278,9 @@ test('窓まわりの画面を読んで、タブを押して選べる', () => {
 
 test('窓を撮れる', () => {
   const file = path.join(dataDir(instance), 'e2e-window.png');
-  hane('window-screenshot', file);
+  // ui-click の x,y と同じ CSS の画素で撮れていること（窓の幅はページの幅と同じ）。
+  const [width] = evaluate('[innerWidth]') as number[];
+  assert.match(hane('window-screenshot', file), new RegExp(`（${width}x\\d+、CSS の画素`));
   assert.ok(fs.statSync(file).size > 1000);
 });
 

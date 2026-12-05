@@ -66,6 +66,8 @@ return function () {
 };
 })()`;
 
+export const isFrame = String.raw`function () { return this.localName === 'iframe' || this.localName === 'frame'; }`;
+
 /** 押しても何も起きなかったときに添える、押せなかったわけ。なければ空の配列。 */
 export const unclickable = String.raw`function () {
   const reasons = [];

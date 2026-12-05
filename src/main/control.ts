@@ -67,7 +67,7 @@ const help = `命令:
   group <名前>             組を切り替える（「グループなし」で組に入っていないタブ）
   group-new <名前>         組を作って切り替える
   menu <項目名>            メニューの項目を押す（例: menu 新しいタブ）
-  window-screenshot <保存先>  窓全体（窓まわり＋ページ）を PNG で撮る
+  window-screenshot <保存先>  窓全体（窓まわり＋ページ）を CSS の画素の PNG で撮る
   stats                    プロセスごとのメモリと CPU、それぞれが描いているページ（別のサイトの iframe も）と
                            その JS ヒープ・DOM の数
   history [件数]           最近の履歴（既定は10件。回数と見ていた秒数つき）
@@ -183,7 +183,7 @@ function run(context: ControlContext, args: string[]): Reply {
       return new Promise((resolve) => setTimeout(() => resolve(tabText(w)), 100));
     }
     case 'window-screenshot':
-      return windowScreenshot(w).then((png) => save(arg, png));
+      return windowScreenshot(w).then((png) => `${save(arg, png)}（${png.readUInt32BE(16)}x${png.readUInt32BE(20)}、CSS の画素。画像の中の位置をそのまま ui-click x,y に渡せる）`);
     case 'settings-eval':
     case 'settings-screenshot': {
       // 開いていなければ開き、読み込みを待ってから触る。
@@ -325,7 +325,9 @@ async function windowScreenshot(w: HaneWindow): Promise<Buffer> {
     await drawUi();
     await drawPage();
   }
-  return nativeImage.createFromBitmap(canvas, { width, height, scaleFactor: scale }).toPNG();
+  // ui-click の x,y と同じ CSS の画素にそろえる（端末の画素のままだと、読んだ位置を倍率で割る手間が要る）。
+  const image = nativeImage.createFromBitmap(canvas, { width, height });
+  return image.resize({ width: Math.round(width / scale), height: Math.round(height / scale), quality: 'best' }).toPNG();
 }
 
 /**

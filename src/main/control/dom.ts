@@ -199,6 +199,8 @@ export interface Located {
   /** 押した位置で事象を受ける要素の名札。 */
   target: string;
   box: { x: number; y: number; width: number; height: number };
+  /** 位置で指したとき、その位置で事象を受ける要素。 */
+  hit?: Handle;
 }
 
 async function viewport(cdp: Cdp): Promise<{ width: number; height: number }> {
@@ -259,5 +261,5 @@ export async function locatePoint(cdp: Cdp, point: Point): Promise<Located> {
   }
   const hit = await hitAt(cdp, '', point);
   const target = hit ? await callOn(cdp, hit, scripts.describe) : '(なにもない)';
-  return { point, target, box: { x: point.x, y: point.y, width: 0, height: 0 } };
+  return { point, target, box: { x: point.x, y: point.y, width: 0, height: 0 }, hit };
 }

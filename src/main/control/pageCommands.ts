@@ -7,7 +7,7 @@ import type { HaneWindow } from '../window.ts';
 import type { Page, PageDialog } from '../page.ts';
 import { ControlError, integer, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
 import { withCdp, type Cdp } from './cdp.ts';
-import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, refOf, resolve, runIn, sessionOf, takeSnapshot, type Located } from './dom.ts';
+import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, refOf, resolve, runIn, sessionOf, takeSnapshot, type Handle, type Located } from './dom.ts';
 import * as input from './input.ts';
 import { parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
 import { emulate, emulationText, parseEmulation } from './emulate.ts';
@@ -362,8 +362,12 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   if (!/^\d+$/.test(reference)) {
     requireShown(surface);
     const located = await locate(cdp, wc, reference);
+    // 別のプロセスの iframe の中を押した事象は、このページの window を通らないので見張らない。
+    const hit = located.hit && !(await callOn(cdp, located.hit, scripts.isFrame)) ? located.hit : undefined;
+    const watch = hit && (await callOn(cdp, hit, scripts.watch, [], false));
     await input.click(cdp, located.point.x, located.point.y, options);
-    return `${verb} ${located.target} at ${at(located)}\n${await surface.after()}`;
+    const state = await surface.after();
+    return clickReply(cdp, `${verb} ${located.target} at ${at(located)}`, state, hit && watch ? { element: hit, watch } : undefined, true);
   }
 
   const number = Number(reference);
@@ -385,13 +389,18 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
     await callOn(cdp, element, scripts.syntheticClick, [options.double]);
     head = `${verb} ${ref.role} "${ref.name}"（裏のタブなので、ページの中で作った click を送った。isTrusted は false）`;
   }
-  const state = await surface.after();
+  return clickReply(cdp, head, await surface.after(), { element, watch }, surface.shown);
+}
+
+/** 押した後の様子に、押す事象が届いたか、手前の層が出たか、何も変わらなかったかを添える。 */
+async function clickReply(cdp: Cdp, head: string, state: string, watched: { element: Handle; watch: Handle } | undefined, real: boolean): Promise<string> {
+  if (!watched) return `${head}\n${state}`;
   // 移った後などで読めなければ、何かが変わったとみなす。
-  const effect = (await callOn(cdp, watch, scripts.effect).catch(() => undefined)) as
+  const effect = (await callOn(cdp, watched.watch, scripts.effect).catch(() => undefined)) as
     | { pressed: boolean; hidden: boolean; changed: boolean; layers: string[] }
     | undefined;
   // 時計や既読の表示などで DOM がいつも変わるページもあるので、変わったかどうかに関わらず知らせる。
-  if (surface.shown && effect && !effect.pressed) {
+  if (real && effect && !effect.pressed) {
     const why = effect.hidden
       ? 'Hane の窓がほかの窓に隠れていて（ページの visibilityState が hidden）、Chromium が捨てたと見られる。窓を少しでも見える所に出してから押し直すこと'
       : 'ページが capture で止めたか、押した位置に別のものがある';
@@ -399,7 +408,7 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   }
   if (effect && effect.layers.length > 0) return `${head}\n${state}\n（手前の層が出た: ${effect.layers.join('、')}。中身は snapshot の頭に出る）`;
   if (effect?.changed === false) {
-    const reasons = ((await callOn(cdp, element, scripts.unclickable).catch(() => [])) as string[]).join('、');
+    const reasons = ((await callOn(cdp, watched.element, scripts.unclickable).catch(() => [])) as string[]).join('、');
     return `${head}\n${state}\n（押した後、DOM もフォーカスも変わらなかった${reasons ? `。押した要素は ${reasons}` : ''}）`;
   }
   return `${head}\n${state}`;
