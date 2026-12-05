@@ -1,5 +1,6 @@
 import { app, type BaseWindow } from 'electron';
 import type { SleepDelays } from '../shared/sleep.ts';
+import { wasteIntervalMs, wasteWindowMs } from '../shared/waste.ts';
 import { dataDir, instanceName, socketPath } from '../shared/paths.ts';
 
 export const instance = instanceName();
@@ -11,6 +12,10 @@ export const headless = instance !== 'default' && process.env.HANE_HEADLESS === 
 /** 眠らせるまでの時間を縮める（通し確認で、待たずに確かめるため）。普段使いの実体では効かない。 */
 const sleepMs = instance !== 'default' ? Number(process.env.HANE_SLEEP_DELAY_MS) : NaN;
 export const sleepDelays: SleepDelays | undefined = sleepMs > 0 ? { idle: sleepMs, heavy: sleepMs } : undefined;
+
+/** 無駄遣いを測る間隔を縮める（通し確認で、待たずに確かめるため）。ならす幅は間隔の 3 回分。普段使いの実体では効かない。 */
+const wasteMs = instance !== 'default' ? Number(process.env.HANE_WASTE_INTERVAL_MS) : NaN;
+export const wasteTiming = wasteMs > 0 ? { interval: wasteMs, window: wasteMs * 3 } : { interval: wasteIntervalMs, window: wasteWindowMs };
 
 /**
  * 窓を出す。見せずに動かすときは、透明でマウスも素通しの窓を、前に出さずに出す。

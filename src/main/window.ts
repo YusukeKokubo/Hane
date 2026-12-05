@@ -25,6 +25,7 @@ import { nextSleepCheck, pageBytes, shouldSleep } from '../shared/sleep.ts';
 import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
 import { headless, instance, instanceDir, present, sleepDelays } from './instance.ts';
 import type { Downloads } from './downloads.ts';
+import { wasteViews } from './waste.ts';
 import { permissionSite } from '../shared/permissions.ts';
 import { Page } from './page.ts';
 import type { Profile } from './profiles.ts';
@@ -65,6 +66,8 @@ export interface WindowHooks {
   closed(window: HaneWindow): void;
   /** タブ切り替えや窓の出入りを機に、全窓の休眠対象を見直す。 */
   sleepIdle(): void;
+  /** 窓（プロファイルの id）を前に出して、そのページを選ぶ。 */
+  showPage(windowId: string, tabId: string): void;
 }
 
 const newId = () => crypto.randomUUID();
@@ -255,6 +258,9 @@ export class HaneWindow {
         break;
       case 'downloadsClear':
         this.downloads.clear();
+        break;
+      case 'showWaste':
+        this.hooks.showPage(command.windowId, command.tabId);
         break;
       case 'createProfile':
         this.hooks.createProfile(command.name);
@@ -571,6 +577,7 @@ export class HaneWindow {
       instance,
       profile: this.profile.name,
       downloads: this.downloads.views(),
+      waste: wasteViews(),
       groups: this.store.groups,
       currentGroupId: this.store.currentGroupId,
       tabs: this.store.tabs.map((t) => shown(this.tabView(t.id, t.groupId))),
@@ -893,6 +900,15 @@ export class HaneWindow {
     const index = groupId === undefined ? 0 : this.store.tabs.filter((t) => t.groupId === groupId).findIndex((t) => t.id === id);
     this.closedTabs.push({ saved, groupId, index, bookmarkId: this.store.bookmarkOfPage(id)?.id });
     if (this.closedTabs.length > closedTabLimit) this.closedTabs.shift();
+  }
+
+  /** 生きているページと、それを描いているプロセス。無駄遣いを測るために使う（main/waste.ts）。 */
+  livePages(): { id: string; title: string; pids: number[]; shown: boolean }[] {
+    return [...this.contents].flatMap(([id, content]) => {
+      if (content.kind !== 'live' || content.page.webContents.isDestroyed()) return [];
+      const wc = content.page.webContents;
+      return [{ id, title: wc.getTitle() || wc.getURL(), pids: processIds(wc), shown: content.page === this.shown }];
+    });
   }
 
   /** 今この窓に出しているページのプロセス（別のサイトの iframe のものも）。眠らせても返らないプロセスを数えないために使う。 */

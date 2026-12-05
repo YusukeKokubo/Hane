@@ -13,6 +13,7 @@ import { installMenu } from './menu.ts';
 import { Profile, loadProfiles, saveProfiles, type ProfileInfo } from './profiles.ts';
 import { makeDefaultBrowser, openSettings } from './settings.ts';
 import { Swipe } from './swipe.ts';
+import { watchWaste } from './waste.ts';
 import { HaneWindow } from './window.ts';
 
 useInstanceDataDir();
@@ -121,6 +122,12 @@ function openProfile(slot: ProfileSlot): HaneWindow {
       if (!quitting) saveProfileList();
     },
     sleepIdle: sleepAllIdlePages,
+    showPage(windowId, tabId) {
+      const target = windows.find((w) => w.profile.id === windowId);
+      if (!target) return;
+      reveal(target);
+      target.select(tabId);
+    },
   });
   profile.window = w;
   windows.unshift(w);
@@ -218,5 +225,11 @@ void app.whenReady().then(() => {
   powerMonitor.on('suspend', away);
   powerMonitor.on('unlock-screen', back);
   powerMonitor.on('resume', back);
+  watchWaste(
+    () => windows,
+    () => {
+      for (const w of windows) w.refresh();
+    },
+  );
   startControlServer({ front, buildTime, keyNav });
 });

@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>回り続ける</title>
+<p>裏に回っても JS を回し続ける。</p>
+<script>
+  // 裏のタブの時計は 1 秒に 1 回に絞られるので、一回ごとに長く回す。
+  setInterval(() => {
+    const start = performance.now();
+    while (performance.now() - start < 300) {}
+  }, 400);
+</script>

@@ -4,6 +4,7 @@ import { app, webContents, type WebContents } from 'electron';
 import type { HaneWindow } from '../window.ts';
 import { withCdp } from './cdp.ts';
 import { popupOf } from '../popups.ts';
+import { cpuPercent, wasteViews } from '../waste.ts';
 
 const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 
@@ -61,11 +62,16 @@ export async function statsText(w: HaneWindow): Promise<string> {
     }
   }
   const total = metrics.reduce((sum, m) => sum + m.memory.workingSetSize * 1024, 0);
-  const lines = [`プロセス（working set。共有分も入る。合計 ${mb(total)}）`];
+  const lines = [`プロセス（working set。共有分も入る。合計 ${mb(total)}。CPU は 30 秒ならし）`];
   for (const m of [...metrics].sort((a, b) => b.memory.workingSetSize - a.memory.workingSetSize)) {
     const name = m.type === 'Utility' && m.serviceName ? `Utility(${m.serviceName})` : m.type;
-    lines.push(`  ${name.padEnd(12)} pid ${String(m.pid).padEnd(6)} ${mb(m.memory.workingSetSize * 1024).padStart(9)}  CPU ${m.cpu.percentCPUUsage.toFixed(1)}%`);
+    lines.push(`  ${name.padEnd(12)} pid ${String(m.pid).padEnd(6)} ${mb(m.memory.workingSetSize * 1024).padStart(9)}  CPU ${cpuPercent(m.pid)?.toFixed(1) ?? '-'}%`);
     for (const owner of owners.get(m.pid) ?? []) lines.push(`      ${owner}`);
   }
+  const waste = wasteViews();
+  lines.push(
+    waste.length > 0 ? '見ていないのに CPU を食っているページ（帯と Dock に出している）' : '見ていないのに CPU を食っているページはない',
+    ...waste.map((v) => `  ${v.percent}%  ${v.title}  ${v.where}`),
+  );
   return lines.join('\n');
 }

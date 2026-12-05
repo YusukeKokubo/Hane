@@ -48,12 +48,26 @@ export interface DownloadView {
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
 }
 
+/** 見ていないのに CPU を食っているページ（shared/waste.ts）。窓はプロファイルの id で指す。 */
+export interface WasteView {
+  windowId: string;
+  /** タブ（ブックマークのページも）の id。 */
+  id: string;
+  title: string;
+  /** どこにあるか（「裏のタブ」「別の窓に出ている」）。 */
+  where: string;
+  /** ならした CPU（%、整数）。 */
+  percent: number;
+}
+
 export interface UiState {
   instance: string;
   /** この窓のプロファイルの名前。 */
   profile: string;
   /** アプリ全体のダウンロード。新しいものが先。 */
   downloads: DownloadView[];
+  /** アプリ全体で、見ていないのに CPU を食っているページ。多い順。 */
+  waste: WasteView[];
   groups: Group[];
   /** 今出している組。'' はグループなし。 */
   currentGroupId: string;
@@ -95,6 +109,8 @@ export type UiCommand =
   | { type: 'downloadReveal'; id: string }
   | { type: 'downloadCancel'; id: string }
   | { type: 'downloadsClear' }
+  /** 無駄遣いの一覧から、そのページの窓を前に出して選ぶ。 */
+  | { type: 'showWaste'; windowId: string; tabId: string }
   | { type: 'createProfile'; name: string }
   /** 右クリックのメニュー。本体が出す。 */
   | { type: 'tabMenu'; id: string }

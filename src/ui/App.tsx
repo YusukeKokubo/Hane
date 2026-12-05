@@ -8,6 +8,7 @@ import type { GroupNaming, UiState } from '../shared/protocol.ts';
 import { AddressBar } from './AddressBar.tsx';
 import { BookmarkEditor } from './BookmarkEditor.tsx';
 import { DownloadsButton } from './Downloads.tsx';
+import { WasteButton } from './Waste.tsx';
 import { FindBar } from './FindBar.tsx';
 import { GroupNamer } from './GroupNamer.tsx';
 import { ProfileNamer } from './ProfileNamer.tsx';
@@ -77,6 +78,7 @@ export function App() {
                 </button>
               </Show>
               <AddressBar url={state().selected?.url ?? ''} tabId={state().selected?.id} focusRequest={addressFocus()} suggestions={suggestions()} />
+              <WasteButton waste={state().waste} />
               <DownloadsButton downloads={state().downloads} />
               <PasswordFillButton fill={state().passwordFill} enabled={!!state().selected && state().selected?.kind !== 'blank'} />
             </div>

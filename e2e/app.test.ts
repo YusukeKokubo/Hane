@@ -12,7 +12,8 @@ import { dataDir } from '../src/shared/paths.ts';
 const root = path.resolve(import.meta.dirname, '..');
 const instance = process.env.HANE_E2E_INSTANCE || 'e2e';
 assert.notEqual(instance, 'default', '普段使いの実体では回さない');
-const env: NodeJS.ProcessEnv = { ...process.env, HANE_INSTANCE: instance, HANE_HEADLESS: '1' };
+// 無駄遣いは 0.3 秒おきに測って 0.9 秒でならす（待たずに確かめるため）。
+const env: NodeJS.ProcessEnv = { ...process.env, HANE_INSTANCE: instance, HANE_HEADLESS: '1', HANE_WASTE_INTERVAL_MS: '300' };
 
 /** hanectl を一つ走らせて返事を返す。失敗は返事の文面ごと投げる。 */
 function hane(...args: string[]): string {
@@ -284,6 +285,23 @@ test('窓を撮れる', () => {
   const [width] = evaluate('[innerWidth]') as number[];
   assert.match(hane('window-screenshot', file), new RegExp(`（${width}x\\d+、CSS の画素`));
   assert.ok(fs.statSync(file).size > 1000);
+});
+
+test('裏で CPU を食い続けるページを帯と stats に出し、一覧から選ぶとそのタブへ移る', async () => {
+  hane('new', `${site}/busy.html`);
+  hane('new', `${site}/second.html`);
+  const button = () => hane('ui-eval', 'document.querySelector(".waste button")?.textContent ?? null');
+  let shown = 'null';
+  for (let n = 0; n < 50 && !shown.includes('⚡'); n++) {
+    await new Promise((r) => setTimeout(r, 100));
+    shown = button();
+  }
+  assert.match(shown, /⚡︎\d/);
+  assert.match(hane('stats'), /見ていないのに CPU を食っているページ[^\n]*\n\s+\d+%\s+回り続ける\s+裏のタブ/);
+  hane('ui-click', numberOf(hane('ui-snapshot'), '見ていないのに CPU を食っているページ'));
+  hane('ui-click', numberOf(hane('ui-snapshot'), '回り続ける'));
+  assert.match(hane('tab'), /^\*.*回り続ける/);
+  hane('close');
 });
 
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
