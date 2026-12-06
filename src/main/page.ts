@@ -126,7 +126,7 @@ export class Page {
   restore(entries: NavigationEntry[], index: number): Promise<void> {
     // Electron は戻した履歴を、webContents が持つ User-Agent の上書きで読ませる。その上書きにはクライアントヒントの中身がないので、
     // navigator.userAgentData.brands も Sec-CH-UA も空になり（そのタブで先へ移っても続く）、Google のログインが「安全でないブラウザ」と断る。
-    // 上書きを空にすると、新しいタブと同じ app.userAgentFallback とその brands で読む。
+    // 上書きを空にすると、新しいタブと同じ User-Agent と brands で読む。
     this.view.webContents.setUserAgent('');
     return this.view.webContents.navigationHistory.restore({ entries, index }).catch(() => {});
   }

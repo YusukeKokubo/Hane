@@ -23,9 +23,8 @@ useInstanceDataDir();
 // 隠れたかどうかを見るのをやめさせる。代わりに、覆われた窓の選んでいるタブは描き続ける（窓は最小化すれば止まる）。
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-features', 'MacWebContentsOcclusion');
-// Electron は User-Agent にアプリの名前と Electron の版を足す。Google のログインは、それを見て「対応していないブラウザ」と断る
-// （myaccount.google.com/not-supported へ飛ばす）ので、Chrome と同じ形にする。
-app.userAgentFallback = app.userAgentFallback.replace(/ (?:hane|Electron)\/\S+/gi, '');
+// User-Agent は Electron のもの（アプリの名前と Electron の版が入る）のままにする。Chrome と同じ形に書き換えると、
+// クライアントヒントに Google Chrome の銘がないのと食い違い、Google のログインが「安全でないブラウザ」と断った（2026-12、Electron 45）。
 // 外の道具（chrome-devtools MCP や Playwright）を開発用の実体へつなぐ口。手元のどのプロセスからもつなげるので、普段使いでは開けない。
 const debugPort = process.env.HANE_CDP_PORT;
 if (debugPort && instance !== 'default') app.commandLine.appendSwitch('remote-debugging-port', debugPort);

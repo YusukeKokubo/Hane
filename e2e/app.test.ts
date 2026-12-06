@@ -328,7 +328,7 @@ test('終えて起こし直すと、タブは眠ったまま戻り、選ぶと�
   assert.doesNotMatch(hane('tab'), /眠り/);
   // 戻した履歴で読んでも、新しいタブと同じ User-Agent とクライアントヒントを出す（空だと Google のログインに断られる）
   const ua = evaluate('({ ua: navigator.userAgent, brands: navigator.userAgentData.brands.map((b) => b.brand) })') as { ua: string; brands: string[] };
-  assert.doesNotMatch(ua.ua, /Electron|hane/i);
+  assert.match(ua.ua, /Electron\//);
   assert.ok(ua.brands.includes('Chromium'), JSON.stringify(ua));
 });
 
