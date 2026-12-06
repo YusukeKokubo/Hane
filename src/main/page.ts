@@ -124,6 +124,10 @@ export class Page {
 
   /** 眠らせる前に取っておいた履歴を戻す。スクロール位置や入力も pageState に入っている。 */
   restore(entries: NavigationEntry[], index: number): Promise<void> {
+    // Electron は戻した履歴を、webContents が持つ User-Agent の上書きで読ませる。その上書きにはクライアントヒントの中身がないので、
+    // navigator.userAgentData.brands も Sec-CH-UA も空になり（そのタブで先へ移っても続く）、Google のログインが「安全でないブラウザ」と断る。
+    // 上書きを空にすると、新しいタブと同じ app.userAgentFallback とその brands で読む。
+    this.view.webContents.setUserAgent('');
     return this.view.webContents.navigationHistory.restore({ entries, index }).catch(() => {});
   }
 
