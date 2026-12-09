@@ -38,6 +38,8 @@ export interface NewTabData {
 export const habitWindowMinutes = 45;
 export const habitLookbackDays = 28;
 export const habitMinimumDays = 3;
+/** いつものの重みが半分になる日数。 */
+export const habitHalfLifeDays = 7;
 export const unfinishedViewLimit = 120;
 export const unfinishedLookbackDays = 7;
 export const frequentSiteLimit = 4;
@@ -93,11 +95,16 @@ export class LocalClock {
   }
 }
 
-/** サイトごとにまとめて数える。チャットやメールのように開くたびにアドレスが変わるサイトがあるため。 */
+/**
+ * サイトごとにまとめて数える。チャットやメールのように開くたびにアドレスが変わるサイトがあるため。
+ * 開いた日ごとに、新しいほど重く数えて並べる。三週間前に毎日開いていたものより、この数日開いているものを先に出したいため。
+ */
 function findHabits(entries: HistoryEntry[], clock: LocalClock): Habit[] {
   const kind = clock.dayKind(clock.today);
   const since = clock.today - habitLookbackDays;
-  const bySite = new Map<string, { days: Set<number>; minutes: number[]; best: HistoryEntry; bestDays: number }>();
+  const weightOf = (day: number) => 0.5 ** ((clock.today - day) / habitHalfLifeDays);
+  const weighed = (days: Set<number>) => [...days].reduce((sum, d) => sum + weightOf(d), 0);
+  const bySite = new Map<string, { days: Set<number>; minutes: number[]; best: HistoryEntry; bestWeight: number }>();
   for (const entry of entries) {
     if (isSearch(entry.url)) continue;
     const days = new Set<number>();
@@ -110,23 +117,25 @@ function findHabits(entries: HistoryEntry[], clock: LocalClock): Habit[] {
     }
     if (days.size === 0) continue;
     const site = hostOf(entry.url);
+    const weight = weighed(days);
     const current = bySite.get(site);
     if (current) {
       for (const d of days) current.days.add(d);
       current.minutes.push(...minutes);
-      if (days.size > current.bestDays) {
+      if (weight > current.bestWeight) {
         current.best = entry;
-        current.bestDays = days.size;
+        current.bestWeight = weight;
       }
     } else {
-      bySite.set(site, { days, minutes, best: entry, bestDays: days.size });
+      bySite.set(site, { days, minutes, best: entry, bestWeight: weight });
     }
   }
   return [...bySite.values()]
     .filter((s) => s.days.size >= habitMinimumDays)
-    .map((s): Habit => ({ entry: s.best, dayKind: kind, minute: median(s.minutes), days: s.days.size }))
-    .sort((a, b) => a.minute - b.minute || b.days - a.days)
-    .slice(0, 8);
+    .map((s) => ({ habit: { entry: s.best, dayKind: kind, minute: median(s.minutes), days: s.days.size } satisfies Habit, weight: weighed(s.days) }))
+    .sort((a, b) => b.weight - a.weight || a.habit.minute - b.habit.minute)
+    .slice(0, 8)
+    .map((s) => s.habit);
 }
 
 function median(values: number[]): number {
