@@ -48,18 +48,48 @@ export function tabRef(id: string): string {
   return `@${id.slice(0, 8)}`;
 }
 
-/** 番号（今の組の n 番目）か名札（@…）から、今の組の並びの中の位置を引く。 */
-export function tabIndex(ids: string[], spec: string): number {
+export const UNGROUPED_NAME = 'グループなし';
+
+/** 組の名前。組に入っていないタブの置き場は「グループなし」。 */
+export function groupName(groups: { id: string; name: string }[], id: string): string {
+  return groups.find((g) => g.id === id)?.name ?? UNGROUPED_NAME;
+}
+
+export interface TabSpot {
+  id: string;
+  groupId: string;
+}
+
+export interface FoundTab extends TabSpot {
+  /** その組の中の何番目か（1 から）。 */
+  number: number;
+}
+
+/**
+ * 番号（今の組の n 番目）か名札（@…）でタブを引く。番号は今の組の中だけを指す。
+ * 名札は across なら別の組のタブも指せる。そうでなければ、別の組にいることを組の名前つきで断る
+ * （「今の組にない」だけだと、持ち主が組を切り替えただけなのに閉じられたと読み違える）。
+ */
+export function findTab(tabs: TabSpot[], currentGroupId: string, spec: string, options: { across: boolean; groupName(id: string): string }): FoundTab {
+  const inGroup = (groupId: string) => tabs.filter((t) => t.groupId === groupId);
   if (/^\d+$/.test(spec)) {
-    const index = Number(spec) - 1;
-    if (!ids[index]) throw new ControlError(`${spec} 番目のタブはない`);
-    return index;
+    const tab = inGroup(currentGroupId)[Number(spec) - 1];
+    if (!tab) throw new ControlError(`${spec} 番目のタブはない`);
+    return { ...tab, number: Number(spec) };
   }
   if (!/^@.+/.test(spec)) throw new ControlError(`タブは番号か名札（@…）で指すこと: ${spec}`);
-  const found = ids.flatMap((id, i) => (id.startsWith(spec.slice(1)) ? [i] : []));
-  if (found.length === 0) throw new ControlError(`${spec} のタブは今の組にない（閉じられたか、別の組にいる）。tabs で確かめること。`);
+  const found = tabs.filter((t) => t.id.startsWith(spec.slice(1)));
+  if (found.length === 0) throw new ControlError(`${spec} のタブはどの組にもない（閉じられた）。tabs で確かめること。`);
   if (found.length > 1) throw new ControlError(`${spec} に当てはまるタブが ${found.length} 個ある。tabs に出る名札をそのまま使うこと。`);
-  return found[0]!;
+  const tab = found[0]!;
+  if (tab.groupId !== currentGroupId && !options.across) {
+    const name = options.groupName(tab.groupId);
+    throw new ControlError(
+      `${spec} のタブは閉じられておらず、組「${name}」にいる（今の組は「${options.groupName(currentGroupId)}」。持ち主が切り替えたのかもしれない）。` +
+        `読むだけの命令（snapshot・text・eval・wait・logs・requests）は --tab でそのまま届く。触るには \`group ${name}\` で切り替える必要がある。`,
+    );
+  }
+  return { ...tab, number: inGroup(tab.groupId).indexOf(tab) + 1 };
 }
 
 /** 先頭の `--tab N <命令>` を `<命令> --tab N` に直す（hanectl [--tab <番号>] <命令> の書式）。 */

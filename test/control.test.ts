@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ControlError, batchCommands, fillPairs, hoistTab, isElementSpec, matchRefs, parseLocator, splitCommand, tabIndex, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
+import { ControlError, batchCommands, fillPairs, findTab, hoistTab, isElementSpec, matchRefs, parseLocator, splitCommand, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
 import { helpFor, nearCommands } from '../src/main/control/help.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
@@ -29,15 +29,24 @@ test('引数: 共通オプションと先頭の --tab', () => {
   assert.deepEqual(hoistTab(['text']), ['text']);
 });
 
-test('引数: タブは番号でも名札でも指せ、当てはまらなければ断る', () => {
-  const ids = ['aaaa1111-x', 'bbbb2222-y', 'bbbb3333-z'];
-  assert.equal(tabRef(ids[0]!), '@aaaa1111');
-  assert.equal(tabIndex(ids, '2'), 1);
-  assert.equal(tabIndex(ids, '@bbbb3333'), 2);
-  assert.throws(() => tabIndex(ids, '4'), /4 番目のタブはない/);
-  assert.throws(() => tabIndex(ids, '@cccc'), /今の組にない/);
-  assert.throws(() => tabIndex(ids, '@bbbb'), /2 個ある/);
-  assert.throws(() => tabIndex(ids, 'x'), /番号か名札/);
+test('引数: タブは番号でも名札でも指せ、別の組にいれば組の名前を添えて断る', () => {
+  const tabs = [
+    { id: 'aaaa1111-x', groupId: 'g1' },
+    { id: 'bbbb2222-y', groupId: 'g1' },
+    { id: 'bbbb3333-z', groupId: 'g1' },
+    { id: 'cccc4444-w', groupId: 'g2' },
+  ];
+  const groupName = (id: string) => (id === 'g1' ? '仕事' : '個人');
+  const find = (spec: string, across = false) => findTab(tabs, 'g1', spec, { across, groupName });
+  assert.equal(tabRef(tabs[0]!.id), '@aaaa1111');
+  assert.equal(find('2').id, 'bbbb2222-y');
+  assert.deepEqual(find('@bbbb3333'), { id: 'bbbb3333-z', groupId: 'g1', number: 3 });
+  assert.throws(() => find('4'), /4 番目のタブはない/);
+  assert.throws(() => find('@cccc'), /閉じられておらず、組「個人」にいる/);
+  assert.deepEqual(find('@cccc', true), { id: 'cccc4444-w', groupId: 'g2', number: 1 });
+  assert.throws(() => find('@dddd'), /どの組にもない/);
+  assert.throws(() => find('@bbbb'), /2 個ある/);
+  assert.throws(() => find('x'), /番号か名札/);
 });
 
 test('fill: 番号=値 を並べればまとめて入れ、そうでなければ一つの欄の書き方', () => {

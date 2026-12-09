@@ -853,6 +853,39 @@ test('type は途中でフォーカスが外れたら止め、打つ間はキー
   hane('close');
 });
 
+test('持ち主の見ているタブを取らずに裏のタブで働き、取り違えそうな命令は止める', () => {
+  const refOf = (line: string) => line.match(/(@\w+)\s*$/m)?.[1] ?? assert.fail(line);
+  const mine = refOf(hane('open', `${site}/form.html`));
+  // 裏で足したタブを、選ばずに名札で動かす。
+  const other = refOf(hane('new', '--background', `${site}/second.html`));
+  hane('open', '--tab', other, `${site}/links.html`);
+  assert.match(hane('eval', '--tab', other, 'document.title'), /リンク/);
+  assert.match(hane('tab'), new RegExp(mine));
+  // URL でない引数は検索に回さない。
+  assert.match(fails('open', `--tab ${other} ${site}/second.html`), /知らない指定/);
+  assert.match(fails('open', 'はね ねこ'), /--search/);
+  // ページが別のタブを開いて選んだ（持ち主が切り替えたのと同じ）後の、--tab のない命令は止める。送り直せば今のタブに効く。
+  hane('eval', 'setTimeout(() => window.open("/second.html"), 200); return 1');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+  assert.match(fails('text'), /選んでいるタブが前の命令の後に変わった/);
+  assert.match(hane('text'), /二枚目/);
+  hane('close');
+  hane('select', mine);
+  // 番号の要素が snapshot の後に書き換わっていたら押さない。名前でなら押せる。
+  const send = numberOf(hane('snapshot'), '送信');
+  hane('eval', 'document.getElementById("go").textContent = "決定"; return 1');
+  assert.match(fails('click', send), /snapshot のとき button "送信" だったが、今は button "決定"/);
+  hane('fill', '--name', '検索語', 'はね');
+  assert.match(hane('click', '--name', '決定', '--role', 'button'), /決定/);
+  assert.equal(evaluate('document.getElementById("out").textContent'), 'sent:はね');
+  // 別の組にいるタブは、閉じられたとは言わずに組を添える。読むだけなら届く。
+  hane('group-new', '試しの組');
+  assert.match(hane('text', '--tab', mine), /フォームの試し/);
+  assert.match(fails('click', '--tab', mine, send), /閉じられておらず、組「グループなし」にいる/);
+  hane('group', 'グループなし');
+  hane('close', other);
+});
+
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
   const pid = (text: string) => text.match(/^pid (\d+)/m)?.[1];
   const before = pid(hane('ui'));

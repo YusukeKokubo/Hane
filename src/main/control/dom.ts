@@ -4,7 +4,7 @@ import type { WebContents } from 'electron';
 import { ControlError, matchRefs, parseLocator } from './args.ts';
 import type { Cdp } from './cdp.ts';
 import * as scripts from './scripts.ts';
-import { formatSnapshot, iframeNodes, type AxNode, type FrameDump, type FrameRef, type Ref, type SnapshotFilter, type SnapshotResult } from './snapshot.ts';
+import { formatSnapshot, iframeNodes, role, text, type AxNode, type FrameDump, type FrameRef, type Ref, type SnapshotFilter, type SnapshotResult } from './snapshot.ts';
 
 export interface Point {
   x: number;
@@ -102,6 +102,7 @@ export async function refOf(cdp: Cdp, number: number): Promise<Ref> {
   if (taken.entry !== (await currentEntry(cdp))) throw new ControlError('snapshot の後にページが移った。snapshot を取り直すこと。');
   const ref = taken.refs[number - 1];
   if (!ref) throw new ControlError(`番号 ${number} の要素はない（直前の snapshot は ${taken.refs.length} 個）。`);
+  await requireUnchanged(cdp, ref, number);
   return ref;
 }
 
@@ -164,6 +165,26 @@ async function refBySelector(cdp: Cdp, selector: string, spec: string): Promise<
     }
   } catch {}
   return { role, name, backendNodeId: node.backendNodeId, chain: [] };
+}
+
+/**
+ * 番号の要素が、snapshot のときと同じ役割と名前か。ページが要素を使い回して中身を書き換えると、
+ * 同じ番号のまま「次へ」が「キャンセル」になっていることがあるので、触る前に引き直して違えば止める。
+ */
+async function requireUnchanged(cdp: Cdp, ref: Ref, number: number): Promise<void> {
+  let node: AxNode | undefined;
+  try {
+    node = (await cdp.send('Accessibility.getPartialAXTree', { backendNodeId: ref.backendNodeId, fetchRelatives: false }, sessionOf(cdp, ref.chain))).nodes[0];
+  } catch {
+    return; // 消えた要素は、この後の resolve が断る。
+  }
+  if (!node || node.ignored) return;
+  const now = { role: role(node), name: text(node.name) };
+  if (now.role === ref.role && now.name === ref.name) return;
+  throw new ControlError(
+    `番号 ${number} は snapshot のとき ${ref.role} "${ref.name}" だったが、今は ${now.role} "${now.name}"。何もしていない。` +
+      `snapshot を取り直すこと（click --name <名前> なら名前で指せる）。`,
+  );
 }
 
 /** `--frame 1.2` のフレーム。省けば主フレーム。 */

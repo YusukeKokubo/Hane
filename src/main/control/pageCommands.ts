@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HaneWindow } from '../window.ts';
 import type { Page, PageDialog } from '../page.ts';
-import { ControlError, fillPairs, integer, isElementSpec, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
+import { ControlError, fillPairs, findTab, groupName, integer, isElementSpec, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
 import { withCdp, type Cdp } from './cdp.ts';
 import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, previousLines, resolve, runIn, sessionOf, takeSnapshot, targetOf, type Handle, type Located } from './dom.ts';
 import { diffLines } from './snapshotDiff.ts';
@@ -42,7 +42,7 @@ export interface PageCommandContext {
   uiText(): string;
 }
 
-const pageNames = new Set([
+export const pageNames = new Set([
   'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'paste', 'wheel', 'screenshot',
   'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage', 'init-script',
   'logpoint', 'a11y', 'record', 'mouse', 'key', 'state', 'profiler', 'coverage', 'check', 'uncheck',
@@ -53,6 +53,8 @@ const actionNames = new Set(['click', 'check', 'uncheck', 'choose', 'drag', 'fil
 const inputNames = new Set(['click', 'check', 'uncheck', 'choose', 'hover', 'drag', 'press', 'type', 'paste', 'wheel', 'mouse', 'key']);
 /** 返事にスクリプトの場所（URL:行:列）が出る命令。ソースマップで元の場所を書き添える。 */
 const placeNames = new Set(['logs', 'inspect', 'profiler', 'trace', 'logpoint']);
+/** 読むだけの命令。--tab の名札で、今の組にないタブにも届く（組を切り替えずに済むよう）。 */
+const readNames = new Set(['snapshot', 'text', 'eval', 'wait', 'logs', 'requests', 'response']);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
 /** 受け持つ命令なら返事（Promise）を、そうでなければ undefined を返す。 */
@@ -120,14 +122,15 @@ async function pageExecute(context: PageCommandContext, name: string, args: stri
   const { w } = context;
   const options = takePageOptions(args);
   if (options.tab?.startsWith('popup-')) return popupExecute(name, args, options);
-  const { page, number, id } = target(w, options);
+  const { page, number, id, groupId } = target(w, name, options);
   const before = new Set(w.store.visibleTabs().map((t) => t.id));
   const activityMark = activity.mark();
   const downloadsBefore = w.downloads.nextId();
+  const elsewhere = groupId === w.store.currentGroupId ? '' : `  （組「${groupName(w.store.groups, groupId)}」）`;
   const line = () => {
     const wc = page.webContents;
     if (wc.isDestroyed()) return `${tabRef(id)}（タブは閉じた）`;
-    return `${w.selectedPage() === page ? '*' : ' '}${number}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}  ${tabRef(id)}`;
+    return `${w.selectedPage() === page ? '*' : ' '}${number}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}  ${tabRef(id)}${elsewhere}`;
   };
   // 押した後に wait --idle を打たれても、押した間に始まった通信を数えられるよう、先に数え始める。
   // ダイアログが出ている間はページが止まっていて、Network.enable の返事も来ない。
@@ -446,8 +449,10 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       return `dragged ${from.target} at ${at(from)} to ${to.target} at ${at(to)}\n${how}\n${await surface.after()}`;
     }
     case 'fill': {
+      const named = await numberByName(cdp, args);
+      if (named !== undefined) args.unshift(named);
       const pairs = fillPairs(args);
-      if (!pairs && args.length < 2) throw new ControlError('入力する文字列がない。例: fill 3 "hello"、fill 3=山田 5=東京');
+      if (!pairs && args.length < 2) throw new ControlError('入力する文字列がない。例: fill 3 "hello"、fill 3=山田 5=東京、fill --name 検索 "hello"');
       // 入れ終えた欄を知らせられるよう、先に全部の番号を引いてから入れる。
       const fields = pairs?.map(({ number, value }) => ({ spec: String(number), value })) ?? [{ spec: args[0]!, value: args.slice(1).join(' ') }];
       const targets = await Promise.all(fields.map(({ spec }) => targetOf(cdp, spec)));
@@ -566,14 +571,14 @@ async function nodeBySelector(cdp: Cdp, selector: string): Promise<number> {
 
 // MARK: 相手のタブ
 
-function target(w: HaneWindow, options: PageOptions): { page: Page; number: number; id: string } {
-  const tabs = w.store.visibleTabs();
-  const index = options.tab === undefined ? tabs.findIndex((t) => t.id === w.store.selectedId()) : tabIndex(tabs.map((t) => t.id), options.tab);
-  const tab = tabs[index];
-  if (!tab) throw new ControlError('選んでいるタブがない');
+function target(w: HaneWindow, name: string, options: PageOptions): { page: Page; number: number; id: string; groupId: string } {
+  const { store } = w;
+  const spec = options.tab ?? String(store.visibleTabs().findIndex((t) => t.id === store.selectedId()) + 1);
+  if (spec === '0') throw new ControlError('選んでいるタブがない');
+  const tab = findTab(store.tabs, store.currentGroupId, spec, { across: readNames.has(name), groupName: (id) => groupName(store.groups, id) });
   const page = w.pageOf(tab.id);
   if (!page) throw new ControlError('このタブにはまだページがない（まっさらか眠っている）。先に `open <URL>` か `select` を行うこと。');
-  return { page, number: index + 1, id: tab.id };
+  return { page, ...tab };
 }
 
 /** 本物の入力と撮影は、窓に出ているものにしか効かない（裏のタブでは入力は何も起こさず、撮影は返ってこない）。 */
@@ -656,6 +661,28 @@ async function focusWatch(cdp: Cdp): Promise<(() => Promise<string | undefined>)
   };
 }
 
+/**
+ * `--name <名前>`（と `--role <役割>`）で指したら、snapshot を取り直してその要素の番号を返す。
+ * 入力で要素が増えると番号がずれるので、覚えた番号より名前で指すほうが取り違えない。名前は丸ごと一致を先に見る。
+ */
+async function numberByName(cdp: Cdp, args: string[]): Promise<string | undefined> {
+  const name = takeOption(args, '--name');
+  const role = takeOption(args, '--role');
+  if (name === undefined) {
+    if (role !== undefined) throw new ControlError('--role は --name と併せて使う');
+    return undefined;
+  }
+  const { refs } = await takeSnapshot(cdp, Number.MAX_SAFE_INTEGER);
+  const matching = (exact: boolean) =>
+    refs.flatMap((r, i) => ((role === undefined || r.role === role) && (exact ? r.name === name : r.name.includes(name)) ? [i + 1] : []));
+  const found = matching(true).length > 0 ? matching(true) : matching(false);
+  const what = `名前が「${name}」${role ? `で役割が ${role} ` : ''}の要素`;
+  if (found.length === 1) return String(found[0]);
+  if (found.length === 0) throw new ControlError(`${what}はない。snapshot で確かめること。`);
+  const list = found.slice(0, 10).map((n) => `[${n}] ${refs[n - 1]!.role} "${refs[n - 1]!.name}"`).join('、');
+  throw new ControlError(`${what}が ${found.length} 個ある: ${list}。--role で絞るか、snapshot を取り直して番号で指すこと（番号は今振り直した）。`);
+}
+
 async function focus(cdp: Cdp, wc: WebContents, reference: string): Promise<void> {
   const { ref, what } = await targetOf(cdp, reference);
   const { session } = await resolve(cdp, ref, what);
@@ -669,8 +696,8 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
     double: takeFlag(args, '--double'),
     modifiers: parseModifiers((takeOption(args, '--with') ?? '').split('+').filter(Boolean)),
   };
-  const reference = args[0];
-  if (reference === undefined) throw new ControlError('要素の番号か位置がない。例: click 3、click 120,80');
+  const reference = (await numberByName(cdp, args)) ?? args[0];
+  if (reference === undefined) throw new ControlError('要素の番号か位置がない。例: click 3、click 120,80、click --name 次へ');
   const verb = options.right ? 'right-clicked' : options.double ? 'double-clicked' : 'clicked';
   if (surface.page) surface.page.log.failure = undefined;
 

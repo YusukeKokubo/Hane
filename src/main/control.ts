@@ -2,15 +2,15 @@
 import { Menu, app, clipboard, nativeImage, screen, type MenuItem, type WebContents } from 'electron';
 import fs from 'node:fs';
 import net from 'node:net';
-import { resolveAddress } from '../shared/address.ts';
+import { resolveAddress, searchURL } from '../shared/address.ts';
 import { judgePermission, permissionSite, type SavedPermissions } from '../shared/permissions.ts';
 import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, headless, instance, reveal } from './instance.ts';
-import { batchCommands, hoistTab, integer, tabIndex, tabRef, takeOption } from './control/args.ts';
+import { ControlError, UNGROUPED_NAME, batchCommands, findTab, groupName, hoistTab, integer, tabRef, takeFlag, takeOption } from './control/args.ts';
 import { openPopups } from './popups.ts';
 import { certErrorsCommand, credentialsCommand, watchTrust } from './control/trust.ts';
-import { pageCommand, untilDialog } from './control/pageCommands.ts';
+import { pageCommand, pageNames, untilDialog } from './control/pageCommands.ts';
 import { helpFor, nearCommands, pageHelp } from './control/help.ts';
 import type { Page } from './page.ts';
 import { statsText } from './control/stats.ts';
@@ -74,8 +74,11 @@ const help = `命令:
   tab                      選んでいるタブの一行（open や click などの返事も、この一行だけ）
   tabs                     今の組のタブ（* が選んでいるもの。行の終わりの @… は、並びが変わっても同じタブを指す名札）。
                            ページが開いた小窓（ログインや支払い）も popup-1 のような名前で後ろに並ぶ
-  open <URL か語>          選んでいるタブで開き、読み込み終わるまで待つ（読み込めなければ失敗）
-  new [URL]                タブを足す
+  open [--tab <番号|名札>] [--search] <URL>
+                           選んでいるタブ（--tab ならそのタブ）で開き、読み込み終わるまで待つ（読み込めなければ失敗。
+                           つながらずに切れたときは一度だけ読み直す）。URL として読めなければ断る。検索は --search を付ける
+  new [--background] [--search] [URL]
+                           タブを足して選ぶ。--background は選ばずに裏で開く（持ち主の見ている画面を取らない）
   select <番号|名札>       今の組の n 番目か、その名札のタブを選ぶ
   close [番号|名札|popup-N]  タブか小窓を閉じる（省くと選んでいるタブ）
   back | forward | reload [--hard]
@@ -127,8 +130,46 @@ const help = `命令:
                            書いてから press cmd+v で貼ったりする
 ${keyNavHelp}`;
 
-function run(context: ControlContext, args: string[]): Reply {
+/** 前の命令が終わったときに選ばれていたタブ。持ち主が間に切り替えたかを見る。 */
+let seen: { w: HaneWindow; id: string | undefined } | undefined;
+
+async function run(context: ControlContext, args: string[]): Promise<string> {
   const [name = 'help', ...rest] = hoistTab(args);
+  const w = context.front();
+  try {
+    if (w) requireSameSelection(w, name, rest);
+    return await dispatch(context, name, rest);
+  } finally {
+    // 失敗でも覚え直す。止めた後に同じ命令を送り直せば、今選んでいるタブに効く。
+    if (w && !w.window.isDestroyed()) seen = { w, id: w.store.selectedId() };
+  }
+}
+
+/** --tab を付けずに、選んでいるタブに効く命令か。 */
+function usesSelectedTab(name: string, rest: string[]): boolean {
+  if (rest.includes('--tab')) return false;
+  if (name === 'close') return rest.length === 0;
+  return pageNames.has(name) || ['open', 'back', 'forward', 'reload', 'read', 'pdf', 'clear-site-data'].includes(name);
+}
+
+/**
+ * 前の命令の後に選んでいるタブが変わっていたら、--tab のない命令を止める。
+ * 選んでいるタブは持ち主と共有なので、持ち主が切り替えた先（別の組のタブも）を知らずに押さないため。
+ */
+function requireSameSelection(w: HaneWindow, name: string, rest: string[]): void {
+  if (!seen || !usesSelectedTab(name, rest)) return;
+  const now = w.store.selectedId();
+  if (seen.w === w && seen.id === now) return;
+  const describe = (window: HaneWindow, id: string | undefined) =>
+    id === undefined ? '（なし）' : `${tabRef(id)}（組「${groupName(window.store.groups, window.store.groupOf(id) ?? '')}」）`;
+  const change = seen.w === w ? `${describe(w, seen.id)} → ${describe(w, now)}` : '前に出ている窓が別の窓に替わった';
+  throw new ControlError(
+    `選んでいるタブが前の命令の後に変わった（${change}）。持ち主が切り替えたのかもしれないので、何もせずに止めた。\n` +
+      `自分のタブに効かせるなら --tab <名札> で指すこと。今選んでいるタブでよければ、同じ命令をもう一度送る。\n${tabText(w)}`,
+  );
+}
+
+function dispatch(context: ControlContext, name: string, rest: string[]): Reply {
   const arg = rest.join(' ');
   const fullHelp = `${help}\n${pageHelp}`;
   if (name === 'help') {
@@ -158,27 +199,30 @@ function run(context: ControlContext, args: string[]): Reply {
     case 'tabs':
       return tabsText(w);
     case 'open': {
-      const url = resolveAddress(arg);
-      if (!url) throw new Error('開く先がない');
-      return loaded(w, w.open(url));
+      const tab = takeOption(rest, '--tab');
+      const url = address(rest, takeFlag(rest, '--search'));
+      if (url === undefined) throw new ControlError('開く先がない');
+      if (tab === undefined) return loaded(w, w.open(url));
+      const { id } = tabOf(w, tab);
+      return loaded(w, w.open(url, undefined, id), id);
     }
     case 'new': {
-      const url = arg ? resolveAddress(arg) : undefined;
-      return loaded(w, w.newTab(url ?? undefined));
+      const background = takeFlag(rest, '--background');
+      const url = address(rest, takeFlag(rest, '--search'));
+      const before = new Set(w.store.tabs.map((t) => t.id));
+      const page = w.newTab(url, { select: !background });
+      return loaded(w, page, w.store.tabs.find((t) => !before.has(t.id))?.id);
     }
-    case 'select': {
-      const tabs = w.store.visibleTabs();
-      w.select(tabs[tabIndex(tabs.map((t) => t.id), arg)]!.id);
+    case 'select':
+      w.select(tabOf(w, arg).id);
       return tabText(w);
-    }
     case 'close': {
       const popup = openPopups().find((p) => p.name === arg);
       if (popup) {
         popup.window.close();
         return tabText(w);
       }
-      const tabs = w.store.visibleTabs();
-      w.closeTab(arg ? tabs[tabIndex(tabs.map((t) => t.id), arg)]!.id : undefined);
+      w.closeTab(arg ? tabOf(w, arg).id : undefined);
       return tabText(w);
     }
     case 'back':
@@ -322,14 +366,46 @@ function unknownCommand(fullHelp: string, name: string): string {
   return `知らない命令: ${name}${near.length > 0 ? `\n近い命令: ${near.join('、')}` : ''}\n一覧は help、命令ごとの説明は help <命令>。`;
 }
 
-/** 読み込みが終わるのを待ってタブの行を返す。読み込めなければ失敗にし、途中でダイアログが出たらそこで知らせる。 */
-function loaded(w: HaneWindow, page: Page | undefined): Promise<string> {
-  if (!page) return Promise.resolve(tabText(w));
-  const done = waitLoad(page.webContents).then(() => {
-    if (page.log.failure) throw new Error(`読み込みに失敗: ${page.log.failure}\n${tabText(w)}`);
-    return tabText(w);
+/** 今の組のタブを番号か名札で引く。 */
+function tabOf(w: HaneWindow, spec: string) {
+  return findTab(w.store.tabs, w.store.currentGroupId, spec, { across: false, groupName: (id) => groupName(w.store.groups, id) });
+}
+
+/**
+ * open と new の開く先。検索は --search で頼まれたときだけにする。シェルの変数を一語で渡して
+ * `--tab @x https://…` が丸ごと届いたときなどに、黙って持ち主のタブで検索を走らせないため。
+ */
+function address(words: string[], search: boolean): string | undefined {
+  const text = words.join(' ').trim();
+  if (!text) return undefined;
+  if (search) return searchURL(text);
+  const option = words.find((word) => word.startsWith('-'));
+  if (option) throw new ControlError(`知らない指定: ${option}（指定と URL は別々の引数で渡すこと）`);
+  const url = resolveAddress(text);
+  if (!url || url === searchURL(text)) throw new ControlError(`URL として読めない: ${text}\n検索するなら --search を付けること。`);
+  return url;
+}
+
+/** つながったのに切られた（ERR_CONNECTION_CLOSED・RESET）。読み直すと通ることが多い。 */
+const dropped = /\((-100|-101)\) (\S+)$/;
+
+/**
+ * 読み込みが終わるのを待ってタブの行（id を指せばそのタブ、省けば選んでいるタブ）を返す。
+ * 読み込めなければ失敗にし、途中でダイアログが出たらそこで知らせる。
+ */
+function loaded(w: HaneWindow, page: Page | undefined, id?: string): Promise<string> {
+  const line = () => (id === undefined ? tabText(w) : tabLines(w, id));
+  if (!page) return Promise.resolve(line());
+  const done = waitLoad(page.webContents).then(async () => {
+    const retry = page.log.failure && dropped.exec(page.log.failure)?.[2];
+    if (retry) {
+      void page.load(retry);
+      await waitLoad(page.webContents);
+    }
+    if (page.log.failure) throw new Error(`読み込みに失敗${retry ? '（一度読み直しても）' : ''}: ${page.log.failure}\n${line()}`);
+    return line() + (retry ? '\n（一度つながらずに切れたので、読み直した）' : '');
   });
-  return untilDialog(page, done, () => tabText(w));
+  return untilDialog(page, done, line);
 }
 
 function permissionsText(saved: SavedPermissions): string {
@@ -394,8 +470,6 @@ function save(file: string, png: Buffer): string {
   return file;
 }
 
-const UNGROUPED_NAME = 'グループなし';
-
 function groupsText(w: HaneWindow): string {
   return [{ id: UNGROUPED, name: UNGROUPED_NAME, showsInBar: false }, ...w.store.groups]
     .map((g) => {
@@ -409,7 +483,8 @@ function uiText(w: HaneWindow, buildTime: string): string {
   return [`実体: ${instance}`, `pid ${process.pid}、作った時刻 ${buildTime}${headless ? '、窓を見せずに動かしている' : ''}`, `組: ${groupsText(w)}`, tabsText(w)].join('\n');
 }
 
-function tabLines(w: HaneWindow, onlySelected: boolean): string {
+/** 今の組のタブの行。only を指せばそのタブの行だけ。 */
+function tabLines(w: HaneWindow, only?: string): string {
   const state = w.state();
   const visible = state.tabs.filter((t) => t.groupId === state.currentGroupId);
   if (visible.length === 0) return '（タブなし）';
@@ -417,10 +492,10 @@ function tabLines(w: HaneWindow, onlySelected: boolean): string {
     .map((t, i) => {
       const mark = t.id === state.selectedId ? '*' : ' ';
       const kind = t.kind === 'live' ? (w.pageOf(t.id)?.webContents.isCrashed() ? ' (落ちている。reload で戻る)' : '') : ` (${t.kind === 'blank' ? 'まっさら' : '眠り'})`;
-      return { selected: t.id === state.selectedId, line: `${mark}${i + 1}. ${t.title}${kind}${t.url ? `  ${t.url}` : ''}  ${tabRef(t.id)}` };
+      return { id: t.id, line: `${mark}${i + 1}. ${t.title}${kind}${t.url ? `  ${t.url}` : ''}  ${tabRef(t.id)}` };
     })
-    .filter((t) => !onlySelected || t.selected);
-  return lines.map((t) => t.line).join('\n') || '（選んでいるタブなし）';
+    .filter((t) => only === undefined || t.id === only);
+  return lines.map((t) => t.line).join('\n') || (only === undefined ? '（タブなし）' : '（選んでいるタブなし）');
 }
 
 /** 小窓は組に属さないので、どの組を見ていても後ろに並べる。 */
@@ -430,12 +505,12 @@ function tabsText(w: HaneWindow): string {
     const opener = w.store.visibleTabs().find((t) => w.pageOf(t.id)?.webContents === p.opener);
     return `  ${p.name}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}  （小窓${opener ? `。開いたのは ${tabRef(opener.id)}` : ''}）`;
   });
-  return [tabLines(w, false), ...popups].join('\n');
+  return [tabLines(w), ...popups].join('\n');
 }
 
 /** 操作の返事。ほかのタブの題名（メールの件名など）まで出さないよう、選んでいるタブの一行だけ。 */
 function tabText(w: HaneWindow): string {
-  return tabLines(w, true);
+  return tabLines(w, w.state().selectedId ?? '');
 }
 
 /** 窓まわりの画面とページを別々に撮り、ページを枠の位置へ重ねる。 */

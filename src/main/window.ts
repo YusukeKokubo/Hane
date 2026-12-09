@@ -381,15 +381,16 @@ export class HaneWindow {
     if (id !== undefined && this.store.groupOf(id) !== undefined) this.pinTab(id, pinned);
   }
 
-  /** 選んでいるタブで開く。タブがなければ足す。打って開くものは検索結果を除いて「打った」と数える。 */
-  open(url: string, source: VisitSource = isSearch(url) ? 'other' : 'typed'): Page {
-    const id = this.store.selectedId();
+  /** 選んでいるタブ（id を指せばそのタブ）で開く。タブがなければ足す。打って開くものは検索結果を除いて「打った」と数える。 */
+  open(url: string, source: VisitSource = isSearch(url) ? 'other' : 'typed', id = this.store.selectedId()): Page {
     if (id === undefined) return this.newTab(url, { source })!;
     this.visitSources.set(id, source);
     const page = this.livePage(id);
     void page.load(url);
-    this.showSelected();
-    page.webContents.focus();
+    if (id === this.store.selectedId()) {
+      this.showSelected();
+      page.webContents.focus();
+    }
     return page;
   }
 

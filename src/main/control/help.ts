@@ -2,6 +2,9 @@
 export const pageHelp = `
 どの命令にも --tab <番号|名札> が付けられる（tabs の番号か、行の終わりの @… の名札。省くと選んでいるタブ）。
 番号は並びが変わるとずれるので、自分で開いたタブは名札で指すと取り違えない。眠っているタブには使えない。
+読むだけの命令（snapshot・text・eval・wait・logs・requests・response）は、名札なら今の組にないタブにも届く。
+--tab を省いた命令は、前の命令の後に選んでいるタブが変わっていれば（持ち主が切り替えたなど）、何もせずに断る。
+同じ命令を送り直すと今選んでいるタブに効く。
 ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・profiler・coverage・heap・route・init-script・logpoint・record・state は使えない）。
 どの命令も --stdin を付けると、標準入力の中身を最後の引数にする（長い JavaScript や文章を、シェルの引用なしで渡せる）。
 例: hanectl eval --stdin < a.js、hanectl fill 3 --stdin < 本文.txt
@@ -87,7 +90,7 @@ cookie と保存データ（選んでいるページのもの）
                          ファイルには鍵が入るので持ち主だけが読める形で書き、使い終えたら消す。load は開発用の実体だけで、
                          origin のページを開いて localStorage を入れ、保存したときのページを開く
 
-ページを操作する（番号は直前の snapshot のもの）
+ページを操作する（番号は直前の snapshot のもの。触る前に役割と名前を引き直し、snapshot のときと違えば断る）
   要素を番号で指す所（click・hover・drag・fill・choose・upload・scroll・inspect・press --on・type --on・screenshot --on）は、
   番号の代わりに次の書き方でも指せる（snapshot を取らずに済む）。一つに決まらなければ断り、当てはまる要素を並べる。
     css=<セレクタ>             主フレームでセレクタに当たる要素（見えているものが一つなら、それ）。例: click 'css=#save'
@@ -95,10 +98,12 @@ cookie と保存データ（選んでいるページのもの）
                                なければ部分一致（大文字と小文字、空白の違いは見ない）。text='"保存"' のように引用符でくくると同じ名前だけ。
                                二つ以上当たると番号を振って並べるので、続けてその番号で指せる
     role=<役割>[name=<名前>]   役割（snapshot の行の役割）と名前で。例: click 'role=button[name=保存]'、fill 'role=textbox[name="メール"]' a@b.jp
-  click [--double] [--right] [--with <修飾>] <番号|x,y>
+  click [--double] [--right] [--with <修飾>] <番号|x,y|--name <名前> [--role <役割>]>
                          番号の代わりに css=…・text=…・role=… でも指せる（書き方は help の「ページを操作する」の頭）。
                          要素の真ん中か、位置 x,y（CSS の画素。ページの左上から）を本物のマウスで押す。
                          iframe の中（別のサイトも）も押せる。ほかの要素に覆われていれば、手前の要素が受けると添える。
+                         --name は snapshot を取り直し、その名前（丸ごと一致、なければ部分一致）の要素を押す。
+                         当てはまるのが一つでなければ押さずに候補を出す。入力で要素が増えて番号がずれるときに使う。
                          マウスを載せたときだけ出る要素も押せるよう、先にポインタを載せて一拍おいてから押す。
                          ダイアログやメニューが出たら（手前の層が出た: …）、何も変わらなければそう添え、
                          visibility: hidden や pointer-events: none など、押せなかったわけが分かれば併せて出す。
@@ -113,7 +118,8 @@ cookie と保存データ（選んでいるページのもの）
   hover <番号|x,y>        ポインタをそこへ動かす
   drag <番号|x,y> <番号|x,y>
                          押したまま元から先へ動かして離す。HTML5 のドラッグ＆ドロップも落とせる
-  fill <番号> <文字列>     入力欄に文字列を入れる（値を入れて input と change を起こす）。select 要素なら選択肢を選ぶ
+  fill <番号|--name <名前> [--role <役割>]> <文字列>
+                         入力欄に文字列を入れる（値を入れて input と change を起こす）。select 要素なら選択肢を選ぶ
   fill <番号>=<文字列>…    複数の欄にまとめて入れる。例: fill 3=山田 5='東京都 港区' 7=
   upload <番号> <ファイル>…
                          ファイルを選ぶ欄（input type=file）にファイルを入れる。絶対パスで指す。
