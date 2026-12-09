@@ -2,7 +2,7 @@
 // 組とタブとその中身はプロファイルに一つで、窓は何枚でも開け、それぞれがどれか一つの組を映す（shared/tabs.ts）。
 // 置き場は <実体の置き場>/profiles/<id>/。一覧と、終えたときに開いていたプロファイルは <実体の置き場>/profiles.json。
 import { session as electronSession, type Session } from 'electron';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BookmarkStore, type Bookmark } from '../shared/bookmarks.ts';
@@ -77,6 +77,8 @@ export class Profile {
       ({ store: data, tabs } = file);
       this.bounds = file.bounds;
     } else if (file?.version === 1) {
+      // 版 2 で書き直すと前の版では読めないので、読み替える前の控えを残す（前の版へ戻すとき、これを session.json に戻す）。
+      if (!existsSync(this.file('session-v1.json'))) copyFileSync(this.file('session.json'), this.file('session-v1.json'));
       ({ store: data, tabs } = file.window);
       if (file.window.bounds) this.bounds[LEGACY_WINDOW] = file.window.bounds;
     } else if (imported && imported.groups.length > 0) {
