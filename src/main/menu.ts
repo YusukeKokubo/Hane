@@ -10,6 +10,7 @@ export interface MenuContext {
   front(): HaneWindow | undefined;
   windows(): HaneWindow[];
   profiles(): { name: string; open: boolean; activate(): void }[];
+  newWindow(): void;
   newProfile(): void;
   makeDefaultBrowser(): void;
   openSettings(): void;
@@ -19,7 +20,7 @@ export interface MenuContext {
 /** 開くたびに有効・無効や印を合わせる項目の id。 */
 const ids = { forgetPlaces: 'forget-password-places', keyNavSite: 'keynav-site', unhide: 'unhide-elements' } as const;
 
-export function installMenu({ front, windows, profiles, newProfile, makeDefaultBrowser, openSettings, keyNav }: MenuContext): void {
+export function installMenu({ front, windows, profiles, newWindow, newProfile, makeDefaultBrowser, openSettings, keyNav }: MenuContext): void {
   const on = (action: (w: HaneWindow) => void) => () => {
     const w = front();
     if (w) withCause('メニュー', () => action(w));
@@ -55,6 +56,7 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
       label: 'ファイル',
       submenu: [
         { label: '新しいタブ', accelerator: 'CmdOrCtrl+T', click: on((w) => w.newTab()) },
+        { label: '新しいウインドウ', accelerator: 'CmdOrCtrl+N', click: newWindow },
         {
           label: 'プロファイル',
           submenu: [
@@ -66,7 +68,7 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
               click: p.activate,
             })),
             { type: 'separator' as const },
-            { label: '新しいプロファイル…', accelerator: 'CmdOrCtrl+N', click: newProfile },
+            { label: '新しいプロファイル…', accelerator: 'Shift+CmdOrCtrl+N', click: newProfile },
           ],
         },
         { label: 'アドレスバーを選択', accelerator: 'CmdOrCtrl+L', click: on((w) => w.focusAddress()) },

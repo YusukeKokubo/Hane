@@ -23,11 +23,11 @@ export function downloadsDir(): string {
 }
 
 /**
- * 窓を出す。見せずに動かすときは、透明でマウスも素通しの窓を、前に出さずに出す。
- * 出さないままだと Chromium がページを隠れたものと扱い、描画が止まり、時計も絞られ、撮れもしない。
+ * 窓を出す。background なら前に出さない（作業中の持ち主の手元を取らない）。見せずに動かすときは、透明でマウスも素通しの窓を、
+ * 前に出さずに出す。出さないままだと Chromium がページを隠れたものと扱い、描画が止まり、時計も絞られ、撮れもしない。
  */
-export function present(window: BaseWindow): void {
-  if (!headless) return window.show();
+export function present(window: BaseWindow, background = false): void {
+  if (!headless) return background ? window.showInactive() : window.show();
   window.setOpacity(0);
   window.setIgnoreMouseEvents(true);
   window.showInactive();

@@ -1,5 +1,5 @@
 // 窓一枚。窓まわりの画面（ui）を窓いっぱいに敷き、選んでいるタブのページを ui が知らせた枠に重ねる。
-// タブの中身は、まっさら・眠っている（履歴だけ）・生きている（Page）の三つ。表示していないタブは起こさない。
+// 窓はプロファイルの組のどれか一つを映す。タブの並びと中身はプロファイルが持ち（shared/tabs.ts、pages.ts）、窓はそれを読んで出す。
 import {
   BaseWindow,
   Menu,
@@ -10,8 +10,7 @@ import {
   type ContextMenuParams,
   WebContentsView,
   type MenuItemConstructorOptions,
-  type NavigationEntry,
-  type Session,
+  type Result,
   type WebContents,
 } from 'electron';
 import path from 'node:path';
@@ -20,15 +19,15 @@ import type { Bookmark } from '../shared/bookmarks.ts';
 import type { HistoryStore, VisitSource } from '../shared/history.ts';
 import { faviconSrc } from '../shared/favicon.ts';
 import { makeNewTab } from '../shared/historyNewTab.ts';
-import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
-import { nextSleepCheck, pageBytes, shouldSleep } from '../shared/sleep.ts';
-import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
+import { uiChannel, type BookmarkView, type Rect, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
+import { UNGROUPED, type WindowTabs } from '../shared/tabs.ts';
 import { processIds } from './frames.ts';
-import { headless, instance, instanceDir, present, sleepDelays } from './instance.ts';
+import { instance, instanceDir, present } from './instance.ts';
 import type { Downloads } from './downloads.ts';
 import { wasteViews } from './waste.ts';
 import { permissionSite } from '../shared/permissions.ts';
-import { Page } from './page.ts';
+import type { Page } from './page.ts';
+import type { PageOwner, Pages, SavedTab } from './pages.ts';
 import { recordTab, withCause } from './activity.ts';
 import { tabRef } from './control/args.ts';
 import type { Profile } from './profiles.ts';
@@ -41,36 +40,17 @@ import { fillWorldId } from './password/script.ts';
 const findWorldId = 1002;
 import { createOnePasswordCLI } from './password/source.ts';
 
-type Content =
-  | { kind: 'blank' }
-  | { kind: 'asleep'; entries: NavigationEntry[]; index: number; title: string; url: string; favicon?: string }
-  | { kind: 'live'; page: Page };
-
-export interface SavedTab {
-  entries: NavigationEntry[];
-  index: number;
-  title: string;
-  url: string;
-  favicon?: string;
-}
-
-export interface SavedWindow {
-  store: TabStoreData;
-  /** まっさらなタブは載せない。 */
-  tabs: Record<string, SavedTab>;
-  bounds?: Rect;
-}
-
 export interface WindowHooks {
-  save(data: SavedWindow): void;
   createProfile(name: string): void;
   history: HistoryStore;
   focused(window: HaneWindow): void;
   closed(window: HaneWindow): void;
   /** タブ切り替えや窓の出入りを機に、全窓の休眠対象を見直す。 */
   sleepIdle(): void;
-  /** 窓（プロファイルの id）を前に出して、そのページを選ぶ。 */
-  showPage(windowId: string, tabId: string): void;
+  /** そのプロファイルのページを出している窓を前に出して、そのページを選ぶ。 */
+  showPage(profileId: string, tabId: string): void;
+  /** 窓を前に出す。 */
+  reveal(window: HaneWindow): void;
 }
 
 const newId = () => crypto.randomUUID();
@@ -85,11 +65,12 @@ interface ClosedTab {
   bookmarkId?: string;
 }
 
-export class HaneWindow {
+export class HaneWindow implements PageOwner {
+  readonly id: string;
   readonly window: BaseWindow;
   readonly ui: WebContentsView;
-  readonly store: TabStore;
-  private readonly contents = new Map<string, Content>();
+  readonly store: WindowTabs;
+  private readonly pages: Pages;
   /** タブバーからページ内検索の帯までの高さ。ui が測って知らせる。0 はまだ知らせが来ていない。 */
   private chromeHeight = 0;
   /** 画面がページより手前に出ているか（一覧やポップオーバーを出している間）。 */
@@ -98,39 +79,33 @@ export class HaneWindow {
   private shown: Page | undefined;
   private emitQueued = false;
   private readonly closedTabs: ClosedTab[] = [];
-  /** 生きているページが最後に画面から外れた時刻。眠らせるかを決めるのに使う。 */
-  private readonly lastShown = new Map<string, number>();
-  private saveTimer: NodeJS.Timeout | undefined;
-  /** 読み込みを頼んだとき、履歴でどこから来た訪問と数えるか。コミットされたときに使って消す。 */
-  private readonly visitSources = new Map<string, VisitSource>();
   /** ページ内検索。字は窓に一つで、タブを替えたら替えた先のページで探し直す。 */
   private readonly find = { open: false, text: '', active: 0, matches: 0 };
 
-  private readonly session: Session;
   private readonly hooks: WindowHooks;
 
   readonly profile: Profile;
   readonly downloads: Downloads;
 
-  constructor(context: { profile: Profile; downloads: Downloads }, saved: SavedWindow | undefined, hooks: WindowHooks) {
+  /**
+   * id の窓を開く。前に開いていた窓なら映していた組を、そうでなければ groupId か空いている組を映す（TabStore.openWindow）。
+   * background なら前に出さずに出す。
+   */
+  constructor(context: { profile: Profile; downloads: Downloads }, id: string, options: { groupId?: string; background?: boolean }, hooks: WindowHooks) {
+    this.id = id;
     this.profile = context.profile;
+    this.pages = context.profile.pages;
     this.downloads = context.downloads;
-    this.session = context.profile.session;
     this.hooks = hooks;
-    const bookmarks = context.profile.bookmarks;
-    this.store = saved ? new TabStore(saved.store, bookmarks) : TabStore.empty(bookmarks);
-    for (const id of this.store.allPageIds()) {
-      const tab = saved?.tabs[id];
-      this.contents.set(id, tab && tab.entries.length > 0 ? { kind: 'asleep', ...tab } : { kind: 'blank' });
-    }
-    if (this.store.tabs.length === 0) {
-      const id = newId();
-      this.contents.set(id, { kind: 'blank' });
-      this.store.add(id);
+    this.store = context.profile.store.openWindow(id, options.groupId);
+    if (this.store.selectedId() === undefined) {
+      const tab = newId();
+      this.pages.addBlank(tab);
+      this.store.add(tab);
     }
 
     this.window = new BaseWindow({
-      ...(saved?.bounds ?? { width: 1280, height: 860 }),
+      ...(context.profile.boundsOf(id) ?? { width: 1280, height: 860 }),
       minWidth: 480,
       minHeight: 320,
       titleBarStyle: 'hiddenInset',
@@ -159,16 +134,19 @@ export class HaneWindow {
       hooks.history.view(undefined);
       hooks.sleepIdle();
     });
-    this.window.on('close', () => this.saveNow());
+    this.window.on('close', () => {
+      // ページはプロファイルのもので、窓を閉じても残る。窓と一緒に壊れないよう外してから閉じる。
+      if (this.shown) this.detach(this.shown);
+      this.profile.saveNow();
+    });
     this.window.on('closed', () => {
-      for (const content of this.contents.values()) if (content.kind === 'live') content.page.destroy();
       if (!this.ui.webContents.isDestroyed()) this.ui.webContents.close();
       hooks.closed(this);
     });
     this.ui.webContents.ipc.on(uiChannel.command, (_e, command: UiCommand) => this.command(command));
     this.ui.webContents.once('did-finish-load', () => {
       this.emit();
-      present(this.window);
+      present(this.window, options.background);
       this.showSelected();
     });
     void this.ui.webContents.loadFile(path.join(__dirname, 'ui.html'));
@@ -235,11 +213,10 @@ export class HaneWindow {
         const url = this.store.bookmarks.get(command.id)?.url;
         if (this.store.removeBookmark(command.id, command.before) === undefined && url) {
           const id = newId();
-          this.contents.set(id, { kind: 'blank' });
-          this.visitSources.set(id, 'bookmark');
+          this.pages.addBlank(id, 'bookmark');
           this.store.add(id, { select: false });
           this.command({ type: 'move', id, before: command.before });
-          void this.livePage(id).load(url);
+          void this.pages.live(id).load(url);
         }
         this.bookmarksChanged();
         break;
@@ -290,10 +267,16 @@ export class HaneWindow {
       case 'stop':
         this.selectedPage()?.webContents.stop();
         break;
-      case 'switchGroup':
+      case 'switchGroup': {
+        const other = this.elsewhere(command.id);
+        if (other) {
+          this.hooks.reveal(other);
+          break;
+        }
         this.store.switchGroup(command.id);
         this.afterGroupChange();
         break;
+      }
       case 'createGroup': {
         const name = command.name.trim();
         if (!name) break;
@@ -356,19 +339,31 @@ export class HaneWindow {
 
   /** ブックマークを開く。ページがあればそこへ切り替え、なければその場で読み込む。 */
   openBookmark(bookmarkId: string): void {
+    const groupId = this.store.bookmarks.get(bookmarkId)?.groupId;
+    const other = groupId === undefined ? undefined : this.elsewhere(groupId);
+    if (other) {
+      this.hooks.reveal(other);
+      other.openBookmark(bookmarkId);
+      return;
+    }
     const opened = this.store.openBookmark(bookmarkId, newId());
     if (!opened) return;
     if (opened.created) {
-      this.contents.set(opened.pageId, { kind: 'blank' });
-      this.visitSources.set(opened.pageId, 'bookmark');
-      void this.livePage(opened.pageId).load(this.store.bookmarks.get(bookmarkId)!.url);
+      this.pages.addBlank(opened.pageId, 'bookmark');
+      void this.pages.live(opened.pageId).load(this.store.bookmarks.get(bookmarkId)!.url);
     }
     this.afterSelection();
   }
 
+  /** その組をほかの窓が映していれば、その窓。 */
+  private elsewhere(groupId: string): HaneWindow | undefined {
+    const id = this.store.shownElsewhere(groupId);
+    return id === undefined ? undefined : this.profile.windows.find((w) => w.id === id);
+  }
+
   /** 普通のタブをブックマークにする。pinned なら今の組の固定。 */
   pinTab(tabId: string, pinned: boolean, before?: string): void {
-    const view = this.tabView(tabId, this.store.currentGroupId);
+    const view = this.pages.view(tabId, this.store.currentGroupId);
     if (!view.url) return;
     const bookmark: Bookmark = { id: newId(), title: view.title || view.url, url: view.url, favicon: view.favicon };
     if (pinned) bookmark.groupId = this.store.currentGroupId;
@@ -384,8 +379,8 @@ export class HaneWindow {
   /** 選んでいるタブ（id を指せばそのタブ）で開く。タブがなければ足す。打って開くものは検索結果を除いて「打った」と数える。 */
   open(url: string, source: VisitSource = isSearch(url) ? 'other' : 'typed', id = this.store.selectedId()): Page {
     if (id === undefined) return this.newTab(url, { source })!;
-    this.visitSources.set(id, source);
-    const page = this.livePage(id);
+    this.pages.setSource(id, source);
+    const page = this.pages.live(id);
     void page.load(url);
     if (id === this.store.selectedId()) {
       this.showSelected();
@@ -397,12 +392,11 @@ export class HaneWindow {
   /** 今の組にタブを足して選ぶ。url を省くとまっさらなタブ。 */
   newTab(url?: string, options: { after?: string; select?: boolean; source?: VisitSource } = {}): Page | undefined {
     const id = newId();
-    this.contents.set(id, { kind: 'blank' });
-    if (options.source) this.visitSources.set(id, options.source);
+    this.pages.addBlank(id, options.source);
     this.store.add(id, options);
     let page: Page | undefined;
     if (url) {
-      page = this.livePage(id);
+      page = this.pages.live(id);
       void page.load(url);
     }
     recordTab('opened', tabRef(id), url ?? '');
@@ -411,7 +405,15 @@ export class HaneWindow {
     return page;
   }
 
+  /** ページを選ぶ。ほかの窓が映している組のタブなら、その窓を前に出してそこで選ぶ。 */
   select(id: string): void {
+    const groupId = this.store.groupOf(id);
+    const other = groupId === undefined ? undefined : this.elsewhere(groupId);
+    if (other) {
+      this.hooks.reveal(other);
+      other.select(id);
+      return;
+    }
     this.store.select(id);
     this.afterSelection();
   }
@@ -419,9 +421,8 @@ export class HaneWindow {
   activateBarItem(n: number): void {
     const created = this.store.activateBarItem(n, newId());
     if (created !== undefined) {
-      this.contents.set(created, { kind: 'blank' });
-      this.visitSources.set(created, 'bookmark');
-      void this.livePage(created).load(this.store.bookmarkOfPage(created)!.url);
+      this.pages.addBlank(created, 'bookmark');
+      void this.pages.live(created).load(this.store.bookmarkOfPage(created)!.url);
       recordTab('opened', tabRef(created), this.store.bookmarkOfPage(created)!.url);
     }
     this.afterSelection();
@@ -437,36 +438,30 @@ export class HaneWindow {
     recordTab('closed', tabRef(id), this.urlOf(id));
     this.remember(id);
     this.store.close(id);
-    this.dropContent(id);
+    this.pages.drop(id);
     this.afterSelection();
   }
 
   /** タブの URL。眠っているタブは覚えている URL、まっさらなタブは空。 */
   private urlOf(id: string): string {
-    const content = this.contents.get(id);
+    const content = this.pages.content(id);
     if (content?.kind === 'live') return content.page.webContents.getURL();
     return content?.kind === 'asleep' ? content.url : '';
   }
 
   selectedPage(): Page | undefined {
     const id = this.store.selectedId();
-    const content = id === undefined ? undefined : this.contents.get(id);
-    return content?.kind === 'live' ? content.page : undefined;
+    return id === undefined ? undefined : this.pages.pageOf(id);
   }
 
   pageOf(id: string): Page | undefined {
-    const content = this.contents.get(id);
-    return content?.kind === 'live' ? content.page : undefined;
+    return this.pages.pageOf(id);
   }
 
-  private pageIdOf(page: Page): string | undefined {
-    for (const [id, content] of this.contents) if (content.kind === 'live' && content.page === page) return id;
-    return undefined;
-  }
-
+  /** この窓に出せるページなら、そのタブの id。ページはプロファイルのものなので、ほかの窓のページには答えない。 */
   tabIdOf(wc: WebContents): string | undefined {
-    for (const [id, content] of this.contents) if (content.kind === 'live' && content.page.webContents === wc) return id;
-    return undefined;
+    const id = this.pages.idOfContents(wc);
+    return id !== undefined && this.profile.store.windowOfPage(id) === this.id ? id : undefined;
   }
 
   /** ⌘\。値は isolated world から入れ、ページの main world には何も残さない。 */
@@ -598,10 +593,10 @@ export class HaneWindow {
       waste: wasteViews(),
       groups: this.store.groups,
       currentGroupId: this.store.currentGroupId,
-      tabs: this.store.tabs.map((t) => shown(this.tabView(t.id, t.groupId))),
+      tabs: this.store.tabs.map((t) => shown(this.pages.view(t.id, t.groupId))),
       bookmarks: { shared: shared.map((b) => shown(this.bookmarkView(b))), pinned: pinned.map((b) => shown(this.bookmarkView(b))) },
       selectedId: this.store.selectedId(),
-      selected: selectedId === undefined ? undefined : shown(this.tabView(selectedId, this.store.groupOf(selectedId) ?? this.store.currentGroupId)),
+      selected: selectedId === undefined ? undefined : shown(this.pages.view(selectedId, this.store.groupOf(selectedId) ?? this.store.currentGroupId)),
       canGoBack: selected?.canGoBack ?? false,
       canGoForward: selected?.canGoForward ?? false,
       passwordFill: this.password.view(),
@@ -614,7 +609,7 @@ export class HaneWindow {
     const closed = this.closedTabs.pop();
     if (!closed) return;
     const id = newId();
-    this.contents.set(id, { kind: 'asleep', ...closed.saved });
+    this.pages.addAsleep(id, closed.saved);
     const attached =
       closed.bookmarkId !== undefined &&
       this.store.pageOfBookmark(closed.bookmarkId) === undefined &&
@@ -636,39 +631,16 @@ export class HaneWindow {
   }
 
   saveNow(): void {
-    clearTimeout(this.saveTimer);
-    this.saveTimer = undefined;
-    const tabs: Record<string, SavedTab> = {};
-    for (const id of this.contents.keys()) {
-      const saved = this.savedTab(id);
-      if (saved) tabs[id] = saved;
-    }
-    const bounds = this.window.isDestroyed() ? undefined : this.window.getNormalBounds();
-    this.hooks.save({ store: this.store.toJSON(), tabs, bounds });
+    this.profile.saveNow();
   }
 
   // MARK: 中身
 
   private bookmarkView(bookmark: Bookmark): BookmarkView {
     const pageId = this.store.pageOfBookmark(bookmark.id);
-    const content = pageId === undefined ? undefined : this.contents.get(pageId);
-    const info = content?.kind === 'live' ? content.page.info() : undefined;
+    const info = pageId === undefined ? undefined : this.pages.pageOf(pageId)?.info();
     const away = info && !sameDestination(info.url, bookmark.url) ? info.title || info.url : undefined;
     return { ...bookmark, favicon: bookmark.favicon ?? info?.favicon, pageId, away, loading: info?.loading ?? false };
-  }
-
-  /** ブックマークのページが、ブックマークと同じオリジンでアイコンを示したら覚える（開いていないときにも出すため）。 */
-  private learnFavicon(pageId: string): void {
-    const bookmark = this.store.bookmarkOfPage(pageId);
-    const info = this.pageOf(pageId)?.info();
-    if (!bookmark || !info?.favicon || info.favicon === bookmark.favicon) return;
-    try {
-      if (new URL(info.url).origin !== new URL(bookmark.url).origin) return;
-    } catch {
-      return;
-    }
-    this.store.bookmarks.update(bookmark.id, { favicon: info.favicon });
-    this.profile.saveBookmarks();
   }
 
   private bookmarksChanged(): void {
@@ -677,7 +649,7 @@ export class HaneWindow {
   }
 
   private tabMenu(id: string): void {
-    const tab = this.tabView(id, this.store.currentGroupId);
+    const tab = this.pages.view(id, this.store.currentGroupId);
     const canPin = tab.url !== '';
     const others = this.store.groups.filter((g) => g.id !== this.store.currentGroupId);
     this.popup([
@@ -771,7 +743,7 @@ export class HaneWindow {
   }
 
   /** ページの右クリックのメニュー。⌥右クリックは広告ブロックの要素選びがページの中で受けるので、ここへは来ない。 */
-  private pageMenu(id: string, page: Page, params: ContextMenuParams): void {
+  pageMenu(id: string, page: Page, params: ContextMenuParams): void {
     const wc = page.webContents;
     const items: MenuItemConstructorOptions[] = [];
     const section = (more: MenuItemConstructorOptions[]) => {
@@ -833,107 +805,27 @@ export class HaneWindow {
     Menu.buildFromTemplate(caused(template)).popup({ window: this.window });
   }
 
-  private tabView(id: string, groupId: string): TabView {
-    const content = this.contents.get(id) ?? { kind: 'blank' };
-    switch (content.kind) {
-      case 'blank':
-        return { id, groupId, kind: 'blank', title: '新しいタブ', url: '', loading: false };
-      case 'asleep':
-        return { id, groupId, kind: 'asleep', title: content.title, url: content.url, favicon: content.favicon, loading: false };
-      case 'live': {
-        const info = content.page.info();
-        return { id, groupId, kind: 'live', title: info.title || info.url, url: info.url, favicon: info.favicon, loading: info.loading };
-      }
-    }
+  /** ページの中身が変わった（題名、読み込み、眠った）。 */
+  pageChanged(): void {
+    this.viewingChanged();
+    this.emit();
   }
 
-  /** タブのページを生きている形にして返す。眠っていたら履歴ごと起こす。 */
-  private livePage(id: string): Page {
-    const content = this.contents.get(id);
-    if (content?.kind === 'live') return content.page;
-    const page = new Page(this.session, {
-      onChange: () => {
-        const info = page.info();
-        this.hooks.history.setTitle(info.url, info.title);
-        this.learnFavicon(id);
-        // 読み込みの始まり・終わりや題名の変化は控えの中身をほとんど変えないので、書き出しは移動のときだけ予約する。
-        this.viewingChanged();
-        this.emit();
-      },
-      onOpen: (url, disposition) =>
-        withCause(`ページのリンクか window.open（${disposition}）`, () => this.newTab(url, { after: id, select: disposition !== 'background-tab', source: 'link' })),
-      onContextMenu: (params) => this.pageMenu(id, page, params),
-      onFullScreen: () => {
-        if (page === this.shown) this.layout();
-      },
-      onClose: () => withCause('ページの window.close()', () => this.closeTab(id)),
-      onDialog: (asked, signal) => {
-        // 窓を見せていない間は押す人がいないので、箱を出さずに hanectl の答えを待つ。
-        if (headless) return;
-        const confirm = asked.kind === 'confirm';
-        void dialog
-          .showMessageBox(this.window, {
-            message: asked.message,
-            detail: permissionSite(page.webContents.getURL()) ?? undefined,
-            buttons: confirm ? ['OK', 'キャンセル'] : ['OK'],
-            defaultId: 0,
-            cancelId: confirm ? 1 : 0,
-            signal,
-          })
-          .then((result) => asked.answer(result.response === 0));
-      },
-    });
-    this.contents.set(id, { kind: 'live', page });
-    // 眠りから起こす復元の移動は、訪問として数えない。
-    let skipVisit = content?.kind === 'asleep';
-    // 打った先がよそへ送り返された（twitter.com → x.com）とき、打ったほうでも補えるように、移り始めのアドレスを控える。
-    let startedURL: string | undefined;
-    page.webContents.on('did-start-navigation', (details) => {
-      if (details.isMainFrame && !details.isSameDocument) startedURL = details.url;
-    });
-    page.webContents.on('did-navigate-in-page', () => this.scheduleSave());
-    page.webContents.on('did-navigate', (_e, url) => {
-      this.scheduleSave();
-      if (skipVisit) {
-        skipVisit = false;
-        return;
-      }
-      const source = this.visitSources.get(id) ?? 'other';
-      // 打ったときだけ。リンクの送り返し（短縮 URL など）まで残すと、履歴が通り道で埋まる。
-      if (source === 'typed' && startedURL && startedURL !== url) this.hooks.history.recordVisit(startedURL, source);
-      this.hooks.history.recordVisit(url, source);
-      this.visitSources.delete(id);
-    });
-    page.webContents.on('found-in-page', (_e, result) => {
-      if (page !== this.shown || !this.find.open) return;
-      this.find.matches = result.matches;
-      this.find.active = result.activeMatchOrdinal;
-      this.emit();
-    });
-    // 開けなかったとき、次のリンクの移動を打ったものと数えないように。
-    page.webContents.on('did-fail-load', () => this.visitSources.delete(id));
-    // 裏で開いたページも、見ないまま置かれていれば眠らせる対象にする。
-    this.lastShown.set(id, Date.now());
-    if (content?.kind === 'asleep') void page.restore(content.entries, content.index);
-    return page;
+  /** 全画面に入った・出たページが出ていれば、置き直す。 */
+  fullScreenChanged(page: Page): void {
+    if (page === this.shown) this.layout();
   }
 
-  /** ページの控え。まっさらなタブや、行き先のないページはなし。 */
-  private savedTab(id: string): SavedTab | undefined {
-    const content = this.contents.get(id);
-    if (content?.kind === 'asleep') {
-      const { kind: _, ...saved } = content;
-      return saved;
-    }
-    if (content?.kind !== 'live') return undefined;
-    const info = content.page.info();
-    const history = content.page.history();
-    return history.entries.length > 0 ? { ...history, title: info.title, url: info.url, favicon: info.favicon } : undefined;
+  foundInPage(page: Page, result: Result): void {
+    if (page !== this.shown || !this.find.open) return;
+    this.find.matches = result.matches;
+    this.find.active = result.activeMatchOrdinal;
+    this.emit();
   }
 
   /** 閉じるページの控えを取っておく。 */
   private remember(id: string): void {
-    const saved = this.savedTab(id);
+    const saved = this.pages.saved(id);
     if (!saved) return;
     const groupId = this.store.groupOf(id);
     const index = groupId === undefined ? 0 : this.store.tabs.filter((t) => t.groupId === groupId).findIndex((t) => t.id === id);
@@ -941,13 +833,9 @@ export class HaneWindow {
     if (this.closedTabs.length > closedTabLimit) this.closedTabs.shift();
   }
 
-  /** 生きているページと、それを描いているプロセス。無駄遣いを測るために使う（main/waste.ts）。 */
-  livePages(): { id: string; title: string; pids: number[]; shown: boolean }[] {
-    return [...this.contents].flatMap(([id, content]) => {
-      if (content.kind !== 'live' || content.page.webContents.isDestroyed()) return [];
-      const wc = content.page.webContents;
-      return [{ id, title: wc.getTitle() || wc.getURL(), pids: processIds(wc), shown: content.page === this.shown }];
-    });
+  /** 今この窓に出しているページ。 */
+  shownPage(): Page | undefined {
+    return this.shown;
   }
 
   /** 今この窓に出しているページのプロセス（別のサイトの iframe のものも）。眠らせても返らないプロセスを数えないために使う。 */
@@ -955,53 +843,30 @@ export class HaneWindow {
     return this.shown ? processIds(this.shown.webContents) : [];
   }
 
-  /**
-   * しばらく画面に出していないページを眠らせ、履歴だけ残してプロセスを返す。いつ眠らせるかは shared/sleep.ts。
-   * 読み込み中のもの、音を出しているもの、カメラや画面を使っているものは眠らせない。
-   * 残したページを次に見直すまでの時間を返す（残したものがなければ undefined）。
-   */
-  sleepIdlePages(activePids: ReadonlySet<number>, memoryOf: (pid: number) => number | undefined): number | undefined {
-    const now = Date.now();
-    let next: number | undefined;
-    for (const [id, content] of this.contents) {
-      if (content.kind !== 'live' || content.page === this.shown) continue;
-      const shown = this.lastShown.get(id);
-      if (shown === undefined) continue;
-      const wc = content.page.webContents;
-      // いずれかの窓で見えているページと共にしているプロセスは、眠らせてもメモリが返らないので数えない。
-      const memory = () =>
-        pageBytes(
-          processIds(wc)
-            .filter((pid) => !activePids.has(pid))
-            .map(memoryOf)
-            .filter((bytes) => bytes !== undefined),
-        );
-      const saved = shouldSleep(now - shown, memory, sleepDelays) && !wc.isLoading() && !wc.isCurrentlyAudible() && !wc.isBeingCaptured() ? this.savedTab(id) : undefined;
-      if (!saved) {
-        next = Math.min(next ?? Infinity, nextSleepCheck(now - shown, sleepDelays));
-        continue;
-      }
-      this.contents.set(id, { kind: 'asleep', ...saved });
-      this.lastShown.delete(id);
-      content.page.destroy();
-      // ブックマークから移っていた印などは生きているページから出しているので、眠らせたら画面も描き直す。
-      this.emit();
-    }
-    return next;
+  /** ページを窓から外す（閉じる、窓を閉じる、ほかの窓に出す）。 */
+  detach(page: Page): void {
+    if (this.shown !== page) return;
+    // 全画面のページから離れたら全画面も解く。残すと、窓だけが全画面のまま、ページは裏で全画面のつもりでいる。
+    if (page.fullScreen && !page.webContents.isDestroyed()) void page.webContents.executeJavaScript('document.exitFullscreen()').catch(() => {});
+    if (this.find.open && !page.webContents.isDestroyed()) page.webContents.stopFindInPage('clearSelection');
+    if (!this.window.isDestroyed()) this.window.contentView.removeChildView(page.view);
+    this.shown = undefined;
+    const id = this.pages.idOf(page);
+    if (id !== undefined) this.pages.markHidden(id);
+    if (!this.window.isDestroyed()) this.layout();
   }
 
-  private dropContent(id: string): void {
-    this.lastShown.delete(id);
-    this.visitSources.delete(id);
-    const content = this.contents.get(id);
-    this.contents.delete(id);
-    if (content?.kind !== 'live') return;
-    if (this.shown === content.page) {
-      this.window.contentView.removeChildView(content.page.view);
-      this.shown = undefined;
-      this.layout();
-    }
-    content.page.destroy();
+  /** 出しているページがもう選んでいるページでなければ外す。ほかの窓がそのページを置く前に、全部の窓で先に済ませる。 */
+  releaseStale(): void {
+    const id = this.store.selectedId();
+    if (this.shown && (id === undefined || this.pages.pageOf(id) !== this.shown)) this.detach(this.shown);
+  }
+
+  /** 組やタブの変化に合わせて、選んでいるページを置き直し、画面へ写しを送る。 */
+  sync(): void {
+    if (this.window.isDestroyed()) return;
+    this.showSelected();
+    this.emit();
   }
 
   /** 組を出し替えたあと。一枚もタブがない組なら、空のタブを開く。 */
@@ -1011,28 +876,20 @@ export class HaneWindow {
   }
 
   private afterSelection(): void {
-    this.showSelected();
-    this.hooks.sleepIdle();
     this.changed();
+    this.hooks.sleepIdle();
   }
 
   /** 選んでいるタブのページだけを窓に置く。まっさらなタブは ui が中身を描く。 */
   private showSelected(): void {
     const id = this.store.selectedId();
-    const content = id === undefined ? undefined : this.contents.get(id);
-    const page = id !== undefined && content && content.kind !== 'blank' ? this.livePage(id) : undefined;
+    const content = id === undefined ? undefined : this.pages.content(id);
+    const page = id !== undefined && content && content.kind !== 'blank' ? this.pages.live(id) : undefined;
     if (page === this.shown) return;
-    if (this.shown) {
-      // 全画面のページから離れたら全画面も解く。残すと、窓だけが全画面のまま、ページは裏で全画面のつもりでいる。
-      if (this.shown.fullScreen) void this.shown.webContents.executeJavaScript('document.exitFullscreen()').catch(() => {});
-      if (this.find.open) this.shown.webContents.stopFindInPage('clearSelection');
-      this.window.contentView.removeChildView(this.shown.view);
-      const shownId = this.pageIdOf(this.shown);
-      if (shownId !== undefined) this.lastShown.set(shownId, Date.now());
-    }
+    if (this.shown) this.detach(this.shown);
     this.shown = page;
     // 出している間は外れてからの時間を数えない。
-    if (id !== undefined && page) this.lastShown.delete(id);
+    if (id !== undefined && page) this.pages.markShown(id);
     this.layout();
     if (this.find.open) this.runFind(true, true);
     if (page) {
@@ -1081,16 +938,11 @@ export class HaneWindow {
     this.viewingChanged();
   }
 
+  /** 組やタブが変わった。一つの窓の操作がほかの窓の組を動かすこともあるので、プロファイルの窓を全部合わせ直す。 */
   private changed(): void {
+    this.profile.syncWindows();
     this.viewingChanged();
-    this.emit();
-    this.scheduleSave();
-  }
-
-  /** 待っている間に変化が続いても先へ延ばさない。延ばすと、変わり続けるページがあるあいだ一度も書かれない。 */
-  private scheduleSave(): void {
-    if (this.saveTimer) return;
-    this.saveTimer = setTimeout(() => this.saveNow(), 1000);
+    this.profile.scheduleSave();
   }
 
   private emit(): void {

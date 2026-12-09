@@ -1,17 +1,20 @@
-// プロファイル。ログインの状態（Chromium のセッション）、ブックマーク、閲覧状態を分ける単位で、プロファイル一つに窓は一枚。
-// 置き場は <実体の置き場>/profiles/<id>/。一覧と、終えたときに開いていた窓は <実体の置き場>/profiles.json。
+// プロファイル。ログインの状態（Chromium のセッション）、ブックマーク、閲覧状態を分ける単位。
+// 組とタブとその中身はプロファイルに一つで、窓は何枚でも開け、それぞれがどれか一つの組を映す（shared/tabs.ts）。
+// 置き場は <実体の置き場>/profiles/<id>/。一覧と、終えたときに開いていたプロファイルは <実体の置き場>/profiles.json。
 import { session as electronSession, type Session } from 'electron';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BookmarkStore, type Bookmark } from '../shared/bookmarks.ts';
+import type { Rect } from '../shared/protocol.ts';
 import { convertSwift } from '../shared/swiftImport.ts';
-import { TabStore } from '../shared/tabs.ts';
+import { TabStore, LEGACY_WINDOW, type TabStoreData } from '../shared/tabs.ts';
 import { instance, instanceDir } from './instance.ts';
 import { readJSON, writeJSON } from './storage.ts';
 import { HistoryFile } from './history/index.ts';
+import { Pages, type SavedTab } from './pages.ts';
 import { Permissions } from './permissions.ts';
-import type { HaneWindow, SavedWindow } from './window.ts';
+import type { HaneWindow } from './window.ts';
 
 export interface ProfileInfo {
   id: string;
@@ -25,6 +28,11 @@ interface ProfilesFile {
   lastWindows: string[];
 }
 
+/** 閲覧状態の控え（session.json）。版 1 は窓が一枚だった頃の形。 */
+type SessionFile =
+  | { version: 2; store: TabStoreData; tabs: Record<string, SavedTab>; bounds: Record<string, Rect> }
+  | { version: 1; window: { store: TabStoreData; tabs: Record<string, SavedTab>; bounds?: Rect } };
+
 const profilesFile = path.join(instanceDir, 'profiles.json');
 
 export class Profile {
@@ -35,9 +43,13 @@ export class Profile {
   readonly bookmarks: BookmarkStore;
   readonly history: HistoryFile;
   readonly permissions: Permissions;
-  window: HaneWindow | undefined;
-  /** 窓を一度も保存していないとき、Swift 版から引き継いだ組。 */
-  private readonly importedWindow: SavedWindow | undefined;
+  readonly store: TabStore;
+  readonly pages: Pages;
+  /** 開いている窓。前の窓が先。 */
+  readonly windows: HaneWindow[] = [];
+  /** 窓の id ごとの、最後の位置と大きさ。 */
+  private readonly bounds: Record<string, Rect>;
+  private saveTimer: NodeJS.Timeout | undefined;
 
   constructor(info: ProfileInfo) {
     this.id = info.id;
@@ -45,37 +57,92 @@ export class Profile {
     this.dir = path.join(instanceDir, 'profiles', info.id);
     this.session = electronSession.fromPartition(info.id === 'default' ? 'persist:default' : `persist:profile-${info.id}`);
     this.history = new HistoryFile(this.dir, info.swiftDir);
-    this.permissions = new Permissions(this.file('permissions.json'), () => this.window?.window);
+    this.permissions = new Permissions(this.file('permissions.json'), () => this.windows[0]?.window);
     const saved = readJSON<{ bookmarks: Bookmark[] }>(this.file('bookmarks.json'));
     // Swift 版の置き場があれば、ブックマークと組を読むだけで引き継ぐ。ブックマークは初めて開くときだけ、
-    // 組は窓を一度保存するまで（窓を開かずに終えると、組は窓と一緒にしか保存されないため）。
-    const windowSaved = existsSync(this.file('session.json'));
+    // 組は閲覧状態を一度保存するまで（窓を開かずに終えると、組は閲覧状態と一緒にしか保存されないため）。
+    const sessionSaved = existsSync(this.file('session.json'));
     const imported =
-      info.swiftDir && (!saved || !windowSaved)
+      info.swiftDir && (!saved || !sessionSaved)
         ? convertSwift(readJSON(path.join(info.swiftDir, 'bookmarks.json')), readJSON(path.join(info.swiftDir, 'session.json')))
         : undefined;
     this.bookmarks = new BookmarkStore(saved?.bookmarks ?? imported?.bookmarks);
-    if (imported && !windowSaved && imported.groups.length > 0) {
-      const store = new TabStore({ groups: imported.groups, tabs: [], currentGroupId: imported.currentGroupId, selectedByGroup: {} });
-      this.importedWindow = { store: store.toJSON(), tabs: {} };
-    }
     if (!saved) this.saveBookmarks();
+
+    const file = readJSON<SessionFile>(this.file('session.json'));
+    let data: TabStoreData = { groups: [], tabs: [] };
+    let tabs: Record<string, SavedTab> = {};
+    this.bounds = {};
+    if (file?.version === 2) {
+      ({ store: data, tabs } = file);
+      this.bounds = file.bounds;
+    } else if (file?.version === 1) {
+      ({ store: data, tabs } = file.window);
+      if (file.window.bounds) this.bounds[LEGACY_WINDOW] = file.window.bounds;
+    } else if (imported && imported.groups.length > 0) {
+      data = { groups: imported.groups, tabs: [], currentGroupId: imported.currentGroupId, selectedByGroup: {} };
+    }
+    this.store = new TabStore(data, this.bookmarks);
+    this.pages = new Pages(this.session, {
+      history: this.history.store,
+      owner: (id) => this.windows.find((w) => w.id === this.store.windowOfPage(id)) ?? this.windows[0],
+      changed: () => this.scheduleSave(),
+      learnFavicon: (id) => this.learnFavicon(id),
+      detach: (page) => {
+        for (const w of this.windows) w.detach(page);
+      },
+    });
+    this.pages.restore(this.store.allPageIds(), tabs);
   }
 
   file(name: string): string {
     return path.join(this.dir, name);
   }
 
-  savedWindow(): SavedWindow | undefined {
-    return readJSON<{ window: SavedWindow }>(this.file('session.json'))?.window ?? this.importedWindow;
+  boundsOf(windowId: string): Rect | undefined {
+    return this.bounds[windowId];
   }
 
-  saveWindow(data: SavedWindow): void {
-    writeJSON(this.file('session.json'), { version: 1, window: data });
+  /** 待っている間に変化が続いても先へ延ばさない。延ばすと、変わり続けるページがあるあいだ一度も書かれない。 */
+  scheduleSave(): void {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => this.saveNow(), 1000);
+  }
+
+  saveNow(): void {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    for (const w of this.windows) if (!w.window.isDestroyed()) this.bounds[w.id] = w.window.getNormalBounds();
+    this.store.orderWindows(this.windows.map((w) => w.id));
+    const open = new Set(this.store.windowIds());
+    for (const id of Object.keys(this.bounds)) if (!open.has(id)) delete this.bounds[id];
+    const file: SessionFile = { version: 2, store: this.store.toJSON(), tabs: this.pages.savedAll(), bounds: this.bounds };
+    writeJSON(this.file('session.json'), file);
   }
 
   saveBookmarks(): void {
     writeJSON(this.file('bookmarks.json'), { version: 1, bookmarks: this.bookmarks.bookmarks });
+  }
+
+  /** 組を映している窓の中身と画面を、組やタブの変化に合わせ直す。一つの窓の操作がほかの窓の組を動かすことがあるため。 */
+  syncWindows(): void {
+    // 先に全部の窓が出さなくなったページを外してから置く。ページは一度に一枚の窓にしか載せられない。
+    for (const w of this.windows) w.releaseStale();
+    for (const w of this.windows) w.sync();
+  }
+
+  /** ブックマークのページが、ブックマークと同じオリジンでアイコンを示したら覚える（開いていないときにも出すため）。 */
+  private learnFavicon(pageId: string): void {
+    const bookmark = this.store.bookmarkOfPage(pageId);
+    const info = this.pages.pageOf(pageId)?.info();
+    if (!bookmark || !info?.favicon || info.favicon === bookmark.favicon) return;
+    try {
+      if (new URL(info.url).origin !== new URL(bookmark.url).origin) return;
+    } catch {
+      return;
+    }
+    this.bookmarks.update(bookmark.id, { favicon: info.favicon });
+    this.saveBookmarks();
   }
 }
 

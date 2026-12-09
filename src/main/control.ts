@@ -20,6 +20,7 @@ import { clearSiteData, readMarkdown, writePDF } from './pageActions.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
 import type { KeyNav } from './keynav/index.ts';
 import { requireAlive } from './frames.ts';
+import type { Profile } from './profiles.ts';
 import type { HaneWindow } from './window.ts';
 import { activity, withCommand } from './activity.ts';
 import { activityLine, maskArgs } from '../shared/activity.ts';
@@ -28,6 +29,8 @@ export interface ControlContext {
   front(): HaneWindow | undefined;
   buildTime: string;
   keyNav: KeyNav;
+  /** 組を映す窓を、前に出さずに開く。 */
+  openWindow(profile: Profile, groupId: string): HaneWindow;
 }
 
 type Reply = string | Promise<string>;
@@ -72,13 +75,19 @@ const help = `命令:
   help [命令]              この一覧。命令を指すと、その説明だけ
   ui                       窓の様子（実体、pid、作った時刻、組、タブ）
   tab                      選んでいるタブの一行（open や click などの返事も、この一行だけ）
+  windows                  前の窓のプロファイルで開いている窓と、それぞれが映している組（* が前の窓）
+  window-new <組の名前>    その組を映す窓を、前に出さずに開く（組がなければ作る。もう映している窓があればそれを返す）。
+                           エージェントはここで自分の窓を開き、タブを名札（--tab @…）で指して働くと、
+                           持ち主の窓の選んでいるタブや組と取り合わない。名札で指した命令は、そのタブの組を映している窓に届く
+  window-close <win-…>     その窓を閉じる（タブは組に残る）。window-new で開いた窓を片付ける
   tabs                     今の組のタブ（* が選んでいるもの。行の終わりの @… は、並びが変わっても同じタブを指す名札）。
                            ページが開いた小窓（ログインや支払い）も popup-1 のような名前で後ろに並ぶ
   open [--tab <番号|名札>] [--search] <URL>
                            選んでいるタブ（--tab ならそのタブ）で開き、読み込み終わるまで待つ（読み込めなければ失敗。
                            つながらずに切れたときは一度だけ読み直す）。URL として読めなければ断る。検索は --search を付ける
-  new [--background] [--search] [URL]
-                           タブを足して選ぶ。--background は選ばずに裏で開く（持ち主の見ている画面を取らない）
+  new [--background] [--tab <名札>] [--search] [URL]
+                           タブを足して選ぶ。--background は選ばずに裏で開く（持ち主の見ている画面を取らない）。
+                           --tab はそのタブの右に足す（そのタブの組を映している窓で）
   select <番号|名札>       今の組の n 番目か、その名札のタブを選ぶ
   close [番号|名札|popup-N]  タブか小窓を閉じる（省くと選んでいるタブ）
   back | forward | reload [--hard]
@@ -135,14 +144,25 @@ let seen: { w: HaneWindow; id: string | undefined } | undefined;
 
 async function run(context: ControlContext, args: string[]): Promise<string> {
   const [name = 'help', ...rest] = hoistTab(args);
-  const w = context.front();
+  const front = context.front();
+  const w = front && windowOfTab(front, rest);
   try {
     if (w) requireSameSelection(w, name, rest);
-    return await dispatch(context, name, rest);
+    return await dispatch(context, w, name, rest);
   } finally {
     // 失敗でも覚え直す。止めた後に同じ命令を送り直せば、今選んでいるタブに効く。
     if (w && !w.window.isDestroyed()) seen = { w, id: w.store.selectedId() };
   }
+}
+
+/** --tab の名札が指すタブの組を映している窓。名札でなければ、どの窓も映していなければ前の窓。 */
+function windowOfTab(front: HaneWindow, rest: string[]): HaneWindow {
+  const spec = rest[rest.indexOf('--tab') + 1];
+  if (!rest.includes('--tab') || !spec?.startsWith('@')) return front;
+  const found = front.store.tabs.filter((t) => t.id.startsWith(spec.slice(1)));
+  if (found.length !== 1) return front;
+  const { profile } = front;
+  return profile.windows.find((w) => w.id === profile.store.windowOfPage(found[0]!.id)) ?? front;
 }
 
 /** --tab を付けずに、選んでいるタブに効く命令か。 */
@@ -169,7 +189,7 @@ function requireSameSelection(w: HaneWindow, name: string, rest: string[]): void
   );
 }
 
-function dispatch(context: ControlContext, name: string, rest: string[]): Reply {
+function dispatch(context: ControlContext, target: HaneWindow | undefined, name: string, rest: string[]): Reply {
   const arg = rest.join(' ');
   const fullHelp = `${help}\n${pageHelp}`;
   if (name === 'help') {
@@ -187,7 +207,7 @@ function dispatch(context: ControlContext, name: string, rest: string[]): Reply 
   if (name === 'activity') return activityCommand([...rest]);
   if (name === 'credentials') return credentialsCommand(rest);
   if (name === 'cert-errors') return certErrorsCommand(rest, instance !== 'default');
-  const w = context.front();
+  const w = target;
   if (!w) throw new Error('窓がない');
   const paged = pageCommand({ w, uiText: () => uiText(w, context.buildTime) }, name, rest);
   if (paged) return paged;
@@ -208,9 +228,10 @@ function dispatch(context: ControlContext, name: string, rest: string[]): Reply 
     }
     case 'new': {
       const background = takeFlag(rest, '--background');
+      const beside = takeOption(rest, '--tab');
       const url = address(rest, takeFlag(rest, '--search'));
       const before = new Set(w.store.tabs.map((t) => t.id));
-      const page = w.newTab(url, { select: !background });
+      const page = w.newTab(url, { select: !background, after: beside === undefined ? undefined : tabOf(w, beside).id });
       return loaded(w, page, w.store.tabs.find((t) => !before.has(t.id))?.id);
     }
     case 'select':
@@ -266,6 +287,28 @@ function dispatch(context: ControlContext, name: string, rest: string[]): Reply 
       return downloadsText(w.downloads);
     case 'groups':
       return groupsText(w);
+    case 'windows':
+      return windowsText(w);
+    case 'window-close': {
+      const found = w.profile.windows.find((other) => windowRef(other) === arg);
+      if (!found) throw new ControlError(`窓 ${arg} はない。windows で確かめること。`);
+      return new Promise((resolve) => {
+        found.window.once('closed', () => setImmediate(() => resolve(windowsText(context.front() ?? w))));
+        found.window.close();
+      });
+    }
+    case 'window-new': {
+      if (!arg) throw new ControlError('組の名前がない。例: window-new 作業');
+      const store = w.profile.store;
+      let id = arg === UNGROUPED_NAME ? UNGROUPED : store.groups.find((g) => g.name === arg)?.id;
+      const shown = id === undefined ? undefined : w.profile.windows.find((other) => other.id === store.shownBy(id!));
+      if (shown) return `（組「${arg}」はもう窓 ${windowRef(shown)} が映している）\n${uiText(shown, context.buildTime)}`;
+      if (id === undefined) {
+        id = crypto.randomUUID();
+        store.addGroup(id, arg);
+      }
+      return uiText(context.openWindow(w.profile, id), context.buildTime);
+    }
     case 'stats':
       return statsText(w);
     case 'group': {
@@ -480,7 +523,24 @@ function groupsText(w: HaneWindow): string {
 }
 
 function uiText(w: HaneWindow, buildTime: string): string {
-  return [`実体: ${instance}`, `pid ${process.pid}、作った時刻 ${buildTime}${headless ? '、窓を見せずに動かしている' : ''}`, `組: ${groupsText(w)}`, tabsText(w)].join('\n');
+  const others = w.profile.windows.length - 1;
+  return [
+    `実体: ${instance}`,
+    `pid ${process.pid}、作った時刻 ${buildTime}${headless ? '、窓を見せずに動かしている' : ''}`,
+    `窓: ${windowRef(w)}${others > 0 ? `（このプロファイルの窓はほかに ${others} 枚。windows で一覧）` : ''}`,
+    `組: ${groupsText(w)}`,
+    tabsText(w),
+  ].join('\n');
+}
+
+function windowRef(w: HaneWindow): string {
+  return `win-${w.id.slice(0, 8)}`;
+}
+
+function windowsText(front: HaneWindow): string {
+  return front.profile.windows
+    .map((w) => `${w === front ? '*' : ' '}${windowRef(w)}  組「${groupName(w.store.groups, w.store.currentGroupId)}」  タブ ${w.store.visibleTabs().length} 枚`)
+    .join('\n');
 }
 
 /** 今の組のタブの行。only を指せばそのタブの行だけ。 */

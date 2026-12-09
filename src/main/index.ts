@@ -59,12 +59,13 @@ let sleepTimer: NodeJS.Timeout | undefined;
 function sleepAllIdlePages(): void {
   clearTimeout(sleepTimer);
   sleepTimer = undefined;
+  const shown = new Set(windows.flatMap((w) => w.shownPage() ?? []));
   const activePids = new Set(windows.flatMap((w) => w.shownProcessIds()));
   let metrics: Map<number, number> | undefined;
   const memoryOf = (pid: number) => (metrics ??= new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize * 1024]))).get(pid);
   let next: number | undefined;
-  for (const w of windows) {
-    const wait = w.sleepIdlePages(activePids, memoryOf);
+  for (const p of openProfiles()) {
+    const wait = p.pages.sleepIdle(shown, activePids, memoryOf);
     if (wait !== undefined) next = Math.min(next ?? Infinity, wait);
   }
   // Hane を裏に回したまま別のアプリで過ごしていると、選択も窓の前後も変わらず、眠らせる機会が来ない。
@@ -72,9 +73,13 @@ function sleepAllIdlePages(): void {
   if (next !== undefined) sleepTimer = setTimeout(sleepAllIdlePages, next).unref();
 }
 
+function openProfiles(): Profile[] {
+  return profiles.flatMap((p) => p.instance ?? []);
+}
+
 function saveProfileList(): void {
-  // 終えるときに開いていた窓は、次に起動したとき戻す。
-  const open = profiles.filter((p) => p.instance?.window).map((p) => p.info.id);
+  // 終えるときに窓を開いていたプロファイルは、次に起動したとき窓を戻す。
+  const open = profiles.filter((p) => p.instance?.windows.length).map((p) => p.info.id);
   saveProfiles(
     profiles.map((p) => p.info),
     open.length > 0 || !quitting ? open : [],
@@ -102,38 +107,76 @@ function ensureProfile(slot: ProfileSlot): Profile {
   return slot.instance;
 }
 
-/** プロファイルの窓を開く。開いていれば前に出す。 */
+/** プロファイルの窓を開く。開いていれば前の窓を前に出す。開いていなければ、前に開いていた窓を全部戻す。 */
 function openProfile(slot: ProfileSlot): HaneWindow {
   const profile = ensureProfile(slot);
-  if (profile.window) {
-    reveal(profile.window);
-    return profile.window;
+  const open = profile.windows[0];
+  if (open) {
+    reveal(open);
+    return open;
   }
-  const w = new HaneWindow({ profile, downloads }, profile.savedWindow(), {
-    save: (data) => profile.saveWindow(data),
+  // 控えは前の窓が先なので、後ろから開いて前の窓を最後に（いちばん前に）する。
+  const remembered = profile.store.windowIds().reverse();
+  if (remembered.length === 0) return openWindow(profile);
+  return remembered.map((id) => openWindow(profile, id)).at(-1)!;
+}
+
+/**
+ * 窓を一枚開く。id を省くと新しい窓で、groupId か空いている組を映す。
+ * background なら前に出さず、前の窓の順でも後ろに置く（hanectl の前の窓を変えない）。
+ */
+function openWindow(profile: Profile, id: string = crypto.randomUUID(), options: { groupId?: string; background?: boolean } = {}): HaneWindow {
+  const w = new HaneWindow({ profile, downloads }, id, options, {
     createProfile,
     history: profile.history.store,
     focused(window) {
-      windows.splice(windows.indexOf(window), 1);
-      windows.unshift(window);
+      for (const list of [windows, profile.windows]) {
+        list.splice(list.indexOf(window), 1);
+        list.unshift(window);
+      }
     },
     closed(window) {
       windows.splice(windows.indexOf(window), 1);
-      profile.window = undefined;
-      if (!quitting) saveProfileList();
+      profile.windows.splice(profile.windows.indexOf(window), 1);
+      if (quitting) return;
+      // プロファイルの最後の窓は、映していた組と選択を覚えておき、次に開くときに戻す。
+      if (profile.windows.length > 0) {
+        for (const page of profile.store.closeWindow(window.id)) profile.pages.drop(page);
+        profile.syncWindows();
+      }
+      profile.saveNow();
+      if (profile.windows.length === 0) profile.pages.sleepAll();
+      saveProfileList();
+      rebuildMenu();
     },
     sleepIdle: sleepAllIdlePages,
-    showPage(windowId, tabId) {
-      const target = windows.find((w) => w.profile.id === windowId);
+    showPage(profileId, tabId) {
+      const target = openProfiles().find((p) => p.id === profileId);
       if (!target) return;
-      reveal(target);
-      target.select(tabId);
+      const holder = target.windows.find((w) => w.id === target.store.windowOfPage(tabId)) ?? target.windows[0];
+      if (!holder) return;
+      reveal(holder);
+      holder.select(tabId);
     },
+    reveal,
   });
-  profile.window = w;
-  windows.unshift(w);
+  if (options.background) {
+    profile.windows.push(w);
+    windows.push(w);
+  } else {
+    profile.windows.unshift(w);
+    windows.unshift(w);
+  }
   saveProfileList();
   return w;
+}
+
+/** 前の窓のプロファイルで、新しい窓を開く（⌘N）。 */
+function newWindow(): void {
+  const front = windows[0];
+  const w = openWindow(front?.profile ?? ensureProfile(profiles[0]!));
+  reveal(w);
+  rebuildMenu();
 }
 
 function createProfile(name: string): void {
@@ -154,7 +197,8 @@ function rebuildMenu(): void {
   installMenu({
     front,
     windows: () => [...windows],
-    profiles: () => profiles.map((p) => ({ name: p.info.name, open: !!p.instance?.window, activate: () => openProfile(p) })),
+    profiles: () => profiles.map((p) => ({ name: p.info.name, open: !!p.instance?.windows.length, activate: () => openProfile(p) })),
+    newWindow,
     newProfile: () => front()?.askProfileName(),
     makeDefaultBrowser,
     openSettings: () => openSettings(keyNav),
@@ -188,7 +232,7 @@ function reveal(w: HaneWindow): void {
 app.on('before-quit', () => {
   quitting = true;
   saveProfileList();
-  for (const w of windows) w.saveNow();
+  for (const p of openProfiles()) p.saveNow();
   for (const p of profiles) p.instance?.history.saveNow();
 });
 app.on('window-all-closed', () => {
@@ -227,10 +271,20 @@ void app.whenReady().then(() => {
   powerMonitor.on('unlock-screen', back);
   powerMonitor.on('resume', back);
   watchWaste(
-    () => windows,
+    () => ({ profiles: openProfiles(), windows }),
     () => {
       for (const w of windows) w.refresh();
     },
   );
-  startControlServer({ front, buildTime, keyNav });
+
+  startControlServer({
+    front,
+    buildTime,
+    keyNav,
+    openWindow: (profile, groupId) => {
+      const w = openWindow(profile, undefined, { groupId, background: true });
+      rebuildMenu();
+      return w;
+    },
+  });
 });

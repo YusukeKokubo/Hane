@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TabStore, UNGROUPED } from '../src/shared/tabs.ts';
+import { LEGACY_WINDOW, TabStore, UNGROUPED, type WindowTabs } from '../src/shared/tabs.ts';
 
-const store = () => TabStore.empty();
-const ids = (s: TabStore) => s.visibleTabs().map((t) => t.id);
+const store = () => TabStore.empty().openWindow('w');
+const ids = (s: WindowTabs) => s.visibleTabs().map((t) => t.id);
 
 test('足したタブは今の組の末尾に並び、選ばれる', () => {
   const s = store();
@@ -55,8 +55,9 @@ test('書き出して読み戻しても同じ並びと選択になる', () => {
   ['a', 'b'].forEach((id) => s.add(id));
   s.addGroup('dev', 'Dev');
   s.add('x');
-  const back = new TabStore(JSON.parse(JSON.stringify(s)));
-  assert.deepEqual(back.toJSON(), s.toJSON());
+  const back = new TabStore(JSON.parse(JSON.stringify(s.store)));
+  assert.deepEqual(back.toJSON(), s.store.toJSON());
+  assert.equal(back.view('w').selectedId(), 'x');
 });
 
 test('組を解くと中のタブはグループなしの後ろへ移り、選んでいたタブのままグループなしを出す', () => {
@@ -118,7 +119,7 @@ test('組がなかった頃の「general」一つだけの保存は、グルー�
   const s = new TabStore(
     { groups: [{ id: 'gen', name: 'general' }] as never, tabs: [{ id: 'a', groupId: 'gen' }], currentGroupId: 'gen', selectedByGroup: { gen: 'a' } },
     bookmarks,
-  );
+  ).view(LEGACY_WINDOW);
   assert.equal(s.groups.length, 0);
   assert.equal(s.currentGroupId, UNGROUPED);
   assert.deepEqual(ids(s), ['a']);
@@ -141,7 +142,7 @@ function withBookmarks() {
   const bookmarks = new BookmarkStore([
     { id: 'shared', title: 's', url: 'https://s.example/' },
   ]);
-  const s = TabStore.empty(bookmarks);
+  const s = TabStore.empty(bookmarks).openWindow('w');
   s.addGroup('dev', 'Dev');
   bookmarks.add({ id: 'pin', title: 'p', url: 'https://p.example/', groupId: 'dev' });
   s.switchGroup(UNGROUPED);
@@ -237,4 +238,99 @@ test('閉じたタブは元の組の元の位置へ戻り、選ばれる', () =>
   assert.equal(s.selectedId(), 'x');
   s.restoreTab('y', 'gone', 9);
   assert.deepEqual(s.visibleTabs().map((t) => t.id), ['a', 'x', 'b', 'y']);
+});
+
+test('窓: 二枚目の窓は映されていない組を映し、ほかの窓が映している組へは切り替えない', () => {
+  const store = TabStore.empty();
+  const a = store.openWindow('a');
+  a.add('t1');
+  a.addGroup('dev', 'Dev');
+  a.add('t2');
+  a.switchGroup(UNGROUPED);
+  const b = store.openWindow('b');
+  assert.equal(b.currentGroupId, 'dev');
+  assert.equal(b.selectedId(), 't2');
+  b.switchGroup(UNGROUPED);
+  assert.equal(b.currentGroupId, 'dev');
+  assert.equal(b.shownElsewhere(UNGROUPED), 'a');
+  b.select('t1');
+  assert.equal(b.selectedId(), 't2');
+  // 全部の組が映されていれば、新しい組を作って映す。
+  const c = store.openWindow('c');
+  assert.equal(c.currentGroup?.name, '新しいグループ');
+  assert.deepEqual(c.visibleTabs(), []);
+  // 閉じた窓の組は空く。
+  store.closeWindow('a');
+  c.switchGroup(UNGROUPED);
+  assert.equal(c.currentGroupId, UNGROUPED);
+  assert.equal(c.selectedId(), 't1');
+});
+
+test('窓: どの組でも並ぶブックマークのページは窓ごと、組の固定のページは組につく', () => {
+  const bookmarks = new BookmarkStore([
+    { id: 'mail', title: 'Mail', url: 'https://mail.example/' },
+    { id: 'wiki', title: 'Wiki', url: 'https://wiki.example/', groupId: 'dev' },
+  ]);
+  const store = TabStore.empty(bookmarks);
+  const a = store.openWindow('a');
+  a.addGroup('dev', 'Dev');
+  a.switchGroup(UNGROUPED);
+  const b = store.openWindow('b');
+  assert.deepEqual(a.openBookmark('mail', 'pa'), { pageId: 'pa', created: true });
+  assert.deepEqual(b.openBookmark('mail', 'pb'), { pageId: 'pb', created: true });
+  assert.equal(a.pageOfBookmark('mail'), 'pa');
+  assert.equal(b.pageOfBookmark('mail'), 'pb');
+  assert.equal(store.windowOfPage('pb'), 'b');
+  // 組の固定は、その組を映している窓でしか開かない。
+  assert.equal(a.openBookmark('wiki', 'w1'), undefined);
+  assert.deepEqual(b.openBookmark('wiki', 'w1'), { pageId: 'w1', created: true });
+  assert.equal(store.windowOfPage('w1'), 'b');
+  // 窓を閉じると、その窓のどの組でも並ぶもののページだけが外れる。
+  assert.deepEqual(store.closeWindow('b'), ['pb']);
+  assert.equal(store.windowOfPage('w1'), undefined);
+  assert.equal(a.pageOfBookmark('mail'), 'pa');
+  // ブックマークを消すと、開いていた窓の組の普通のタブとして残る。
+  assert.equal(a.removeBookmark('mail'), 'pa');
+  assert.deepEqual(ids(a), ['pa']);
+});
+
+test('窓: ほかの窓が映している組を解くと、その窓は空いている組を映す', () => {
+  const store = TabStore.empty();
+  const a = store.openWindow('a');
+  a.add('t1');
+  a.addGroup('dev', 'Dev');
+  a.addGroup('ops', 'Ops');
+  a.switchGroup(UNGROUPED);
+  const b = store.openWindow('b');
+  assert.equal(b.currentGroupId, 'dev');
+  b.add('t2');
+  a.removeGroup('dev');
+  assert.equal(b.currentGroupId, 'ops');
+  assert.deepEqual(ids(a), ['t1', 't2']);
+});
+
+test('窓: 窓が一枚だった頃の控えは、その窓一枚として読み、ブックマークのページを置き場ごとに分ける', () => {
+  const bookmarks = new BookmarkStore([
+    { id: 'mail', title: 'Mail', url: 'https://mail.example/' },
+    { id: 'wiki', title: 'Wiki', url: 'https://wiki.example/', groupId: 'dev' },
+  ]);
+  const store = new TabStore(
+    {
+      groups: [{ id: 'dev', name: 'Dev', showsInBar: true }],
+      tabs: [{ id: 't1', groupId: 'dev' }],
+      currentGroupId: 'dev',
+      selectedByGroup: { dev: 'pw' },
+      bookmarkPages: { mail: 'pm', wiki: 'pw' },
+    },
+    bookmarks,
+  );
+  const w = store.view(LEGACY_WINDOW);
+  assert.equal(w.currentGroupId, 'dev');
+  assert.equal(w.selectedId(), 'pw');
+  assert.equal(w.pageOfBookmark('mail'), 'pm');
+  assert.equal(w.pageOfBookmark('wiki'), 'pw');
+  const saved = store.toJSON();
+  assert.deepEqual(saved.pinnedPages, { wiki: 'pw' });
+  assert.deepEqual(saved.windows?.[0]?.sharedPages, { mail: 'pm' });
+  assert.equal(saved.currentGroupId, undefined);
 });

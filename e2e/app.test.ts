@@ -886,6 +886,38 @@ test('持ち主の見ているタブを取らずに裏のタブで働き、取�
   hane('close', other);
 });
 
+test('エージェントの窓: 組を映す窓を前に出さずに開き、名札で指した命令はその窓に届き、起こし直しても戻る', async () => {
+  const refOf = (line: string) => line.match(/(@\w+)\s*$/m)?.[1] ?? assert.fail(line);
+  const owner = refOf(hane('open', `${site}/second.html`));
+  const opened = hane('window-new', '作業');
+  assert.match(opened, /組: .*\[作業\]/);
+  const mine = refOf(opened.split('\n').find((l) => l.startsWith('*'))!);
+  hane('open', '--tab', mine, `${site}/form.html`);
+  // 前の窓（持ち主の窓）は選んでいるタブも組も変わらない。
+  assert.match(hane('tab'), new RegExp(owner));
+  // 作業の窓のタブは窓に出ているので、本物の入力が効く。
+  const snapshot = hane('snapshot', '--tab', mine);
+  hane('fill', '--tab', mine, numberOf(snapshot, '検索語'), 'はね');
+  hane('click', '--tab', mine, numberOf(snapshot, '送信'));
+  assert.equal(JSON.parse(hane('eval', '--tab', mine, 'document.getElementById("out").textContent')), 'sent:はね');
+  hane('new', '--tab', mine, '--background', `${site}/second.html`);
+  assert.match(hane('windows'), /組「作業」\s+タブ 2 枚/);
+  // もう映している組なら、その窓を返す。持ち主の窓はその組へ切り替わらない。
+  assert.match(hane('window-new', '作業'), /もう窓 win-\w+ が映している/);
+  hane('group', '作業');
+  assert.match(hane('tab'), new RegExp(owner));
+  // 起こし直すと、二枚とも戻り、前の窓も前のまま。
+  hane('quit');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.match(hane('windows'), /^\*win-\w+\s+組「グループなし」[\s\S]*組「作業」\s+タブ 2 枚/);
+  assert.match(hane('text', '--tab', mine), /フォームの試し/);
+  // 片付けると窓は消え、タブは組に残る。
+  const agent = hane('windows').match(/(win-\w+)\s+組「作業」/)![1]!;
+  assert.doesNotMatch(hane('window-close', agent), /作業/);
+  assert.match(hane('text', '--tab', mine), /フォームの試し/);
+  assert.match(fails('click', '--tab', mine, '1'), /組「作業」にいる/);
+});
+
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
   const pid = (text: string) => text.match(/^pid (\d+)/m)?.[1];
   const before = pid(hane('ui'));
