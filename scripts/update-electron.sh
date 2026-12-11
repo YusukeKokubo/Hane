@@ -86,6 +86,15 @@ if running; then
     notify "Hane の更新" "Chromium（Electron ${latest}）を用意した。Hane を終えると入れ替わる"
     log "終わるのを待つ"
     while running; do sleep 5; done
+    # 待つ間（何日にもなる）に手で bundle.sh --install していれば、それは新しい main から組んだもの。
+    # ここで組むのは待ち始めた頃の main の写しなので、入れると手で入れた直しを古い版へ戻してしまう。
+    now="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' \
+        "$APP/Contents/Frameworks/Electron Framework.framework/Resources/Info.plist" 2>/dev/null || echo なし)"
+    if [ "$now" = "$latest" ]; then
+        rm -f "$FAILED"
+        log "待つ間に electron@$latest が入っていたので入れ替えない"
+        exit 0
+    fi
 fi
 scripts/bundle.sh --install >/dev/null || fail "組んで入れ替えられなかった"
 rm -f "$FAILED"
