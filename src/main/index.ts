@@ -7,6 +7,7 @@ import { faviconScheme, parseFaviconSrc } from '../shared/favicon.ts';
 import { enableAdBlock } from './adblock/index.ts';
 import { startControlServer } from './control.ts';
 import { Downloads } from './downloads.ts';
+import { reportUncaughtErrors } from './errors.ts';
 import { headless, instance, instanceDir, useInstanceDataDir } from './instance.ts';
 import { KeyNav } from './keynav/index.ts';
 import { installMenu } from './menu.ts';
@@ -17,6 +18,7 @@ import { watchWaste } from './waste.ts';
 import { HaneWindow } from './window.ts';
 
 useInstanceDataDir();
+reportUncaughtErrors();
 // 窓がほかの窓の下に丸ごと隠れると、Chromium はページを隠れたものと扱う。そのとき新しく出したタブのページは、
 // 一枚目の絵を出すまで押す・打つ事象を捨てるので、覆われた窓では hanectl の入力も撮影も効かなくなる。
 // 起こしたいときだけ起こす口（setBackgroundThrottling、capturePage）では、起こした直後の押す事象も捨てられたので、

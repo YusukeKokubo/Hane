@@ -981,3 +981,9 @@ test('画面から外れたページは、何も操作しなくても期限が�
   assert.match(tabs.find((l) => l.includes('second.html'))!, /眠り/);
   assert.doesNotMatch(tabs.find((l) => l.startsWith('*'))!, /眠り/);
 });
+
+// 本体は捕まえていない例外で止まらず記録だけ残すので、通しの最後にその記録がないことを確かめる。
+test('通しの間、本体で捕まえていない例外が出ていない', () => {
+  const log = path.join(dataDir(instance), 'main-errors.log');
+  assert.ok(!fs.existsSync(log), fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
+});
