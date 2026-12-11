@@ -95,6 +95,17 @@ if running; then
         log "待つ間に electron@$latest が入っていたので入れ替えない"
         exit 0
     fi
+    # 待つ間に main が先へ進んでいれば、そちらで入った直しを戻さないよう今の main から組む。
+    # main の Electron がまだ上がっていない（コミットを見送った）ときは、上げた写しのまま組む。
+    head="$(git -C "$REPO" rev-parse main)"
+    head_electron="$(git -C "$REPO" show "$head:package-lock.json" \
+        | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).packages['node_modules/electron'].version")"
+    if [ "$head" != "$base" ] && [ "$head_electron" = "$latest" ]; then
+        log "待つ間に main が進んだので、$(git -C "$REPO" rev-parse --short main) から組み直す"
+        git checkout --quiet --force --detach "$head" || fail "作業ツリーを今の main にそろえられなかった"
+        $NPM ci --no-audit --no-fund >/dev/null || fail "今の main で npm ci が通らなかった"
+        node node_modules/electron/install.js || fail "Electron 本体を取ってこられなかった"
+    fi
 fi
 scripts/bundle.sh --install >/dev/null || fail "組んで入れ替えられなかった"
 rm -f "$FAILED"
