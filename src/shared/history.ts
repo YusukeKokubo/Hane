@@ -146,7 +146,10 @@ export class HistoryStore {
     // 同じ重みなら短い形を先にする（補う一つを選ぶ決まりと同じ）。
     completions.sort((a, b) => b.score - a.score || a.s.text.length - b.s.text.length);
     contains.sort((a, b) => b.score - a.score);
-    return [...completions, ...contains].slice(0, limit).map((x) => x.s);
+    // 送り返しの元と先（nytimes.com と www.nytimes.com）は補った形が同じになるので、重いほうだけ残す。
+    const seen = new Set<string>();
+    const unique = completions.filter((x) => !seen.has(x.s.text) && seen.add(x.s.text));
+    return [...unique, ...contains].slice(0, limit).map((x) => x.s);
   }
 
   private indexOf(entry: HistoryEntry): EntryIndex {

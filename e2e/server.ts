@@ -17,6 +17,11 @@ function serve(request: http.IncomingMessage, response: http.ServerResponse): vo
     response.end(`<!doctype html><meta charset="utf-8"><title>別サイトの枠</title><iframe title="外" src="http://localhost:${port}/frame.html" width="300" height="120"></iframe>`);
     return;
   }
+  if (pathname === '/moved') {
+    // よそへ送り返すアドレス（twitter.com → x.com のような）。
+    response.writeHead(301, { location: `http://127.0.0.1:${port}/form.html` }).end();
+    return;
+  }
   if (pathname === '/hang') {
     // 返事を終えない。中の枠がいつまでも読み込み中のページ（通話や広告）を作る。
     response.writeHead(200, { 'content-type': types['.html'] });

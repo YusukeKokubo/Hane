@@ -284,6 +284,12 @@ test('開いたページが履歴に残り、アドレスバーの候補に出�
   assert.match(hane('suggest', '127.0.0.1'), /127\.0\.0\.1/);
 });
 
+test('打った先がよそへ送り返されても、打ったほうのアドレスで補える', () => {
+  const moved = `${site.replace('127.0.0.1', 'localhost')}/moved`;
+  assert.match(hane('open', moved), /form\.html/);
+  assert.match(hane('suggest', 'localhost'), new RegExp(`^\\* ${moved.replace('http://', '')}`, 'm'));
+});
+
 test('窓まわりの画面を読んで、タブを押して選べる', () => {
   hane('select', '1');
   const second = hane('tabs').split('\n')[1]!;

@@ -69,6 +69,15 @@ test('補う候補は重い方（打った回数が重い）を先に、含む�
   assert.deepEqual(list.map((s) => s.completion), [true, true, false]);
 });
 
+test('補った形が同じ候補は、重いほうだけ一つ出す', () => {
+  const h = new HistoryStore();
+  h.recordVisit('https://nytimes.example/', 'typed', t0);
+  h.recordVisit('https://www.nytimes.example/', 'typed', t0);
+  h.recordVisit('https://www.nytimes.example/', 'link', t0);
+  const list = h.suggest('nyt', t0).filter((s) => s.completion);
+  assert.deepEqual(list.map((s) => s.url), ['https://www.nytimes.example/']);
+});
+
 test('古いものは軽くなる', () => {
   const h = new HistoryStore();
   h.recordVisit('https://old.example/', 'typed', t0 - 90 * day);

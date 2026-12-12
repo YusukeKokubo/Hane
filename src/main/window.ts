@@ -858,6 +858,11 @@ export class HaneWindow {
     this.contents.set(id, { kind: 'live', page });
     // 眠りから起こす復元の移動は、訪問として数えない。
     let skipVisit = content?.kind === 'asleep';
+    // 打った先がよそへ送り返された（twitter.com → x.com）とき、打ったほうでも補えるように、移り始めのアドレスを控える。
+    let startedURL: string | undefined;
+    page.webContents.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) startedURL = details.url;
+    });
     page.webContents.on('did-navigate-in-page', () => this.scheduleSave());
     page.webContents.on('did-navigate', (_e, url) => {
       this.scheduleSave();
@@ -865,7 +870,10 @@ export class HaneWindow {
         skipVisit = false;
         return;
       }
-      this.hooks.history.recordVisit(url, this.visitSources.get(id) ?? 'other');
+      const source = this.visitSources.get(id) ?? 'other';
+      // 打ったときだけ。リンクの送り返し（短縮 URL など）まで残すと、履歴が通り道で埋まる。
+      if (source === 'typed' && startedURL && startedURL !== url) this.hooks.history.recordVisit(startedURL, source);
+      this.hooks.history.recordVisit(url, source);
       this.visitSources.delete(id);
     });
     page.webContents.on('found-in-page', (_e, result) => {
