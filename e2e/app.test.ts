@@ -197,6 +197,19 @@ test('画面は CSS の画素で撮り、--hidpi で端末の画素で撮る', (
   assert.match(hane('screenshot', '--hidpi', file), new RegExp(`（${width! * ratio!}x${height! * ratio!}、`));
 });
 
+test('ページが全画面に入ると帯を隠して窓いっぱいに広げ、出ると元に戻す', () => {
+  hane('open', `${site}/fullscreen.html`);
+  const [, before] = evaluate('[innerWidth, innerHeight]') as number[];
+  hane('click', numberOf(hane('snapshot'), '全画面にする'));
+  hane('wait', '--js', 'document.fullscreenElement !== null && innerHeight === screen.height');
+  const file = path.join(dataDir(instance), 'e2e-fullscreen.png');
+  // 窓の大きさとページの大きさが同じなら、帯はページの下に隠れている。
+  const [width, height] = evaluate('[innerWidth, innerHeight]') as number[];
+  assert.match(hane('window-screenshot', file), new RegExp(`（${width}x${height}、CSS の画素`));
+  evaluate('document.exitFullscreen().then(() => 1)');
+  hane('wait', '--js', `document.fullscreenElement === null && innerHeight === ${before}`);
+});
+
 test('中の枠がいつまでも読み込み中でも、wait は条件を確かめる', () => {
   hane('eval', 'location.href = "/hang.html"; 1');
   assert.match(hane('wait', '--text', '本文は出ている', '--timeout', '5'), /条件が成り立った/);

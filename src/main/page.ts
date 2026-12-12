@@ -20,6 +20,8 @@ export interface PageHooks {
   onContextMenu(params: ContextMenuParams): void;
   /** ページが alert / confirm を出した。箱を出すかどうかは窓が決める。signal は、ほかの口から答えが出たときに箱を閉じるため。 */
   onDialog(dialog: PageDialog, signal: AbortSignal): void;
+  /** ページが全画面に入った・出た。窓の全画面は Electron がするが、ページを窓いっぱいに広げるのは窓の役目。 */
+  onFullScreen(): void;
 }
 
 /** ページが出して答えを待っている alert / confirm。答えるまでページは止まっている。 */
@@ -35,6 +37,8 @@ export class Page {
   /** hanectl logs 用の記録。console は開発用の実体だけで溜める。 */
   readonly log = new PageLog();
   dialog: PageDialog | undefined;
+  /** ページが requestFullscreen で全画面に入っているか。 */
+  fullScreen = false;
   private dialogWaiters = new Set<(dialog: PageDialog) => void>();
 
   constructor(session: Session, hooks: PageHooks) {
@@ -55,6 +59,20 @@ export class Page {
     wc.on('page-favicon-updated', (_e, icons) => {
       this.favicon = icons[0];
       changed();
+    });
+    wc.on('enter-html-full-screen', () => {
+      this.fullScreen = true;
+      hooks.onFullScreen();
+    });
+    wc.on('leave-html-full-screen', () => {
+      this.fullScreen = false;
+      hooks.onFullScreen();
+    });
+    // Chrome と同じく、全画面の間の Esc はページへ渡さず全画面を解く。窓を見せずに動かす実体では確かめられず、Electron に任せて足りるかは分からないので自分で受ける。
+    wc.on('before-input-event', (event, input) => {
+      if (!this.fullScreen || input.type !== 'keyDown' || input.key !== 'Escape') return;
+      event.preventDefault();
+      void wc.executeJavaScript('document.exitFullscreen()').catch(() => {});
     });
     wc.on('context-menu', (_e, params) => hooks.onContextMenu(params));
     // Electron は alert / confirm を内側の '-run-dialog' で受けて箱を出す。そのままだと hanectl からは見えも答えもできず、

@@ -504,7 +504,7 @@ export class HaneWindow {
       Menu.buildFromTemplate(items).popup({
         window: this.window,
         x: Math.round(point.x * zoom),
-        y: Math.round(point.y * zoom + this.chromeHeight),
+        y: Math.round(point.y * zoom + this.pageRect.y),
         // 選んだときは click が先に届く。閉じただけのときに答えるため、一拍おいて undefined を返す（先に答えていれば効かない）。
         callback: () => setTimeout(() => resolve(undefined), 0),
       });
@@ -836,6 +836,9 @@ export class HaneWindow {
       },
       onOpen: (url, disposition) => this.newTab(url, { after: id, select: disposition !== 'background-tab', source: 'link' }),
       onContextMenu: (params) => this.pageMenu(id, page, params),
+      onFullScreen: () => {
+        if (page === this.shown) this.layout();
+      },
       onDialog: (asked, signal) => {
         // 窓を見せていない間は押す人がいないので、箱を出さずに hanectl の答えを待つ。
         if (headless) return;
@@ -984,6 +987,8 @@ export class HaneWindow {
     const page = id !== undefined && content && content.kind !== 'blank' ? this.livePage(id) : undefined;
     if (page === this.shown) return;
     if (this.shown) {
+      // 全画面のページから離れたら全画面も解く。残すと、窓だけが全画面のまま、ページは裏で全画面のつもりでいる。
+      if (this.shown.fullScreen) void this.shown.webContents.executeJavaScript('document.exitFullscreen()').catch(() => {});
       if (this.find.open) this.shown.webContents.stopFindInPage('clearSelection');
       this.window.contentView.removeChildView(this.shown.view);
       const shownId = this.pageIdOf(this.shown);
@@ -1009,9 +1014,10 @@ export class HaneWindow {
     else if (this.shown) this.window.contentView.addChildView(this.shown.view);
   }
 
-  /** ページを置く枠。帯の高さがまだ分からない間は大きさを持たせず、ページで画面を覆わない。 */
+  /** ページを置く枠。帯の高さがまだ分からない間は大きさを持たせず、ページで画面を覆わない。全画面のページは窓いっぱい。 */
   get pageRect(): Rect {
     const [width, height] = this.window.getContentSize() as [number, number];
+    if (this.shown?.fullScreen) return { x: 0, y: 0, width, height };
     if (this.chromeHeight === 0) return { x: 0, y: 0, width: 0, height: 0 };
     return { x: 0, y: this.chromeHeight, width, height: Math.max(0, height - this.chromeHeight) };
   }
@@ -1019,12 +1025,12 @@ export class HaneWindow {
   /**
    * ページを出している間は、画面を上の帯の高さまで縮める。透けた画面を窓いっぱいに敷いておくと、
    * GPU がその大きさの絵を窓ごとに抱え続ける（窓一枚で 15〜26MB ほど）。ページに重なるものを出す間と、
-   * まっさらなタブ（画面が中身を描く）の間だけ窓いっぱいにする。
+   * まっさらなタブ（画面が中身を描く）の間だけ窓いっぱいにする。ページが全画面の間は帯を出さない。
    */
   private layout(): void {
     const [width, height] = this.window.getContentSize() as [number, number];
     const full = this.overlay || !this.shown || this.chromeHeight === 0;
-    this.ui.setBounds({ x: 0, y: 0, width, height: full ? height : this.chromeHeight });
+    this.ui.setBounds({ x: 0, y: 0, width, height: full ? height : this.shown?.fullScreen ? 0 : this.chromeHeight });
     this.shown?.view.setBounds(this.pageRect);
   }
 
