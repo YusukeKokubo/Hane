@@ -96,7 +96,17 @@ test('同じサイトの iframe の中も読んで押せる', () => {
   const snapshot = hane('snapshot');
   hane('click', numberOf(snapshot, '中のボタン'));
   assert.match(hane('text', '--frame', '1'), /inner-clicked:/);
+  clickFoundText('1');
 });
+
+/** iframe の中の字を find-text で探し、返った位置（ページの左上から）を押すと、その字のボタンに届く。 */
+function clickFoundText(frame: string): void {
+  hane('eval', '--frame', frame, 'document.getElementById("fo").textContent = ""; return 1');
+  const found = hane('find-text', '--frame', frame, '中のボタン');
+  const at = found.match(/^(\d+,\d+)  button/m)?.[1] ?? assert.fail(found);
+  hane('click', at);
+  assert.match(hane('text', '--frame', frame), /inner-clicked:/);
+}
 
 test('別のサイトの iframe の中も読んで押せる', () => {
   hane('open', `${site}/cross.html`);
@@ -104,6 +114,7 @@ test('別のサイトの iframe の中も読んで押せる', () => {
   const snapshot = hane('snapshot');
   hane('click', numberOf(snapshot, '中のボタン'));
   assert.match(hane('text', '--frame', '1'), /inner-clicked:/);
+  clickFoundText('1');
 });
 
 test('console と例外が logs に残る', () => {
@@ -198,6 +209,27 @@ test('snapshot に出ない字を find-text で探して押し、Mac の編集�
   assert.equal(evaluate('document.getElementById("e").textContent'), '# 見出し番号付きの行');
   hane('press', 'opt+backspace');
   assert.equal(evaluate('document.getElementById("e").textContent'), '見出し番号付きの行');
+  // ほかの編集のキーも、本物のキーと同じ命令として Chromium に届く（Electron を上げて名前が通らなくなったら気づける）。
+  const keys: [string, string][] = [
+    ['cmd+right', '見出し番号付きの行|'], ['cmd+up', '|見出し番号付きの行'], ['cmd+down', '見出し番号付きの行|'],
+    ['opt+right', '見出し番号付き|の行'], ['opt+up', '|見出し番号付きの行'], ['opt+down', '見出し番号付きの行|'],
+    ['cmd+shift+left', '[見出し番号]付きの行'], ['cmd+shift+right', '見出し番号[付きの行]'],
+    ['cmd+shift+up', '[見出し番号]付きの行'], ['cmd+shift+down', '見出し番号[付きの行]'],
+    ['opt+shift+left', '見出し[番号]付きの行'], ['opt+shift+right', '見出し番号[付き]の行'],
+    ['opt+forwarddelete', '見出し番号|の行'], ['cmd+backspace', '|付きの行'],
+  ];
+  for (const [key, expected] of keys) {
+    // 「番号」の後ろ（装飾の要素の終わり）に字の位置を置いて押し、字と字の位置（| か選んだ所の [ ]）を読む。
+    const caret = `const e = document.getElementById("e"); e.innerHTML = "見出し<b>番号</b>付きの行"; e.focus();
+      getSelection().collapse(e.querySelector("b").firstChild, 2); return 1`;
+    hane('eval', caret);
+    hane('press', key);
+    const actual = evaluate(`const e = document.getElementById("e"), s = getSelection(), r = s.getRangeAt(0);
+      const at = (node, offset) => { const pre = document.createRange(); pre.setStart(e, 0); pre.setEnd(node, offset); return pre.toString().length; };
+      const text = e.textContent, a = at(r.startContainer, r.startOffset), b = at(r.endContainer, r.endOffset);
+      return a === b ? text.slice(0, a) + '|' + text.slice(a) : text.slice(0, a) + '[' + text.slice(a, b) + ']' + text.slice(b)`);
+    assert.equal(actual, expected, key);
+  }
   // シェルの変数で一つにまとまった指定や知らない指定は、黙って選んでいるタブを読まずに断る。
   assert.match(fails('text', '--tab @00000000'), /知らない指定: "--tab @00000000"/);
   assert.match(fails('snapshot', '--nmae', '見出し'), /snapshot の知らない引数: --nmae 見出し/);
@@ -910,6 +942,9 @@ test('エージェントの窓: 組を映す窓を前に出さずに開き、名
   assert.match(opened, /--tab のない命令.*持ち主の窓に効く/);
   const mine = refOf(opened.split('\n').find((l) => l.startsWith('*'))!);
   hane('open', '--tab', mine, `${site}/form.html`);
+  // 名札で指せば、そのタブを映している窓のタブが並ぶ。付けなければ前の窓のもの。
+  assert.match(hane('tabs', '--tab', mine), new RegExp(`^\\*1\\. .*${mine}$`, 'm'));
+  assert.doesNotMatch(hane('tabs'), new RegExp(mine));
   // 前の窓（持ち主の窓）は選んでいるタブも組も変わらない。
   assert.match(hane('tab'), new RegExp(owner));
   // 作業の窓のタブは窓に出ているので、本物の入力が効く。
