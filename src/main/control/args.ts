@@ -19,6 +19,20 @@ export function takeFlag(args: string[], name: string): boolean {
   return true;
 }
 
+/**
+ * 指定と値が一つの引数に入って届いたもの（`--tab @x`）を断る。zsh は引用なしの変数を分けないので、
+ * T="--tab @x" を $T で渡すとこうなる。黙って落とすと、持ち主の選んでいるタブを読んだり押したりする。
+ */
+export function rejectGluedOptions(args: string[]): void {
+  const glued = args.find((a) => /^--[a-z][a-z-]*\s/.test(a));
+  if (glued) throw new ControlError(`知らない指定: "${glued}"（指定と値は別々の引数で渡すこと。シェルの変数に入れると一つの引数にまとまることがある）`);
+}
+
+/** 指定を取り除いた後に残った引数を断る。知らない指定を黙って無視すると、思った相手と違うものを読む。 */
+export function rejectExtra(name: string, args: string[]): void {
+  if (args.length > 0) throw new ControlError(`${name} の知らない引数: ${args.join(' ')}（help ${name} で使い方を確かめること）`);
+}
+
 export function integer(text: string | undefined, what: string): number {
   if (text === undefined) throw new ControlError(`${what}がない`);
   if (!/^\d+$/.test(text)) throw new ControlError(`${what}は数で指すこと: ${text}`);
@@ -86,7 +100,7 @@ export function findTab(tabs: TabSpot[], currentGroupId: string, spec: string, o
     const name = options.groupName(tab.groupId);
     throw new ControlError(
       `${spec} のタブは閉じられておらず、組「${name}」にいる（今の組は「${options.groupName(currentGroupId)}」。持ち主が切り替えたのかもしれない）。` +
-        `読むだけの命令（snapshot・text・eval・wait・logs・requests）は --tab でそのまま届く。触るには \`group ${name}\` で切り替える必要がある。`,
+        `読むだけの命令（snapshot・text・find-text・eval・wait・logs・requests）は --tab でそのまま届く。触るには \`group ${name}\` で切り替える必要がある。`,
     );
   }
   return { ...tab, number: inGroup(tab.groupId).indexOf(tab) + 1 };

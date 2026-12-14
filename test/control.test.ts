@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ControlError, batchCommands, fillPairs, findTab, hoistTab, isElementSpec, matchRefs, parseLocator, splitCommand, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
+import { ControlError, batchCommands, fillPairs, findTab, hoistTab, isElementSpec, matchRefs, parseLocator, rejectExtra, rejectGluedOptions, splitCommand, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
 import { helpFor, nearCommands } from '../src/main/control/help.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
@@ -195,6 +195,12 @@ test('キー: 文字、大文字、記号、修飾、名前つき', () => {
   // cmd 付きは字を入れず、編集のショートカットなら命令を添える。
   assert.deepEqual(parsePageKey('cmd+a'), { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: ['meta'], commands: ['selectAll'] });
   assert.deepEqual(parsePageKey('cmd+shift+z').commands, ['redo']);
+  assert.deepEqual(parsePageKey('cmd+left').commands, ['moveToLeftEndOfLine']);
+  assert.deepEqual(parsePageKey('cmd+shift+right').commands, ['moveToRightEndOfLineAndModifySelection']);
+  assert.deepEqual(parsePageKey('opt+left').commands, ['moveWordLeft']);
+  assert.deepEqual(parsePageKey('opt+delete').commands, ['deleteWordBackward']);
+  assert.equal(parsePageKey('ctrl+left').commands, undefined);
+  assert.equal(parsePageKey('left').commands, undefined);
   assert.deepEqual(parsePageKey('cmd++'), { key: '+', code: 'Equal', windowsVirtualKeyCode: 187, modifiers: ['meta', 'shift'] });
   assert.throws(() => parsePageKey('nokey'), ControlError);
   assert.throws(() => parsePageKey('foo+a'), ControlError);
@@ -602,4 +608,11 @@ test('state: サイトの cookie は、サブドメインだけに送るもの�
   const cookie = (name: string, domain: string) => ({ name, domain, value: '', hostOnly: !domain.startsWith('.'), path: '/', secure: true, httpOnly: false, session: true, sameSite: 'lax' as const });
   const all = [cookie('a', '.example.com'), cookie('b', 'accounts.example.com'), cookie('c', 'example.com'), cookie('d', 'notexample.com'), cookie('e', '.other.jp')];
   assert.deepEqual(siteCookies(all, 'example.com').map((c) => c.name), ['a', 'b', 'c']);
+});
+
+test('一つの引数にまとまった指定と、残った引数を断る', () => {
+  assert.throws(() => rejectGluedOptions(['--tab @43228ef0']), /知らない指定: "--tab @43228ef0"/);
+  rejectGluedOptions(['--tab', '@43228ef0', 'a --tab b', '-- コメント']);
+  assert.throws(() => rejectExtra('text', ['--frmae', '1']), /text の知らない引数: --frmae 1/);
+  rejectExtra('text', []);
 });

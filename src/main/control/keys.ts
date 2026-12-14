@@ -50,10 +50,30 @@ const shiftedSymbols: Record<string, string> = {
   _: '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '~': '`',
 };
 
-/** cmd 付きの編集のショートカット（Mac）。 */
+/**
+ * 修飾つきの編集のショートカット（Mac）。修飾は cmd・opt・shift の順に並べた形で引く。
+ * 名前は AppKit の選択子から末尾の「:」を除いたもので、Chromium がそのまま編集の命令として受ける。
+ */
 const editCommands: Record<string, string> = {
-  a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo', 'shift+z': 'redo',
+  'cmd+a': 'selectAll', 'cmd+c': 'copy', 'cmd+x': 'cut', 'cmd+v': 'paste', 'cmd+z': 'undo', 'cmd+shift+z': 'redo',
+  'cmd+left': 'moveToLeftEndOfLine', 'cmd+right': 'moveToRightEndOfLine',
+  'cmd+up': 'moveToBeginningOfDocument', 'cmd+down': 'moveToEndOfDocument',
+  'cmd+shift+left': 'moveToLeftEndOfLineAndModifySelection', 'cmd+shift+right': 'moveToRightEndOfLineAndModifySelection',
+  'cmd+shift+up': 'moveToBeginningOfDocumentAndModifySelection', 'cmd+shift+down': 'moveToEndOfDocumentAndModifySelection',
+  'cmd+backspace': 'deleteToBeginningOfLine',
+  'opt+left': 'moveWordLeft', 'opt+right': 'moveWordRight',
+  'opt+up': 'moveToBeginningOfParagraph', 'opt+down': 'moveToEndOfParagraph',
+  'opt+shift+left': 'moveWordLeftAndModifySelection', 'opt+shift+right': 'moveWordRightAndModifySelection',
+  'opt+shift+up': 'moveParagraphBackwardAndModifySelection', 'opt+shift+down': 'moveParagraphForwardAndModifySelection',
+  'opt+backspace': 'deleteWordBackward', 'opt+delete': 'deleteWordForward',
 };
+
+function editCommand(key: { code: string }, modifiers: Set<Modifier>): string | undefined {
+  if (modifiers.has('control')) return undefined;
+  const name = key.code.replace(/^(Key|Arrow)/, '').toLowerCase();
+  const prefix = (modifiers.has('meta') ? 'cmd+' : '') + (modifiers.has('alt') ? 'opt+' : '') + (modifiers.has('shift') ? 'shift+' : '');
+  return prefix ? editCommands[prefix + name] : undefined;
+}
 
 export function parseModifiers(names: string[]): Modifier[] {
   return names.map((name) => {
@@ -89,10 +109,8 @@ export function parsePageKey(spec: string): PageKey {
   const typing = !modifiers.has('control') && !modifiers.has('meta');
   const result: PageKey = { key: key.key, code: key.code, windowsVirtualKeyCode: key.vk, modifiers: [...modifiers] };
   if (typing && key.text !== undefined) result.text = key.text;
-  if (modifiers.has('meta') && !modifiers.has('control') && !modifiers.has('alt')) {
-    const command = editCommands[(modifiers.has('shift') ? 'shift+' : '') + key.code.replace(/^Key/, '').toLowerCase()];
-    if (command) result.commands = [command];
-  }
+  const command = editCommand(key, modifiers);
+  if (command) result.commands = [command];
   return result;
 }
 

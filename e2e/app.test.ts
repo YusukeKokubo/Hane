@@ -187,6 +187,22 @@ test('長い JavaScript は標準入力から渡せ、知らない命令には�
   assert.doesNotMatch(hane('help', 'click'), /hover/);
 });
 
+test('snapshot に出ない字を find-text で探して押し、Mac の編集のキーで行の頭へ動ける', () => {
+  hane('open', `${site}/editor.html`);
+  // 装飾の要素をまたぐ字も探せる。
+  const found = hane('find-text', '番号付き');
+  const at = found.match(/^(\d+,\d+)  .*contenteditable/m)?.[1] ?? assert.fail(found);
+  hane('click', at);
+  hane('press', 'cmd+left');
+  hane('type', '# ');
+  assert.equal(evaluate('document.getElementById("e").textContent'), '# 見出し番号付きの行');
+  hane('press', 'opt+backspace');
+  assert.equal(evaluate('document.getElementById("e").textContent'), '見出し番号付きの行');
+  // シェルの変数で一つにまとまった指定や知らない指定は、黙って選んでいるタブを読まずに断る。
+  assert.match(fails('text', '--tab @00000000'), /知らない指定: "--tab @00000000"/);
+  assert.match(fails('snapshot', '--nmae', '見出し'), /snapshot の知らない引数: --nmae 見出し/);
+});
+
 test('マウスを載せたときだけ出るボタンも押せる', () => {
   hane('open', `${site}/hover.html`);
   hane('hover', '30,15');
@@ -891,6 +907,7 @@ test('エージェントの窓: 組を映す窓を前に出さずに開き、名
   const owner = refOf(hane('open', `${site}/second.html`));
   const opened = hane('window-new', '作業');
   assert.match(opened, /組: .*\[作業\]/);
+  assert.match(opened, /--tab のない命令.*持ち主の窓に効く/);
   const mine = refOf(opened.split('\n').find((l) => l.startsWith('*'))!);
   hane('open', '--tab', mine, `${site}/form.html`);
   // 前の窓（持ち主の窓）は選んでいるタブも組も変わらない。

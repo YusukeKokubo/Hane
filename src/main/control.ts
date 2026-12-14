@@ -7,7 +7,7 @@ import { judgePermission, permissionSite, type SavedPermissions } from '../share
 import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, headless, instance, reveal } from './instance.ts';
-import { ControlError, UNGROUPED_NAME, batchCommands, findTab, groupName, hoistTab, integer, tabRef, takeFlag, takeOption } from './control/args.ts';
+import { ControlError, UNGROUPED_NAME, batchCommands, findTab, groupName, hoistTab, integer, rejectGluedOptions, tabRef, takeFlag, takeOption } from './control/args.ts';
 import { openPopups } from './popups.ts';
 import { certErrorsCommand, credentialsCommand, watchTrust } from './control/trust.ts';
 import { pageCommand, pageNames, untilDialog } from './control/pageCommands.ts';
@@ -144,6 +144,7 @@ let seen: { w: HaneWindow; id: string | undefined } | undefined;
 
 async function run(context: ControlContext, args: string[]): Promise<string> {
   const [name = 'help', ...rest] = hoistTab(args);
+  rejectGluedOptions(rest);
   const front = context.front();
   const w = front && windowOfTab(front, rest);
   try {
@@ -302,12 +303,12 @@ function dispatch(context: ControlContext, target: HaneWindow | undefined, name:
       const store = w.profile.store;
       let id = arg === UNGROUPED_NAME ? UNGROUPED : store.groups.find((g) => g.name === arg)?.id;
       const shown = id === undefined ? undefined : w.profile.windows.find((other) => other.id === store.shownBy(id!));
-      if (shown) return `（組「${arg}」はもう窓 ${windowRef(shown)} が映している）\n${uiText(shown, context.buildTime)}`;
+      if (shown) return `（組「${arg}」はもう窓 ${windowRef(shown)} が映している）\n${uiText(shown, context.buildTime)}\n${ownWindowHint}`;
       if (id === undefined) {
         id = crypto.randomUUID();
         store.addGroup(id, arg);
       }
-      return uiText(context.openWindow(w.profile, id), context.buildTime);
+      return `${uiText(context.openWindow(w.profile, id), context.buildTime)}\n${ownWindowHint}`;
     }
     case 'stats':
       return statsText(w);
@@ -403,6 +404,11 @@ async function clipboardCommand(args: string[]): Promise<string> {
   }
   throw new Error('clipboard は read か write で使う。例: clipboard、clipboard read --html、clipboard write <文字列>');
 }
+
+/** 窓を開いた直後に --tab なしの命令を送ると、持ち主の窓に効いて取り違える。 */
+const ownWindowHint =
+  '以後この窓のタブは --tab @… の名札で指すこと（一覧は tabs --tab @…、足すのは new --tab @… <URL>）。' +
+  '--tab のない命令（tabs・new・text なども）は、前に出ている持ち主の窓に効く。';
 
 function unknownCommand(fullHelp: string, name: string): string {
   const near = nearCommands(fullHelp, name);

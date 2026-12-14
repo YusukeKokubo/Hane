@@ -185,3 +185,53 @@ export const scroll = String.raw`function (where, amount) {
     : Math.round(el.scrollTop) + ' / ' + Math.round(el.scrollHeight - h);
   return name + ': ' + position;
 }`;
+
+/**
+ * 本文の字を探し、当たった字の真ん中の位置（このフレームの左上から、CSS の画素）と、字を持つ要素を返す。
+ * 字は装飾の要素で分かれていることがあるので、見えている字の節をつないだ上で探す。開いた shadow DOM の中も見る。
+ * 同じオリジンの入れ子のフレームなら、その枠の位置も足す（別のプロセスの枠は呼ぶ側が足す）。引数: needle, limit。
+ */
+export const findText = String.raw`const nodes = [];
+const walk = (root) => {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === 3) { if (n.data) nodes.push(n); }
+    else if (n.shadowRoot) walk(n.shadowRoot);
+  }
+};
+walk(document.body || document.documentElement);
+let all = '';
+const starts = nodes.map((n) => { const at = all.length; all += n.data; return at; });
+const place = (index) => {
+  let lo = 0, hi = nodes.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= index) lo = mid; else hi = mid - 1; }
+  return { node: nodes[lo], offset: index - starts[lo] };
+};
+let frameX = 0, frameY = 0;
+try {
+  for (let w = window; w.frameElement; w = w.parent) {
+    const box = w.frameElement.getBoundingClientRect();
+    frameX += box.left + w.frameElement.clientLeft;
+    frameY += box.top + w.frameElement.clientTop;
+  }
+} catch {}
+const found = [];
+for (let i = all.indexOf(needle); i >= 0 && found.length < limit; i = all.indexOf(needle, i + needle.length)) {
+  const from = place(i), to = place(i + needle.length - 1);
+  const range = document.createRange();
+  range.setStart(from.node, from.offset);
+  range.setEnd(to.node, to.offset + 1);
+  const rect = range.getClientRects()[0];
+  if (!rect || rect.width === 0 || rect.height === 0) continue;
+  const el = from.node.parentElement;
+  let element = el.localName;
+  if (el.id) element += '#' + el.id;
+  const block = el.closest('[contenteditable], [role], p, li, h1, h2, h3, h4, h5, h6, td, th, button, a, label') || el;
+  const role = block.getAttribute('role');
+  if (block !== el) element += ' in ' + block.localName + (role ? '[role=' + role + ']' : '') + (block.isContentEditable ? '[contenteditable]' : '');
+  const words = (block.innerText || '').replace(/\s+/g, ' ').trim();
+  if (words) element += ' "' + (words.length > 60 ? words.slice(0, 59) + '…' : words) + '"';
+  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+  found.push({ x: x + frameX, y: y + frameY, inView: x >= 0 && y >= 0 && x < innerWidth && y < innerHeight, element });
+}
+return found;`;

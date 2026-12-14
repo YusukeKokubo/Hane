@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HaneWindow } from '../window.ts';
 import type { Page, PageDialog } from '../page.ts';
-import { ControlError, fillPairs, findTab, groupName, integer, isElementSpec, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
+import { ControlError, fillPairs, findTab, groupName, integer, isElementSpec, rejectExtra, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
 import { withCdp, type Cdp } from './cdp.ts';
-import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, previousLines, resolve, runIn, sessionOf, takeSnapshot, targetOf, type Handle, type Located } from './dom.ts';
+import { callOn, chainOffset, countInteractive, frameByLabel, locatePoint, locateRef, previousLines, resolve, runIn, sessionOf, takeSnapshot, targetOf, type Handle, type Located } from './dom.ts';
 import { diffLines } from './snapshotDiff.ts';
 import { inspect } from './inspect.ts';
 import { heapSnapshot, startTrace, stopTrace } from './tracing.ts';
@@ -43,7 +43,7 @@ export interface PageCommandContext {
 }
 
 export const pageNames = new Set([
-  'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'paste', 'wheel', 'screenshot',
+  'snapshot', 'text', 'find-text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'paste', 'wheel', 'screenshot',
   'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage', 'init-script',
   'logpoint', 'a11y', 'record', 'mouse', 'key', 'state', 'profiler', 'coverage', 'check', 'uncheck',
 ]);
@@ -54,7 +54,7 @@ const inputNames = new Set(['click', 'check', 'uncheck', 'choose', 'hover', 'dra
 /** 返事にスクリプトの場所（URL:行:列）が出る命令。ソースマップで元の場所を書き添える。 */
 const placeNames = new Set(['logs', 'inspect', 'profiler', 'trace', 'logpoint']);
 /** 読むだけの命令。--tab の名札で、今の組にないタブにも届く（組を切り替えずに済むよう）。 */
-const readNames = new Set(['snapshot', 'text', 'eval', 'wait', 'logs', 'requests', 'response']);
+const readNames = new Set(['snapshot', 'text', 'find-text', 'eval', 'wait', 'logs', 'requests', 'response']);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
 /** 受け持つ命令なら返事（Promise）を、そうでなければ undefined を返す。 */
@@ -171,6 +171,7 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
   }
   switch (name) {
     case 'logs': {
+      rejectExtra(name, args);
       const issues = issuesText(await withCdp(page.webContents, readIssues));
       const out = `${surface.line()}\n${page.log.format(options.limit ?? 50)}${issues ? `\n\nDevTools の Issues（今の文書のもの）:\n${issues}` : ''}`;
       if (options.clear) page.log.clear();
@@ -319,6 +320,7 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       const filtering = filter.role !== undefined || filter.name !== undefined || within !== undefined;
       const diff = takeFlag(args, '--diff');
       const across = takeFlag(args, '--across');
+      rejectExtra(name, args);
       if (across && !diff) throw new ControlError('--across は --diff と一緒に使う。');
       if (diff && filtering) throw new ControlError('--diff は --role・--name・--in と一緒には使えない。');
       const previous = diff ? await previousLines(cdp) : undefined;
@@ -352,6 +354,7 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     case 'text': {
       const label = takeOption(args, '--frame');
       const grep = takeOption(args, '--grep');
+      rejectExtra(name, args);
       const frame = await frameByLabel(cdp, label);
       const limit = options.limit ?? 50_000;
       let body = String(await runIn(cdp, frame, scripts.text, { limit: grep === undefined ? limit : Number.MAX_SAFE_INTEGER }));
@@ -421,6 +424,20 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
         htmlLimit: options.limit ?? 2000,
       });
       return `${surface.line()}\n${body}`;
+    }
+    case 'find-text': {
+      const label = takeOption(args, '--frame');
+      const needle = args.join(' ');
+      if (!needle) throw new ControlError('探す字がない。例: find-text 見出し、find-text --frame 1 保存');
+      const frame = await frameByLabel(cdp, label);
+      const found: { x: number; y: number; inView: boolean; element: string }[] = await runIn(cdp, frame, scripts.findText, { needle, limit: options.limit ?? 20 });
+      if (found.length === 0) return `${surface.line()}\n（「${needle}」は本文にない）`;
+      const offset = await chainOffset(cdp, frame.chain);
+      const lines = found.map((f) => {
+        const where = `${Math.round(f.x + offset.x)},${Math.round(f.y + offset.y)}`;
+        return `${where}  ${f.element}${f.inView ? '' : '（表示範囲の外。scroll してから探し直すこと）'}`;
+      });
+      return `${surface.line()}\n${lines.join('\n')}`;
     }
     case 'eval': {
       const frame = await frameByLabel(cdp, takeOption(args, '--frame'));

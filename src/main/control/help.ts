@@ -2,7 +2,7 @@
 export const pageHelp = `
 どの命令にも --tab <番号|名札> が付けられる（tabs の番号か、行の終わりの @… の名札。省くと選んでいるタブ）。
 番号は並びが変わるとずれるので、自分で開いたタブは名札で指すと取り違えない。眠っているタブには使えない。
-読むだけの命令（snapshot・text・eval・wait・logs・requests・response）は、名札なら今の組にないタブにも届く。
+読むだけの命令（snapshot・text・find-text・eval・wait・logs・requests・response）は、名札なら今の組にないタブにも届く。
 --tab を省いた命令は、前の命令の後に選んでいるタブが変わっていれば（持ち主が切り替えたなど）、何もせずに断る。
 同じ命令を送り直すと今選んでいるタブに効く。
 ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・profiler・coverage・heap・route・init-script・logpoint・record・state は使えない）。
@@ -38,6 +38,9 @@ export const pageHelp = `
   text [--limit N] [--frame <フレーム>] [--grep <語>]
                          本文のテキスト。--frame 1.2 のように snapshot のフレームを指すと、その中の本文。
                          --grep は、その語を含む行だけを行番号つきで（大文字と小文字は区別しない）
+  find-text [--limit N] [--frame <フレーム>] <字>
+                         本文からその字を探し、当たった字の真ん中の位置 x,y（click x,y にそのまま渡せる）と、
+                         字を持つ要素の一行を返す（既定は 20 個まで）。snapshot に出ない字（contenteditable の中など）を押すときに使う
   eval [--frame <フレーム>] <JavaScript>
                          式の値、または return した値を JSON で返す（ページの CSP に邪魔されない）
   wait                   読み込みが終わるのを待つ
@@ -132,7 +135,9 @@ cookie と保存データ（選んでいるページのもの）
                          キーを押して離す。並べると順に送る。--on はその要素にフォーカスしてから。
                          a〜z、A〜Z、0〜9、記号、return、escape、tab、space、up、down、left、right、home、end、
                          pageup、pagedown、delete など。修飾は cmd+ ctrl+ opt+ shift+。
-                         cmd+a・c・x・v・z、cmd+shift+z は編集の命令として効く。例: press g g、press --on 3 cmd+a delete
+                         cmd+a・c・x・v・z、cmd+shift+z、cmd+←→↑↓（行や文書の端へ）、opt+←→↑↓（語や段落）、
+                         shift を足した選択、cmd+delete・opt+delete は、本物のキーと同じ編集の命令として効く。
+                         例: press g g、press --on 3 cmd+a delete
   type [--on <番号>] <文字列>
                          英数字と記号、空白、改行を一文字ずつ本物のキーとして打ち、打ち終えてから返る。改行は return を押す。
                          キーで打てない字（日本語など）は続く分をまとめて入れる。キーは一つ 35ms ほどかかるので 2000 個まで。
