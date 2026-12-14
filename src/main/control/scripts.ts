@@ -228,7 +228,8 @@ for (let i = all.indexOf(needle); i >= 0 && found.length < limit; i = all.indexO
   if (el.id) element += '#' + el.id;
   const block = el.closest('[contenteditable], [role], p, li, h1, h2, h3, h4, h5, h6, td, th, button, a, label') || el;
   const role = block.getAttribute('role');
-  if (block !== el) element += ' in ' + block.localName + (role ? '[role=' + role + ']' : '') + (block.isContentEditable ? '[contenteditable]' : '');
+  if (block !== el) element += ' in ' + block.localName;
+  element += (role ? '[role=' + role + ']' : '') + (block.isContentEditable ? '[contenteditable]' : '');
   const words = (block.innerText || '').replace(/\s+/g, ' ').trim();
   if (words) element += ' "' + (words.length > 60 ? words.slice(0, 59) + '…' : words) + '"';
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;

@@ -203,6 +203,8 @@ test('snapshot に出ない字を find-text で探して押し、Mac の編集�
   // 装飾の要素をまたぐ字も探せる。
   const found = hane('find-text', '番号付き');
   const at = found.match(/^(\d+,\d+)  .*contenteditable/m)?.[1] ?? assert.fail(found);
+  // 字を持つ要素そのものが編集できる欄でも、そうと分かる。
+  assert.match(hane('find-text', '見出し3'), /^\d+,\d+  h4#h\[contenteditable\] "見出し3"$/m);
   hane('click', at);
   hane('press', 'cmd+left');
   hane('type', '# ');
