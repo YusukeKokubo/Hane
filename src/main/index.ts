@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveAddress } from '../shared/address.ts';
 import { faviconScheme, parseFaviconSrc } from '../shared/favicon.ts';
+import type { Rect } from '../shared/protocol.ts';
 import { enableAdBlock } from './adblock/index.ts';
 import { startControlServer } from './control.ts';
 import { Downloads } from './downloads.ts';
@@ -106,8 +107,11 @@ function ensureProfile(slot: ProfileSlot): Profile {
   return slot.instance;
 }
 
-/** プロファイルの窓を開く。開いていれば前の窓を前に出す。開いていなければ、前に開いていた窓を全部戻す。 */
-function openProfile(slot: ProfileSlot): HaneWindow {
+/**
+ * プロファイルの窓を開く。開いていれば前の窓を前に出す。開いていなければ、前に開いていた窓を全部戻す。
+ * bounds を指せば、いちばん前に来る窓をそこに置く。
+ */
+function openProfile(slot: ProfileSlot, bounds?: Rect): HaneWindow {
   const profile = ensureProfile(slot);
   const open = profile.windows[0];
   if (open) {
@@ -116,15 +120,38 @@ function openProfile(slot: ProfileSlot): HaneWindow {
   }
   // 控えは前の窓が先なので、後ろから開いて前の窓を最後に（いちばん前に）する。
   const remembered = profile.store.windowIds().reverse();
-  if (remembered.length === 0) return openWindow(profile);
-  return remembered.map((id) => openWindow(profile, id)).at(-1)!;
+  if (remembered.length === 0) return openWindow(profile, undefined, { bounds });
+  return remembered.map((id, i) => openWindow(profile, id, i === remembered.length - 1 ? { bounds } : {})).at(-1)!;
+}
+
+/**
+ * プロファイルを切り替える（⌃1〜9）。前の窓を、同じ位置に開いたそのプロファイルの窓で差し替え、前のプロファイルの窓は閉じる。
+ * 窓は一つのプロファイルのページしか載せないので、窓のプロファイルを変える代わりに差し替えて、変わったように見せる。
+ * 閉じた窓がそのプロファイルの最後の窓なら、組と選択は覚えておかれ、切り替えて戻ると元のまま開く。
+ * 切り替える先がもう窓を開いていれば、差し替えずにその窓を前に出す。
+ */
+function switchProfile(slot: ProfileSlot): void {
+  const from = front();
+  if (!from || from.profile.id === slot.info.id || slot.instance?.windows.length) {
+    openProfile(slot);
+    return;
+  }
+  const w = openProfile(slot, from.window.getBounds());
+  // 新しい窓が出てから閉じる。先に閉じると、画面が描けるまでの間に窓が消えて見える。
+  w.window.once('show', () => {
+    if (!from.window.isDestroyed()) from.window.close();
+  });
 }
 
 /**
  * 窓を一枚開く。id を省くと新しい窓で、groupId か空いている組を映す。
  * background なら前に出さず、前の窓の順でも後ろに置く（hanectl の前の窓を変えない）。
  */
-function openWindow(profile: Profile, id: string = crypto.randomUUID(), options: { groupId?: string; background?: boolean } = {}): HaneWindow {
+function openWindow(
+  profile: Profile,
+  id: string = crypto.randomUUID(),
+  options: { groupId?: string; background?: boolean; bounds?: Rect } = {},
+): HaneWindow {
   const w = new HaneWindow({ profile, downloads }, id, options, {
     createProfile,
     history: profile.history.store,
@@ -196,7 +223,7 @@ function rebuildMenu(): void {
   installMenu({
     front,
     windows: () => [...windows],
-    profiles: () => profiles.map((p) => ({ name: p.info.name, open: !!p.instance?.windows.length, activate: () => openProfile(p) })),
+    profiles: () => profiles.map((p) => ({ name: p.info.name, open: !!p.instance?.windows.length, activate: () => switchProfile(p) })),
     newWindow,
     newProfile: () => front()?.askProfileName(),
     makeDefaultBrowser,

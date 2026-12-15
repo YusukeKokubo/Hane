@@ -540,6 +540,7 @@ function uiText(w: HaneWindow, buildTime: string): string {
   return [
     `実体: ${instance}`,
     `pid ${process.pid}、作った時刻 ${buildTime}${headless ? '、窓を見せずに動かしている' : ''}`,
+    `プロファイル: ${w.profile.name}`,
     `窓: ${windowRef(w)}${others > 0 ? `（このプロファイルの窓はほかに ${others} 枚。windows で一覧）` : ''}`,
     `組: ${groupsText(w)}`,
     tabsText(w),

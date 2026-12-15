@@ -1033,6 +1033,32 @@ test('タブのアイコンは、画面が直に引かず、プロファイル�
   assert.ok(seen[1], 'アイコンを読めていない');
 });
 
+test('プロファイルを切り替えると、前の窓がそのプロファイルの窓に差し替わり、戻すと元のタブが出る', async () => {
+  const until = async (check: () => boolean) => {
+    for (let n = 0; n < 50 && !check(); n++) await new Promise((r) => setTimeout(r, 100));
+  };
+  hane('open', `${site}/second.html`);
+  const before = hane('ui');
+  const tab = before.match(/^\*.*(@\w+)$/m)?.[1] ?? assert.fail(before);
+  // 作ったプロファイルの窓は新しく開くので、閉じて既定の窓だけにしておく。
+  hane('ui-eval', 'window.hane.send({ type: "createProfile", name: "仕事" })');
+  await until(() => /プロファイル: 仕事/.test(hane('ui')));
+  hane('window-close', hane('windows').match(/^\*(win-\w+)/m)![1]!);
+  assert.match(hane('ui'), /プロファイル: default/);
+
+  hane('menu', '仕事');
+  await until(() => /プロファイル: 仕事/.test(hane('ui')));
+  assert.match(hane('ui'), /プロファイル: 仕事/);
+  assert.doesNotMatch(hane('tabs'), new RegExp(tab));
+  // 既定のプロファイルの窓が閉じていなければ、戻すときにその窓を前に出すだけになる（窓を見せないと前に出ない）。
+  hane('menu', 'default');
+  await until(() => /プロファイル: default/.test(hane('ui')));
+  const after = hane('ui');
+  assert.match(after, /プロファイル: default/);
+  assert.match(after, new RegExp(`^\\*.*${tab}$`, 'm'));
+  assert.doesNotMatch(after, /ほかに/);
+});
+
 // 眠らせるまでの時間を縮めた実体で起こし直すので、いちばん後ろに置く（裏のタブがすぐ眠り、ほかの確かめの邪魔になる）。
 test('画面から外れたページは、何も操作しなくても期限が来れば眠る', async () => {
   hane('quit');

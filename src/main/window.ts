@@ -91,7 +91,7 @@ export class HaneWindow implements PageOwner {
    * id の窓を開く。前に開いていた窓なら映していた組を、そうでなければ groupId か空いている組を映す（TabStore.openWindow）。
    * background なら前に出さずに出す。
    */
-  constructor(context: { profile: Profile; downloads: Downloads }, id: string, options: { groupId?: string; background?: boolean }, hooks: WindowHooks) {
+  constructor(context: { profile: Profile; downloads: Downloads }, id: string, options: { groupId?: string; background?: boolean; bounds?: Rect }, hooks: WindowHooks) {
     this.id = id;
     this.profile = context.profile;
     this.pages = context.profile.pages;
@@ -105,7 +105,7 @@ export class HaneWindow implements PageOwner {
     }
 
     this.window = new BaseWindow({
-      ...(context.profile.boundsOf(id) ?? { width: 1280, height: 860 }),
+      ...(options.bounds ?? context.profile.boundsOf(id) ?? { width: 1280, height: 860 }),
       minWidth: 480,
       minHeight: 320,
       titleBarStyle: 'hiddenInset',
