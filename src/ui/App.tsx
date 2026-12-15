@@ -15,6 +15,7 @@ import { ProfileNamer } from './ProfileNamer.tsx';
 import { NewTabView } from './NewTabView.tsx';
 import { TabBar } from './TabBar.tsx';
 import { PasswordFillButton } from './PasswordFill.tsx';
+import { SwipeArrow } from './SwipeArrow.tsx';
 
 const send = (...args: Parameters<typeof window.hane.send>) => window.hane.send(...args);
 
@@ -29,6 +30,8 @@ export function App() {
   const [namingGroup, setNamingGroup] = createSignal<GroupNaming>();
   const [suggestions, setSuggestions] = createSignal<{ seq: number; items: Suggestion[] }>();
   const [newTab, setNewTab] = createSignal<NewTabData>();
+  // 払うたびに別のものにして、続けて払っても矢印を出し直す。
+  const [swiped, setSwiped] = createSignal<{ direction: 'back' | 'forward' }>();
 
   window.hane.onEvent((event) => {
     if (event.type === 'state')
@@ -44,6 +47,7 @@ export function App() {
     else if (event.type === 'askGroupName') setNamingGroup(event.naming);
     else if (event.type === 'suggestions') setSuggestions({ seq: event.seq, items: event.items });
     else if (event.type === 'newTabSuggestions') setNewTab(event.data);
+    else if (event.type === 'swiped') setSwiped({ direction: event.direction });
   });
 
   const editingBookmark = createMemo(() => {
@@ -95,6 +99,9 @@ export function App() {
           </Show>
           <Show when={editingBookmark()} keyed>
             {(bookmark) => <BookmarkEditor bookmark={bookmark} onClose={() => setEditing(undefined)} />}
+          </Show>
+          <Show when={swiped()} keyed>
+            {(s) => <SwipeArrow direction={s.direction} onDone={() => setSwiped(undefined)} />}
           </Show>
         </div>
       )}

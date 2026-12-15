@@ -261,3 +261,15 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .site-name { font-weight: 600; font-size: 14px; }
 .newtab .folder { color: var(--muted); }
 .site-icon { display: inline-grid; place-items: center; flex: none; color: #fff; font-weight: 700; background: var(--accent); }
+
+/* 払って戻る・進むの矢印。窓の端の外から出てきて、少し留まって戻る。 */
+.swipe-arrow {
+  position: fixed; top: 50%; width: 56px; height: 56px; margin-top: -28px; border-radius: 50%;
+  display: grid; place-items: center; padding-bottom: 4px; font-size: 36px; color: var(--text);
+  background: var(--surface); box-shadow: 0 6px 24px #0003, 0 0 0 0.5px rgb(var(--ink) / 0.2);
+  pointer-events: none; animation: swipe-back 600ms ease-out forwards;
+}
+.swipe-arrow.back { left: 0; }
+.swipe-arrow.forward { right: 0; animation-name: swipe-forward; }
+@keyframes swipe-back { 0%, 100% { transform: translateX(-100%); } 30%, 70% { transform: translateX(16px); } }
+@keyframes swipe-forward { 0%, 100% { transform: translateX(100%); } 30%, 70% { transform: translateX(-16px); } }

@@ -92,6 +92,7 @@ const help = `命令:
   close [番号|名札|popup-N]  タブか小窓を閉じる（省くと選んでいるタブ）
   back | forward | reload [--hard]
                            戻る・進む・読み込み直す（読み込み終わるまで待つ）。--hard はキャッシュを使わずに読み込み直す
+  swipe left|right         Magic Mouse を二本指で左（戻る）・右（進む）へ払ったことにする。端に矢印も出る
   downloads                ダウンロードの一覧（新しい順。状態、受け取った大きさ、保存先）
   ui-eval <JS>             窓まわりの画面で JS を走らせる
   groups                   組の一覧（[ ] が今の組、^ がバーに並べている組）
@@ -170,7 +171,7 @@ function windowOfTab(front: HaneWindow, rest: string[]): HaneWindow {
 function usesSelectedTab(name: string, rest: string[]): boolean {
   if (rest.includes('--tab')) return false;
   if (name === 'close') return rest.length === 0;
-  return pageNames.has(name) || ['open', 'back', 'forward', 'reload', 'read', 'pdf', 'clear-site-data'].includes(name);
+  return pageNames.has(name) || ['open', 'back', 'forward', 'reload', 'swipe', 'read', 'pdf', 'clear-site-data'].includes(name);
 }
 
 /**
@@ -255,6 +256,12 @@ function dispatch(context: ControlContext, target: HaneWindow | undefined, name:
       if (rest.length > (name === 'reload' && hard ? 1 : 0)) throw new Error(`${name} に余分な引数がある: ${rest.join(' ')}`);
       if (hard) page.webContents.reloadIgnoringCache();
       else w.command({ type: name });
+      return loaded(w, page);
+    }
+    case 'swipe': {
+      if (arg !== 'left' && arg !== 'right') throw new ControlError('使い方: swipe left|right');
+      const page = requirePage(w);
+      w.window.emit('swipe', {}, arg);
       return loaded(w, page);
     }
     case 'ui-eval':

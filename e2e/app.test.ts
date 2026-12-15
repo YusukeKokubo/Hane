@@ -136,6 +136,17 @@ test('リンクで移り、戻って、進める', () => {
   assert.match(hane('forward'), /二枚目/);
 });
 
+test('Magic Mouse を二本指で払うと戻り・進み、その側の端に矢印が出る', () => {
+  hane('open', `${site}/links.html`);
+  hane('click', numberOf(hane('snapshot'), '次へ'));
+  hane('wait', '--text', '二枚目のページ');
+  const arrow = () => hane('ui-eval', 'document.querySelector(".swipe-arrow")?.className ?? null');
+  assert.match(hane('swipe', 'left'), /リンク/);
+  assert.match(arrow(), /back/);
+  assert.match(hane('swipe', 'right'), /二枚目/);
+  assert.match(arrow(), /forward/);
+});
+
 test('別のタブで開くリンクはタブを足す', () => {
   hane('open', `${site}/links.html`);
   const before = hane('tabs').split('\n').length;

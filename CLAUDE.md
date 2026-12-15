@@ -179,6 +179,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `GroupSwitcher.tsx`: バーに並べたグループ名と、グループの一覧
   - `FindBar.tsx`: ページ内検索のバー（⌘F）
   - `Waste.tsx`: 無駄な CPU 消費の件数と一覧。選ぶとそのページへ移動する
+  - `SwipeArrow.tsx`: スワイプで戻る・進んだとき、ページの端から出す矢印
   - ほかに `AddressBar.tsx`、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`
   - ページに重なるもの（ui-sdk のポップアップも含む）は `useOverlay` を使う。重なっている数を数え、main には最初の一つが出たときと、すべて消えたときだけ通知する
 - `src/hanectl` — コマンドを送るだけの CLI。

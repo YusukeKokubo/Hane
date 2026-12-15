@@ -163,6 +163,8 @@ export type UiEvent =
   /** 組の名前を打つ欄を出す（右クリックのメニューから頼まれたとき）。 */
   | { type: 'askGroupName'; naming: GroupNaming }
   | { type: 'suggestions'; seq: number; items: Suggestion[] }
-  | { type: 'newTabSuggestions'; data: NewTabData };
+  | { type: 'newTabSuggestions'; data: NewTabData }
+  /** 払って戻る・進むで移った。ページの端に矢印を出す。 */
+  | { type: 'swiped'; direction: 'back' | 'forward' };
 
 export const uiChannel = { command: 'hane:command', event: 'hane:event' } as const;
