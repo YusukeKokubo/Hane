@@ -13,7 +13,6 @@ import { KeyNav } from './keynav/index.ts';
 import { installMenu } from './menu.ts';
 import { Profile, loadProfiles, saveProfiles, type ProfileInfo } from './profiles.ts';
 import { makeDefaultBrowser, openSettings } from './settings.ts';
-import { Swipe } from './swipe.ts';
 import { watchWaste } from './waste.ts';
 import { HaneWindow } from './window.ts';
 
@@ -44,7 +43,6 @@ interface ProfileSlot {
 const profiles: ProfileSlot[] = [];
 let quitting = false;
 const keyNav = new KeyNav(path.join(instanceDir, 'settings.json'), () => windows);
-const swipe = new Swipe(() => windows);
 const downloads = new Downloads(() => {
   for (const w of windows) w.refresh();
 });
@@ -92,7 +90,6 @@ function prepareSession(profile: Profile): void {
   profile.permissions.attach(profile.session);
   enableAdBlock(profile.session);
   keyNav.attach(profile.session);
-  swipe.attach(profile.session);
   downloads.attach(profile.session);
   profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-passkey.cjs') });
   profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-keepa.cjs') });

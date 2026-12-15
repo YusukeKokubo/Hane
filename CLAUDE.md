@@ -112,7 +112,6 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `sleep.ts`: 表示から外れたページをスリープさせるかの判定
   - `waste.ts`: 見ていないのに CPU を使っているページの判定
   - `favicon.ts`: UI に表示する favicon の URL。UI はどのプロファイルにも属さないセッションで動くので、UI から直接取得させず、main がそのプロファイルのセッションで取得して渡す
-  - `swipe.ts`: トラックパッドの横スワイプで戻る・進むの判定。一続きの wheel イベントを間隔で区切り、ページが横スクロールに使う wheel では移動しない
   - `address.ts`: アドレスバーの入力の解釈
   - `protocol.ts`: main と UI の間でやりとりするデータの型
   - `paths.ts`: インスタンスごとの保存先
@@ -129,7 +128,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `index.ts`: エントリポイント。プロファイルを読み込み、セッションに広告ブロック・キー操作・ダウンロードを設定し、前回終了時のウィンドウを復元する
   - `profiles.ts`: プロファイル。グループとタブ（`TabStore`）、タブの中身（`pages.ts`）、開いているウィンドウを持ち、閲覧状態を `session.json` に書く（バージョン 1 はウィンドウが一つだった頃の形式で、読み込むときに変換する）。保存先は `profiles/<id>/`。初回に Swift 版から引き継ぐ
   - `pages.ts`: タブの中身（空・スリープ中・読み込み済みのページ）。グループは別のウィンドウに移ることがあるので、ウィンドウではなくプロファイルが持つ。スリープもここで行う
-  - `window.ts`: ウィンドウ一つ分。プロファイルのグループを一つ表示し、ほかのウィンドウが表示しているグループやそのタブを選ぶと、そのウィンドウを前に出す。UI から通知されたツールバーの高さ（`chromeHeight`）の下に、選択中のタブのページを配置する。ページを表示している間は UI をツールバーの高さまで縮める（ウィンドウ全体を覆う透明な UI は GPU メモリを使うため）。ポップアップなどページに重なるものを表示している間と、空のタブの間だけ、`overlay` で UI をウィンドウ全体に広げて前面に出す。閉じたタブの復元、右クリックメニューもここにある
+  - `window.ts`: ウィンドウ一つ分。プロファイルのグループを一つ表示し、ほかのウィンドウが表示しているグループやそのタブを選ぶと、そのウィンドウを前に出す。UI から通知されたツールバーの高さ（`chromeHeight`）の下に、選択中のタブのページを配置する。ページを表示している間は UI をツールバーの高さまで縮める（ウィンドウ全体を覆う透明な UI は GPU メモリを使うため）。ポップアップなどページに重なるものを表示している間と、空のタブの間だけ、`overlay` で UI をウィンドウ全体に広げて前面に出す。閉じたタブの復元、右クリックメニュー、Magic Mouse の二本指スワイプで戻る・進むもここにある。横方向の wheel では移動しない（Magic Mouse の一本指とトラックパッドの二本指を見分けられないため）
   - `page.ts`: `WebContentsView` 一つ分。サイズを指定した window.open は、opener 付きの小さなウィンドウで開く。alert / confirm は Electron の内部 IPC `-run-dialog` を横取りして保留し、ダイアログはウィンドウの UI が表示する。hanectl の `dialog` からも応答できる。ページが `window.close()` したときは、型にない `close` イベントを受けてタブを閉じる
   - `frames.ts`: ページを描いているプロセスとフレーム。プロセスが落ちたフレームは読むだけで例外になるので、`framesInSubtree` を直接使わずここを通す。落ちたページへのスクリプトや CDP の命令は返事が来ないので、`requireAlive` で先に断る
   - `errors.ts`: main プロセスで捕まえていない例外を記録して知らせる。Electron の既定のダイアログは、閉じるまで main プロセスを止めるため使わない
@@ -137,7 +136,6 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `downloads.ts`: アプリ全体で一つ
   - `adblock/`: `@ghostery/adblocker-electron` を main.cjs と preload-adblock.cjs にバンドルし、`onBeforeRequest`・`onHeadersReceived`・IPC を直接つなぐ。`MutationObserver` は無効にしてある
   - `keynav/`
-  - `swipe.ts`: スワイプで戻る・進むのリクエストを受けて移動する。Electron には Chrome のスワイプナビゲーションがなく、ウィンドウの `swipe` イベントは三本指スワイプの設定のときしか来ないため、ページの中で判定する
   - `password/`: 1Password の op CLI を使う。1Password で学習した入力欄の位置は `password/places.ts`（アプリ全体で一つ。Swift 版の login-fields.json を引き継ぐ）と `src/shared/loginFields.ts`
   - `history/`: 履歴の読み書き。プロファイルごと
   - `permissions.ts`: 権限リクエストに応答する。プロファイルごとに `permissions.json` に記録する。Electron は何も設定しないとすべて許可するので、セッションには必ずこれを設定する。ウィンドウを表示せずに動かしている間は聞かずに拒否するので、確認では `hanectl permission` で先に許可を決めておく
@@ -172,7 +170,6 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `ui.ts`: UI に `window.hane` だけを公開する
   - `settings.ts`: 設定ウィンドウに `window.haneSettings` だけを公開する
   - `keynav.ts`
-  - `swipe.ts`: 横方向の wheel を拾い、画面の端に矢印を出す。ページの listener が処理したあとで判定するため、少し待ってから判定する
   - `adblock/`: ページのセッションの preload。isolated world で動く
   - `passkey.ts`: パスキーのリクエストをすぐに拒否する。Electron は応答せずに待たせ続けるため。トップレベルのフレームだけで動く
   - `errors.ts`: 開発用のインスタンスだけで読み込む。ページの未処理の例外のスタックを main に送り、`hanectl logs` の例外に添える（console-message にはスタックが入っていないため）

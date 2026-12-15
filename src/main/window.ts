@@ -125,6 +125,13 @@ export class HaneWindow implements PageOwner {
     this.window.contentView.addChildView(this.ui);
     this.layout();
     this.window.on('resize', () => this.layout());
+    // Magic Mouse を二本指で払うと届く（マウスの「ページ間をスワイプ」が「2本指でスワイプ」のとき）。
+    // 横向きの wheel では移らない。ページには Magic Mouse の一本指の横スクロールとトラックパッドの二本指が同じ wheel で届き、
+    // 一本指で移らないようにするには見分けがつかないため。向きは指の動いた向きで、右へ払うと戻る（Safari と同じ）。
+    this.window.on('swipe', (_e, direction) => {
+      if (direction === 'right') this.command({ type: 'back' });
+      else if (direction === 'left') this.command({ type: 'forward' });
+    });
     this.window.on('focus', () => {
       hooks.focused(this);
       this.viewingChanged();
