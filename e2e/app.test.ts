@@ -190,6 +190,22 @@ test('マウスを載せたときだけ出るボタンも押せる', () => {
   assert.equal(evaluate('document.getElementById("out").textContent'), 'added');
 });
 
+test('開くと番号が振り直される一覧でも、名前で項目を選べる', () => {
+  hane('open', `${site}/choose.html`);
+  const type = numberOf(hane('snapshot'), '種類');
+  assert.match(hane('choose', type, 'CNAME'), /clicked li "CNAME"/);
+  assert.equal(evaluate('document.getElementById("out").textContent'), 'chose:CNAME');
+  // 当たらなければ、押さずに項目を新しい番号で並べる。
+  assert.match(fails('choose', numberOf(hane('snapshot'), '種類'), 'ax'), /"ax" という項目はない。番号を振り直したので[^]*option "HTTPS"/);
+});
+
+test('本文を語で絞って読める', () => {
+  const text = hane('text', '--grep', 'cname');
+  assert.match(text, /\d+: chose:CNAME/);
+  assert.doesNotMatch(text, /レコードの種類/);
+  assert.match(hane('text', '--grep', 'ない語'), /"ない語" を含む行はない/);
+});
+
 test('画面は CSS の画素で撮り、--hidpi で端末の画素で撮る', () => {
   const file = path.join(dataDir(instance), 'e2e-page.png');
   const [width, height, ratio] = evaluate('[innerWidth, innerHeight, devicePixelRatio]') as number[];

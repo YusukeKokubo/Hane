@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>一覧から選ぶ</title>
+<p>レコードの種類</p>
+<button id="type" role="combobox" aria-expanded="false" aria-controls="list" aria-label="種類">A</button>
+<p id="out"></p>
+<script>
+  // 開くたびに項目を作り直し、番号が振り直される一覧（よくある作りの真似）。
+  const button = document.getElementById('type');
+  button.addEventListener('click', () => {
+    const list = document.createElement('ul');
+    list.id = 'list';
+    list.setAttribute('role', 'listbox');
+    for (const name of ['A', 'AAAA', 'CNAME', 'HTTPS']) {
+      const item = document.createElement('li');
+      item.setAttribute('role', 'option');
+      item.textContent = name;
+      item.addEventListener('click', () => {
+        button.textContent = name;
+        document.getElementById('out').textContent = 'chose:' + name;
+        list.remove();
+      });
+      list.append(item);
+    }
+    document.body.prepend(list);
+  });
+</script>

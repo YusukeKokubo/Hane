@@ -23,7 +23,7 @@ export interface PageCommandContext {
 }
 
 const pageNames = new Set([
-  'snapshot', 'text', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
+  'snapshot', 'text', 'choose', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
   'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog',
 ]);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
@@ -199,10 +199,21 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     }
     case 'text': {
       const label = takeOption(args, '--frame');
+      const grep = takeOption(args, '--grep');
       const frame = await frameByLabel(cdp, label);
-      const body = await runIn(cdp, frame, scripts.text, { limit: options.limit ?? 50_000 });
+      const limit = options.limit ?? 50_000;
+      // 絞るときは、後ろのほうの行も探せるよう、ページの中では切らずに持ってくる。
+      let body = String(await runIn(cdp, frame, scripts.text, { limit: grep === undefined ? limit : Number.MAX_SAFE_INTEGER }));
+      if (grep !== undefined) {
+        const word = grep.toLowerCase();
+        const hits = body.split('\n').flatMap((l, i) => (l.toLowerCase().includes(word) ? [`${i + 1}: ${l.trim()}`] : []));
+        body = hits.length === 0 ? `（"${grep}" を含む行はない）` : hits.join('\n');
+        if (body.length > limit) body = body.slice(0, limit) + `\n… （以下省略。当てはまる行は全 ${hits.length} 行）`;
+      }
       return `${surface.line()}${label ? `\nframe ${label} — ${frame.url}` : ''}\n\n${body}`;
     }
+    case 'choose':
+      return choose(cdp, surface, args);
     case 'eval': {
       const frame = await frameByLabel(cdp, takeOption(args, '--frame'));
       if (args.length === 0) throw new ControlError('JavaScriptがない。例: eval "document.title"');
@@ -396,6 +407,38 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
     head = `${verb} ${ref.role} "${ref.name}"（裏のタブなので、ページの中で作った click を送った。isTrusted は false）`;
   }
   return clickReply(cdp, head, await surface.after(), { element, watch }, surface.shown);
+}
+
+const choiceRoles = new Set(['option', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'treeitem']);
+
+/**
+ * 一覧を開いて、名前で項目を選ぶ。開くと番号が振り直されるので、前の snapshot の番号で選ぶと別の項目を押してしまう。
+ * select 要素は開かずに fill と同じく値を入れる（開くと OS の一覧が出て触れなくなる）。
+ */
+async function choose(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
+  if (args.length < 2) throw new ControlError('一覧の番号と、選ぶ項目の名前を並べること。例: choose 3 "CNAME"');
+  const number = integer(args[0], '要素の番号');
+  const wanted = args.slice(1).join(' ');
+  const element = await resolve(cdp, await refOf(cdp, number), number);
+  if ((await callOn(cdp, element, 'function () { return this.localName; }')) === 'select') {
+    const error = await callOn(cdp, element, scripts.fill, [wanted]);
+    if (error) throw new ControlError(`番号 ${number}: ${error}`);
+    return `chose "${wanted}"\n${await surface.after()}`;
+  }
+  const opened = await click(cdp, surface, [String(number)]);
+  const { refs } = await takeSnapshot(cdp, Number.MAX_SAFE_INTEGER);
+  const choices = refs.map((ref, i) => ({ ref, number: i + 1 })).filter(({ ref }) => choiceRoles.has(ref.role));
+  const key = wanted.toLowerCase();
+  const exact = choices.filter(({ ref }) => ref.name.toLowerCase() === key);
+  const partial = choices.filter(({ ref }) => ref.name.toLowerCase().includes(key));
+  const found = exact.length > 0 ? exact : partial;
+  const list = (cs: typeof choices) => cs.slice(0, 30).map(({ ref, number }) => `[${number}] ${ref.role} "${ref.name}"`).join('\n');
+  if (found.length !== 1) {
+    const why = found.length === 0 ? `"${wanted}" という項目はない` : `"${wanted}" に当てはまる項目が ${found.length} 個ある`;
+    throw new ControlError(`${opened}\n${why}。番号を振り直したので、次の番号で click できる:\n${list(found.length === 0 ? choices : found) || '（項目は一つも見つからなかった）'}`);
+  }
+  const chosen = await click(cdp, surface, [String(found[0]!.number)]);
+  return `${chosen}\n（番号を振り直した。続けて触るなら snapshot を取り直すこと）`;
 }
 
 /** 押した後の様子に、押す事象が届いたか、手前の層が出たか、何も変わらなかったかを添える。 */

@@ -17,8 +17,9 @@ export const pageHelp = `
                          同じ役割と名前の要素が並ぶ所は、[3] button "削除" （行: りんご）のように、いちばん近い行や項目の
                          地の文を添える。--role button や --name 保存 で絞ると、当てはまる行だけを出す（番号は絞らないときと同じ）。
                          番号はページ全体の通しで、ページが移るか次の snapshot を取るまで使える
-  text [--limit N] [--frame <フレーム>]
-                         本文のテキスト。--frame 1.2 のように snapshot のフレームを指すと、その中の本文
+  text [--limit N] [--frame <フレーム>] [--grep <語>]
+                         本文のテキスト。--frame 1.2 のように snapshot のフレームを指すと、その中の本文。
+                         --grep は、その語を含む行だけを行番号つきで（大文字と小文字は区別しない）
   eval [--frame <フレーム>] <JavaScript>
                          式の値、または return した値を JSON で返す（ページの CSP に邪魔されない）
   wait                   読み込みが終わるのを待つ
@@ -42,6 +43,9 @@ export const pageHelp = `
                          visibility: hidden や pointer-events: none など、押せなかったわけが分かれば併せて出す。
                          --with opt や --with cmd+shift で修飾キーを押しながら。
                          裏のタブでは、番号の要素にページの中で作った click を送る（isTrusted は false）
+  choose <番号> <名前>     一覧（combobox やメニューのボタン）を押して開き、名前の項目を押す。名前は同じものを先に、
+                         なければ部分一致で探す。開くと番号が振り直されるので、前の snapshot の番号で項目を押さずにこれを使う。
+                         select 要素は開かずに選ぶ。見つからないか一つに決まらなければ、項目を新しい番号で並べて断る
   hover <番号|x,y>        ポインタをそこへ動かす
   drag <番号|x,y> <番号|x,y>
                          押したまま元から先へ動かして離す。HTML5 のドラッグ＆ドロップも落とせる

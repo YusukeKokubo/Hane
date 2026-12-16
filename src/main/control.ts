@@ -6,7 +6,7 @@ import { resolveAddress } from '../shared/address.ts';
 import { judgePermission, permissionSite, type SavedPermissions } from '../shared/permissions.ts';
 import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
-import { controlSocket, headless, instance } from './instance.ts';
+import { controlSocket, headless, instance, reveal } from './instance.ts';
 import { hoistTab, tabIndex, tabRef } from './control/args.ts';
 import { openPopups } from './popups.ts';
 import { pageCommand, untilDialog } from './control/pageCommands.ts';
@@ -80,6 +80,8 @@ const help = `命令:
                            聞かずに断るので、確かめる前にここで決めておく
   settings-eval <JS>       設定の窓（開いていなければ開く）で JS を走らせ、値を JSON で返す
   settings-screenshot <保存先>  設定の窓を PNG で撮る
+  show                     窓を見せずに動かしている実体（HANE_HEADLESS=1）の窓を、起こし直さずに見せる。
+                           ログインのように人が手で触る場面で使う。見せた後は、権限やダイアログを持ち主に聞く
   quit                     終える
   start                    動いていなければ起こす（普段使いの実体は ~/Applications の Hane.app で起こす）
   restart                  終えて、プロセスが消えるのを待ってから起こし直す（作り直した Hane.app に入れ替えた後など）
@@ -164,6 +166,10 @@ function run(context: ControlContext, args: string[]): Reply {
       w.profile.permissions.set(site, key, decision === 'forget' ? undefined : decision);
       return permissionsText(w.profile.permissions.list());
     }
+    case 'show':
+      if (!reveal()) return `窓はもう見えている\n${uiText(w, context.buildTime)}`;
+      w.window.focus();
+      return uiText(w, context.buildTime);
     case 'groups':
       return groupsText(w);
     case 'stats':
