@@ -16,6 +16,7 @@ import { NewTabView } from './NewTabView.tsx';
 import { TabBar } from './TabBar.tsx';
 import { PasswordFillButton } from './PasswordFill.tsx';
 import { SwipeArrow } from './SwipeArrow.tsx';
+import { SharePicker } from './SharePicker.tsx';
 
 const send = (...args: Parameters<typeof window.hane.send>) => window.hane.send(...args);
 
@@ -96,6 +97,9 @@ export function App() {
           </Show>
           <Show when={namingGroup()} keyed>
             {(naming) => <GroupNamer naming={naming} onClose={() => setNamingGroup(undefined)} />}
+          </Show>
+          <Show when={state().share} keyed>
+            {(share) => <SharePicker share={share} />}
           </Show>
           <Show when={editingBookmark()} keyed>
             {(bookmark) => <BookmarkEditor bookmark={bookmark} onClose={() => setEditing(undefined)} />}

@@ -1,5 +1,5 @@
 // 入口。実体ごとの置き場を決め、プロファイルを読み、終えたときに開いていた窓を戻し、外部操作の口を開く。
-import { app, powerMonitor, session } from 'electron';
+import { app, powerMonitor, session, webContents } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveAddress } from '../shared/address.ts';
@@ -89,6 +89,14 @@ function saveProfileList(): void {
 
 function prepareSession(profile: Profile): void {
   profile.permissions.attach(profile.session);
+  // 何を映すかは、許したあとに窓の画面で毎回選ばせる（main/share.ts）。
+  profile.session.setDisplayMediaRequestHandler((request, callback) => {
+    const wc = request.frame && webContents.fromFrame(request.frame);
+    const id = wc && profile.pages.idOfContents(wc);
+    const window = id ? profile.windowOf(id) : profile.windows[0];
+    if (window) window.share.ask(request, callback, window.shareableTabs());
+    else callback(null);
+  });
   enableAdBlock(profile.session);
   keyNav.attach(profile.session);
   downloads.attach(profile.session);

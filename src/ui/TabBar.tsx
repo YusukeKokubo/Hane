@@ -170,7 +170,7 @@ function BookmarkChip(props: { bookmark: BookmarkView; pinned: boolean; selected
 }
 
 /** サイトのアイコン。まだ取っていないサイトでは地球儀で場所を取っておき、題名の位置をそろえる。題名の頭の絵文字があればそれを先に出す。 */
-function Favicon(props: { favicon?: string; emoji?: string }) {
+export function Favicon(props: { favicon?: string; emoji?: string }) {
   return (
     <Show
       when={props.emoji}

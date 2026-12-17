@@ -63,7 +63,7 @@ Solid 2.0 は React とも Solid 1.x とも書き方が違う。書く前に、�
 - main から丸ごと届く `UiState` は、`App` の store に id で突き合わせて反映する（`reconcile`）。コンポーネントは props を分割代入せず、`props.state.x` の形で読む。
 - `solid-js`、`@solidjs/web`、`@solidjs/compiler` はバージョンを固定してある。上げるときは三つをそろえる（コンパイラとランタイムのバージョンが合わないと、イベントの登録方法が食い違い、クリックしても何も起きない）。
 - `aria-selected` や `draggable` は `'true'`/`'false'` の文字列で渡す。真偽値で渡すと、属性があるかないかの意味になる。
-- リスト・候補・入力欄のキー操作、フォーカス、ARIA は ui-sdk（`@ui-sdk/solid`、`@ui-sdk/core`）に任せる。グループの切り替えは Menu、アドレスバーは Autocomplete、1Password の候補は Listbox、名前の入力欄は Dialog、ブックマークの編集欄とダウンロードの一覧は Popover を使う。使う前に `node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md` を読み、コンポーネントごとの説明は `node_modules/@ui-sdk/solid/docs/components/` を見る。まだ beta なのでバージョンを固定してあり、上げるときは二つをそろえて、実際に操作して確かめる。UI の JS は ui-sdk を入れて 101KB から 395KB に増えた（ほとんどが core）。
+- リスト・候補・入力欄のキー操作、フォーカス、ARIA は ui-sdk（`@ui-sdk/solid`、`@ui-sdk/core`）に任せる。グループの切り替えは Menu、アドレスバーは Autocomplete、1Password の候補は Listbox、名前の入力欄は Dialog、ブックマークの編集欄とダウンロードの一覧は Popover、画面共有の選択ダイアログは Dialog と Tabs と Listbox と Checkbox を使う。使う前に `node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md` を読み、コンポーネントごとの説明は `node_modules/@ui-sdk/solid/docs/components/` を見る。まだ beta なのでバージョンを固定してあり、上げるときは二つをそろえて、実際に操作して確かめる。UI の JS は ui-sdk を入れて 101KB から 395KB に増えた（ほとんどが core）。
 - hanectl で背面にあるウィンドウを操作すると、`focus()` しても focus イベントが届かない。ui-sdk のリストは focus イベントでフォーカスの位置を管理するので、確認するときは `FocusEvent('focus')` や `focusin` を手で発火させる。
 
 ## 動かして確かめる
@@ -141,6 +141,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `permissions.ts`: 権限リクエストに応答する。プロファイルごとに `permissions.json` に記録する。Electron は何も設定しないとすべて許可するので、セッションには必ずこれを設定する。ウィンドウを表示せずに動かしている間は聞かずに拒否するので、確認では `hanectl permission` で先に許可を決めておく
   - `waste.ts`: 無駄な CPU 消費を 5 秒おきに計測し、UI と Dock に知らせる。hanectl の stats の CPU もこの平均値
   - `pageActions.ts`: 表示中のページの印刷、PDF と画像への書き出し、本文の Markdown 化、サイトの cookie と保存データの削除。メニューと hanectl から呼ぶ
+  - `share.ts`: ページからの画面共有のリクエスト（getDisplayMedia）に、ウィンドウの UI の選択ダイアログで応答する。タブは `WebFrameMain` で映像と音声、画面は `audio: 'loopback'` で Mac の音声を渡す。macOS の選択画面（`useSystemPicker`）はタブを出せず音声も渡せないので使わない。拒否すると、Electron はページに `AbortError` を返す
   - `settings.ts`: 設定ウィンドウ。アプリ全体で一つ。UI は `src/settings` の素の DOM で、データの型は `src/shared/settings.ts`
   - `control.ts` と `control/`: hanectl のコマンド。仕様の説明文は `control/help.ts`。ページとウィンドウの UI は CDP（`webContents.debugger`）で読み書きする
     - `cdp.ts`: debugger の attach と detach。使っている間だけ attach し、別サイトの iframe には自動で session を張る
@@ -179,6 +180,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `GroupSwitcher.tsx`: バーに並べたグループ名と、グループの一覧
   - `FindBar.tsx`: ページ内検索のバー（⌘F）
   - `Waste.tsx`: 無駄な CPU 消費の件数と一覧。選ぶとそのページへ移動する
+  - `SharePicker.tsx`: 画面共有の選択ダイアログ（タブ・ウィンドウ・画面全体）
   - `SwipeArrow.tsx`: スワイプで戻る・進んだとき、ページの端から出す矢印
   - ほかに `AddressBar.tsx`、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`
   - ページに重なるもの（ui-sdk のポップアップも含む）は `useOverlay` を使う。重なっている数を数え、main には最初の一つが出たときと、すべて消えたときだけ通知する

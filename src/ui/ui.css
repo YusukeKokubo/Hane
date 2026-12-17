@@ -167,12 +167,34 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
   background: var(--surface); border-radius: 10px; box-shadow: 0 8px 30px #0003, 0 0 0 0.5px rgb(var(--ink) / 0.2);
 }
 .popover .fields { display: grid; gap: 8px; }
+.popover.share-picker { inset: 60px 0 auto; margin: 0 auto; width: 560px; gap: 10px; }
+.popover.share-picker .title { margin: 0; font-size: 13px; }
+.popover.share-picker p { margin: 0; color: var(--muted); }
+.share-kinds { display: flex; gap: 4px; margin-bottom: 8px; }
+.share-kinds [role='tab'] { padding: 3px 10px; border-radius: 6px; color: var(--muted); }
+.share-kinds [role='tab'][aria-selected='true'] { background: rgb(var(--ink) / 0.08); color: var(--text); }
+.share-sources { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 320px; overflow-y: auto; padding: 2px; }
+.share-source { display: grid; justify-items: center; align-content: start; gap: 4px; padding: 6px; border-radius: 6px; outline: none; }
+.share-source[data-highlighted] { background: rgb(var(--ink) / 0.08); }
+.share-source[aria-selected='true'] { background: var(--accent); color: #fff; }
+.share-source .thumbnail { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: rgb(var(--ink) / 0.05); border-radius: 4px; }
+.share-sources.rows { grid-template-columns: 1fr; gap: 0; }
+.share-sources.rows .share-source { display: flex; align-items: center; gap: 8px; padding: 5px 8px; }
+.share-sources.rows .share-title { text-align: left; font-size: 13px; }
+.share-title { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; font-size: 12px; }
+.share-empty { padding: 24px 0; text-align: center; }
+.share-footer { display: flex; align-items: center; gap: 8px; }
+.share-footer .buttons { margin-left: auto; }
+.popover label.share-audio { display: flex; align-items: center; gap: 6px; color: var(--text); }
+.share-audio [role='checkbox'] { display: grid; place-items: center; width: 14px; height: 14px; padding: 0; line-height: 1; border: 1px solid rgb(var(--ink) / 0.3); border-radius: 3px; font-size: 10px; }
+.share-audio [role='checkbox'][aria-checked='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .popover::backdrop { background: transparent; }
 .popover label { display: grid; gap: 3px; color: var(--muted); }
 .popover input { padding: 5px 8px; font: inherit; color: var(--text); border: 1px solid rgb(var(--ink) / 0.2); border-radius: 5px; }
 .popover .buttons { display: flex; justify-content: flex-end; gap: 6px; }
 .popover .buttons button { padding: 4px 12px; border-radius: 6px; background: rgb(var(--ink) / 0.05); }
 .popover .buttons .primary { background: var(--accent); color: #fff; }
+.popover .buttons .primary:disabled { opacity: 0.4; }
 
 .password-fill { position: relative; display: flex; align-items: center; }
 .password-fill > button { width: 28px; height: 28px; border-radius: 6px; font-size: 14px; }

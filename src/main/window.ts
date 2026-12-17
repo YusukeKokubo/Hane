@@ -32,6 +32,7 @@ import { recordTab, withCause } from './activity.ts';
 import { tabRef } from './control/args.ts';
 import type { Profile } from './profiles.ts';
 import { PasswordFill, type FieldChoice, type FillTarget } from './password/fill.ts';
+import { ShareRequests, type ShareableTab } from './share.ts';
 import type { Field } from './password/logins.ts';
 import { loginFields } from './password/places.ts';
 import { fillWorldId } from './password/script.ts';
@@ -75,6 +76,7 @@ export class HaneWindow implements PageOwner {
   private chromeHeight = 0;
   /** 画面がページより手前に出ているか（一覧やポップオーバーを出している間）。 */
   overlay = false;
+  readonly share = new ShareRequests(() => this.emit());
   private readonly password = new PasswordFill(createOnePasswordCLI(), loginFields(path.join(instanceDir, 'login-fields.json')), () => this.emit());
   private shown: Page | undefined;
   private emitQueued = false;
@@ -333,6 +335,9 @@ export class HaneWindow implements PageOwner {
         break;
       case 'passwordDismiss':
         this.password.dismiss();
+        break;
+      case 'shareChoose':
+        this.share.choose(command.id, command.source, command.audio);
         break;
       case 'find':
         this.find.text = command.text;
@@ -611,7 +616,18 @@ export class HaneWindow implements PageOwner {
       canGoForward: selected?.canGoForward ?? false,
       passwordFill: this.password.view(),
       find: { ...this.find },
+      share: this.share.view(),
     };
+  }
+
+  /** 画面共有で選べるタブ。同じプロファイルのほかの窓のタブも出す。眠っているタブは描いていないので出さない。 */
+  shareableTabs(): ShareableTab[] {
+    return this.pages.livePages().map(({ id, page, title }) => ({
+      id,
+      title,
+      favicon: faviconSrc(this.profile.id, page.info().favicon),
+      webContents: page.webContents,
+    }));
   }
 
   /** 閉じたタブを開き直す（⌘⇧T）。ブックマークのページだったなら、ブックマークへ結び直す。 */

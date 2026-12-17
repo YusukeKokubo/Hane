@@ -983,6 +983,37 @@ test('エージェントの窓: 組を映す窓を前に出さずに開き、名
   assert.match(fails('click', '--tab', mine, '1'), /組「作業」にいる/);
 });
 
+test('画面共有は窓の画面で選ばせ、タブを選ぶとそのタブの映像と音声が届く', async () => {
+  hane('open', `${site}/tools.html`);
+  hane('new', `${site}/second.html`);
+  hane('permission', site, 'display-capture', 'allow');
+  const request = () =>
+    evaluate('window.shared = navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }).then((s) => { const kinds = s.getTracks().map((t) => t.kind).sort().join(","); s.getTracks().forEach((t) => t.stop()); return kinds; }, (e) => e.name); true');
+  const optionOf = (name: string) => {
+    const snapshot = hane('ui-snapshot');
+    const line = snapshot.split('\n').find((l) => l.includes('option') && l.includes(`"${name}"`));
+    const number = line?.match(/\[(\d+)\]/)?.[1];
+    assert.ok(number, `選び窓に「${name}」がない:\n${snapshot}`);
+    return number;
+  };
+  const waitPicker = async () => {
+    for (let n = 0; n < 50 && hane('ui-eval', 'document.querySelectorAll(".share-source").length') === '0'; n++) await new Promise((r) => setTimeout(r, 100));
+  };
+
+  request();
+  await waitPicker();
+  hane('ui-click', optionOf('道具'));
+  hane('ui-click', numberOf(hane('ui-snapshot'), '共有'));
+  assert.equal(evaluate('return window.shared'), 'audio,video');
+
+  request();
+  await waitPicker();
+  hane('ui-click', numberOf(hane('ui-snapshot'), 'キャンセル'));
+  // Chrome の取りやめは NotAllowedError だが、Electron は断る答えをどう渡しても AbortError にする。
+  assert.equal(evaluate('return window.shared'), 'AbortError');
+  hane('permission', site, 'display-capture', 'forget');
+});
+
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
   const pid = (text: string) => text.match(/^pid (\d+)/m)?.[1];
   const before = pid(hane('ui'));

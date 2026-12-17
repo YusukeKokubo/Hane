@@ -60,6 +60,23 @@ export interface WasteView {
   percent: number;
 }
 
+/** 画面共有で選べるもの。tab はこのプロファイルのタブ、window と screen は Mac の窓と画面。thumbnail は data: の URL。 */
+export interface ShareSourceView {
+  id: string;
+  kind: 'tab' | 'window' | 'screen';
+  title: string;
+  icon?: string;
+  thumbnail?: string;
+}
+
+/** ページが画面の共有を頼んでいる。audio はページが音声も求めたか。窓と画面は集め終わってから sources に加わる。 */
+export interface ShareView {
+  id: string;
+  site: string;
+  audio: boolean;
+  sources: ShareSourceView[];
+}
+
 export interface UiState {
   instance: string;
   /** この窓のプロファイルの名前。 */
@@ -82,6 +99,8 @@ export interface UiState {
   passwordFill: PasswordFillView;
   /** ページ内検索の帯。matches は選んでいるページで見つかった数、active はそのうち今いる所（1 から）。 */
   find: { open: boolean; text: string; active: number; matches: number };
+  /** 答えを待っている画面共有の頼み。 */
+  share?: ShareView;
 }
 
 export interface Rect {
@@ -146,7 +165,9 @@ export type UiCommand =
   /** ページ内検索の字が変わった。初めから探し直す。 */
   | { type: 'find'; text: string }
   | { type: 'findNext'; forward: boolean }
-  | { type: 'findClose' };
+  | { type: 'findClose' }
+  /** 画面共有の頼みに答える。source を省くと断る。 */
+  | { type: 'shareChoose'; id: string; source?: string; audio: boolean };
 
 /** 本体から ui へ送る知らせ。 */
 export type UiEvent =

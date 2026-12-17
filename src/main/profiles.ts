@@ -87,7 +87,7 @@ export class Profile {
     this.store = new TabStore(data, this.bookmarks);
     this.pages = new Pages(this.session, {
       history: this.history.store,
-      owner: (id) => this.windows.find((w) => w.id === this.store.windowOfPage(id)) ?? this.windows[0],
+      owner: (id) => this.windowOf(id),
       changed: () => this.scheduleSave(),
       learnFavicon: (id) => this.learnFavicon(id),
       detach: (page) => {
@@ -99,6 +99,11 @@ export class Profile {
 
   file(name: string): string {
     return path.join(this.dir, name);
+  }
+
+  /** ページの面倒を見る窓。どの窓にも映っていない組のページなら前の窓。 */
+  windowOf(pageId: string): HaneWindow | undefined {
+    return this.windows.find((w) => w.id === this.store.windowOfPage(pageId)) ?? this.windows[0];
   }
 
   boundsOf(windowId: string): Rect | undefined {
