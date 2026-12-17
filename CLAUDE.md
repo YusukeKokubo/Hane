@@ -141,7 +141,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `permissions.ts`: 権限リクエストに応答する。プロファイルごとに `permissions.json` に記録する。Electron は何も設定しないとすべて許可するので、セッションには必ずこれを設定する。ウィンドウを表示せずに動かしている間は聞かずに拒否するので、確認では `hanectl permission` で先に許可を決めておく
   - `waste.ts`: 無駄な CPU 消費を 5 秒おきに計測し、UI と Dock に知らせる。hanectl の stats の CPU もこの平均値
   - `pageActions.ts`: 表示中のページの印刷、PDF と画像への書き出し、本文の Markdown 化、サイトの cookie と保存データの削除。メニューと hanectl から呼ぶ
-  - `share.ts`: ページからの画面共有のリクエスト（getDisplayMedia）に、ウィンドウの UI の選択ダイアログで応答する。タブは `WebFrameMain` で映像と音声、画面は `audio: 'loopback'` で Mac の音声を渡す。macOS の選択画面（`useSystemPicker`）はタブを出せず音声も渡せないので使わない。拒否すると、Electron はページに `AbortError` を返す
+  - `share.ts`: ページからの画面共有のリクエスト（getDisplayMedia）に、ウィンドウの UI の選択ダイアログで応答する。タブは `WebFrameMain` で映像と音声、ウィンドウと画面は `audio: 'loopback'` で Mac 全体の音声を渡す（ウィンドウやアプリだけの音声を取る方法は Electron にない）。macOS の選択画面（`useSystemPicker`）はタブを出せず音声も渡せないので使わない。拒否すると、Electron はページに `AbortError` を返す
   - `settings.ts`: 設定ウィンドウ。アプリ全体で一つ。UI は `src/settings` の素の DOM で、データの型は `src/shared/settings.ts`
   - `control.ts` と `control/`: hanectl のコマンド。仕様の説明文は `control/help.ts`。ページとウィンドウの UI は CDP（`webContents.debugger`）で読み書きする
     - `cdp.ts`: debugger の attach と detach。使っている間だけ attach し、別サイトの iframe には自動で session を張る

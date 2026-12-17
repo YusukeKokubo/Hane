@@ -86,7 +86,7 @@ export class ShareRequests {
     this.changed();
   }
 
-  /** source を省くと断る。音声はタブならそのタブの音、画面なら Mac の音を乗せる。窓には乗せない（窓だけの音は取れない）。 */
+  /** source を省くと断る。音声はタブならそのタブの音、窓と画面なら Mac 全体の音を乗せる（Electron は窓やアプリだけの音を取れない）。 */
   choose(id: string, source: string | undefined, audio: boolean): void {
     const pending = this.pending;
     if (pending?.view.id !== id) return;
@@ -95,7 +95,7 @@ export class ShareRequests {
     const name = source === undefined ? undefined : pending.desktop.get(source);
     if (tab && !tab.isDestroyed()) this.answer({ video: tab.mainFrame, audio: withAudio ? tab.mainFrame : undefined });
     else if (source !== undefined && name !== undefined)
-      this.answer({ video: { id: source, name }, audio: withAudio && source.startsWith('screen:') ? 'loopback' : undefined });
+      this.answer({ video: { id: source, name }, audio: withAudio ? 'loopback' : undefined });
     else this.answer(null);
   }
 

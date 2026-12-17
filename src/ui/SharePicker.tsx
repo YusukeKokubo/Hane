@@ -18,10 +18,10 @@ const kinds: { kind: Kind; label: string }[] = [
   { kind: 'screen', label: '画面全体' },
 ];
 
-/** 音声を乗せられるものと、そのときの言い方。窓だけの音は取れない。 */
-const audioLabel: Record<Kind, string | undefined> = {
+/** 音声を乗せるときの言い方。窓を選んでも、乗るのはその窓の音だけでなく Mac 全体の音。 */
+const audioLabel: Record<Kind, string> = {
   tab: 'タブの音声も共有する',
-  window: undefined,
+  window: 'Mac の音声も共有する（このウインドウの音声だけではありません）',
   screen: 'Mac の音声も共有する',
 };
 
