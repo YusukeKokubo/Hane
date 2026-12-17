@@ -339,10 +339,10 @@ test('組を作ると空の組へ移り、戻すと元のタブが並ぶ', () =>
 
 test('ページからの権限の頼みは、決めておかなければ断る', () => {
   hane('open', `${site}/second.html`);
-  const ask = 'return (async () => ({ notify: await Notification.requestPermission(), clip: await navigator.clipboard.readText().then(() => "read", () => "denied") }))()';
-  assert.deepEqual(evaluate(ask), { notify: 'denied', clip: 'denied' });
+  const ask = 'return (async () => ({ notify: await Notification.requestPermission(), clip: await navigator.clipboard.readText().then(() => "read", () => "denied"), screen: await navigator.mediaDevices.getDisplayMedia({ video: true }).then(() => "shared", (e) => e.name) }))()';
+  assert.deepEqual(evaluate(ask), { notify: 'denied', clip: 'denied', screen: 'NotAllowedError' });
   hane('permission', site, 'notifications', 'allow');
-  assert.deepEqual(evaluate(ask), { notify: 'granted', clip: 'denied' });
+  assert.deepEqual(evaluate(ask), { notify: 'granted', clip: 'denied', screen: 'NotAllowedError' });
   hane('permission', site, 'notifications', 'forget');
   assert.match(hane('permissions'), /覚えている答えはない/);
   assert.match(fails('permission', site, 'fullscreen', 'allow'), /聞かずに決まる/);

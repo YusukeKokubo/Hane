@@ -20,6 +20,7 @@ const harmless = new Set([
 /** 持ち主に聞くもの。値は聞くときの言い方。ここにも harmless にもないものは断る。 */
 const askable: Record<string, string> = {
   media: 'カメラやマイクを使うこと',
+  'display-capture': '画面を共有すること',
   notifications: '通知を出すこと',
   geolocation: '位置情報を使うこと',
   'clipboard-read': 'クリップボードを読むこと',

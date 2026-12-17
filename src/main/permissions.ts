@@ -36,6 +36,8 @@ export class Permissions {
       const site = permissionSite(requestingOrigin || details.requestingUrl);
       return judgePermission(permission, site, this.saved) === 'allow';
     });
+    // 何を映すかは macOS の選び窓（15 以降）で持ち主が毎回選ぶ。選び窓が出せないときだけ、この handler が呼ばれて断る。
+    session.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true });
   }
 
   list(): SavedPermissions {

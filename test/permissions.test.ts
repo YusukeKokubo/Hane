@@ -20,6 +20,7 @@ test('聞くものは、答えを覚えていなければ聞き、覚えてい�
   assert.equal(judgePermission('notifications', site, { [site]: { notifications: 'deny' } }), 'deny');
   assert.equal(judgePermission('clipboard-read', site, { [site]: { notifications: 'allow' } }), 'ask');
   assert.equal(judgePermission('notifications', 'https://other.example', { [site]: { notifications: 'allow' } }), 'ask');
+  assert.equal(judgePermission('display-capture', site, {}), 'ask');
 });
 
 test('覚える先のないページの頼みは、聞くものでも断る', () => {
