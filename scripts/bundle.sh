@@ -35,6 +35,11 @@ fi
 /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$APP/Contents/Info.plist" 2>/dev/null || true
 
 codesign --force --deep --sign - "$APP"
+# ad-hoc の署名は、macOS が画面収録などの許可を中身の cdhash に結ぶので、組み直すたびに許可が外れる。
+# 外側だけ、バンドル ID で同じアプリと見なす決まりを付けて署名し直し、許可を組み直しの後も残す。
+BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist")
+REQUIREMENT="designated => identifier \"$BUNDLE_ID\""
+codesign --force --sign - -r="$REQUIREMENT" "$APP"
 echo "作成: $APP"
 
 if [ "$INSTALL" = 1 ]; then
@@ -51,7 +56,7 @@ fi
 # 既定のブラウザとしてリンクを受け持つのは、置いた方だけにする（build/ のものが候補に並ばないように）。
 /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$APP/Contents/Info.plist"
 # 変えたのは Info.plist だけで、中の Helper や Framework の署名はそのまま生きているので、外側だけ署名し直す。
-codesign --force --sign - "$APP" 2>/dev/null
+codesign --force --sign - -r="$REQUIREMENT" "$APP" 2>/dev/null
 "$LSREGISTER" -f "$APP"
 if [ "$INSTALL" = 1 ]; then
     APP="$DEST"
