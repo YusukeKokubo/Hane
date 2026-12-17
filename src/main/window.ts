@@ -7,6 +7,7 @@ import {
   clipboard,
   dialog,
   nativeTheme,
+  shell,
   type ContextMenuParams,
   WebContentsView,
   type MenuItemConstructorOptions,
@@ -338,6 +339,9 @@ export class HaneWindow implements PageOwner {
         break;
       case 'shareChoose':
         this.share.choose(command.id, command.source, command.audio);
+        break;
+      case 'openScreenCaptureSettings':
+        void shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
         break;
       case 'find':
         this.find.text = command.text;

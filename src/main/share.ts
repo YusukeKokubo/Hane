@@ -1,7 +1,7 @@
 // ページからの画面共有の頼み（getDisplayMedia）に、窓の画面で選ばせて答える。
 // macOS の選び窓（useSystemPicker）は Hane のタブを出せず、音声も乗せられないので、自前で選ばせる。
 import { randomUUID } from 'node:crypto';
-import { desktopCapturer, type DisplayMediaRequestHandlerHandlerRequest, type Streams, type WebContents } from 'electron';
+import { desktopCapturer, systemPreferences, type DisplayMediaRequestHandlerHandlerRequest, type Streams, type WebContents } from 'electron';
 import { permissionSite } from '../shared/permissions.ts';
 import type { ShareSourceView, ShareView } from '../shared/protocol.ts';
 import { headless } from './instance.ts';
@@ -44,6 +44,7 @@ export class ShareRequests {
         site: permissionSite(request.securityOrigin) ?? request.securityOrigin,
         audio: request.audioRequested,
         sources: tabs.map((t) => ({ id: tabPrefix + t.id, kind: 'tab', title: t.title, icon: t.favicon })),
+        desktop: 'loading',
       },
       grant,
       tabs: new Map(tabs.map((t) => [tabPrefix + t.id, t.webContents])),
@@ -51,21 +52,38 @@ export class ShareRequests {
     };
     this.changed();
     // 窓を見せずに動かしている間は、macOS に画面収録の許可を聞かせないよう、窓と画面を並べない。
-    if (headless) return;
-    void desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }).then((sources) => {
+    if (headless) this.setDesktop(id, 'listed', []);
+    else void this.listDesktop(id);
+  }
+
+  /** 画面収録をまだ許していなければ、getSources が macOS に許可を聞かせ、空の一覧が返る。 */
+  private async listDesktop(id: string): Promise<void> {
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
+      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') return this.setDesktop(id, 'denied', []);
       const pending = this.pending;
-      if (pending?.view.id !== id) return;
-      const found: ShareSourceView[] = sources.map((s) => ({
-        id: s.id,
-        kind: s.id.startsWith('screen:') ? 'screen' : 'window',
-        title: s.name,
-        // 頼みが開いている間は状態を送るたびに載るので、PNG より軽い JPEG にする。
-        thumbnail: s.thumbnail.isEmpty() ? undefined : `data:image/jpeg;base64,${s.thumbnail.toJPEG(70).toString('base64')}`,
-      }));
-      for (const s of sources) pending.desktop.set(s.id, s.name);
-      pending.view = { ...pending.view, sources: [...pending.view.sources, ...found] };
-      this.changed();
-    });
+      if (pending?.view.id === id) for (const s of sources) pending.desktop.set(s.id, s.name);
+      this.setDesktop(
+        id,
+        'listed',
+        sources.map((s) => ({
+          id: s.id,
+          kind: s.id.startsWith('screen:') ? 'screen' : 'window',
+          title: s.name,
+          // 頼みが開いている間は状態を送るたびに載るので、PNG より軽い JPEG にする。
+          thumbnail: s.thumbnail.isEmpty() ? undefined : `data:image/jpeg;base64,${s.thumbnail.toJPEG(70).toString('base64')}`,
+        })),
+      );
+    } catch {
+      this.setDesktop(id, systemPreferences.getMediaAccessStatus('screen') === 'granted' ? 'failed' : 'denied', []);
+    }
+  }
+
+  private setDesktop(id: string, desktop: ShareView['desktop'], found: ShareSourceView[]): void {
+    const pending = this.pending;
+    if (pending?.view.id !== id) return;
+    pending.view = { ...pending.view, desktop, sources: [...pending.view.sources, ...found] };
+    this.changed();
   }
 
   /** source を省くと断る。音声はタブならそのタブの音、画面なら Mac の音を乗せる。窓には乗せない（窓だけの音は取れない）。 */

@@ -75,6 +75,8 @@ export interface ShareView {
   site: string;
   audio: boolean;
   sources: ShareSourceView[];
+  /** 窓と画面を集めている所か。denied は Mac の画面収録を Hane に許していない。 */
+  desktop: 'loading' | 'listed' | 'denied' | 'failed';
 }
 
 export interface UiState {
@@ -167,7 +169,9 @@ export type UiCommand =
   | { type: 'findNext'; forward: boolean }
   | { type: 'findClose' }
   /** 画面共有の頼みに答える。source を省くと断る。 */
-  | { type: 'shareChoose'; id: string; source?: string; audio: boolean };
+  | { type: 'shareChoose'; id: string; source?: string; audio: boolean }
+  /** システム設定の画面収録の欄を開く。 */
+  | { type: 'openScreenCaptureSettings' };
 
 /** 本体から ui へ送る知らせ。 */
 export type UiEvent =

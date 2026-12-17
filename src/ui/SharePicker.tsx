@@ -49,7 +49,9 @@ export function SharePicker(props: { share: ShareView }) {
           <For each={kinds}>
             {(k) => (
               <TabsPanel value={k.kind}>
-                <Sources rows={k.kind === 'tab'} sources={props.share.sources.filter((s) => s.kind === k.kind)} value={chosen()} onChange={setChosen} onPick={answer} />
+                <Show when={k.kind === 'tab' || props.share.desktop === 'listed'} fallback={<DesktopStatus desktop={props.share.desktop} />}>
+                  <Sources rows={k.kind === 'tab'} sources={props.share.sources.filter((s) => s.kind === k.kind)} value={chosen()} onChange={setChosen} onPick={answer} />
+                </Show>
               </TabsPanel>
             )}
           </For>
@@ -74,6 +76,20 @@ export function SharePicker(props: { share: ShareView }) {
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** 窓と画面をまだ並べられないわけ。 */
+function DesktopStatus(props: { desktop: ShareView['desktop'] }) {
+  return (
+    <div class="share-empty">
+      <Show when={props.desktop === 'denied'} fallback={<p>{props.desktop === 'loading' ? 'ウインドウと画面を読み込んでいます…' : 'ウインドウと画面を読み込めませんでした。'}</p>}>
+        <p>Mac の「画面収録とシステムオーディオ録音」で Hane を許可すると、ウインドウと画面が表示されます。許可したあと、Hane を開き直してください。</p>
+        <button type="button" onClick={() => window.hane.send({ type: 'openScreenCaptureSettings' })}>
+          システム設定を開く
+        </button>
+      </Show>
+    </div>
   );
 }
 

@@ -182,7 +182,8 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .share-sources.rows .share-source { display: flex; align-items: center; gap: 8px; padding: 5px 8px; }
 .share-sources.rows .share-title { text-align: left; font-size: 13px; }
 .share-title { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; font-size: 12px; }
-.share-empty { padding: 24px 0; text-align: center; }
+.share-empty { display: grid; justify-items: center; gap: 10px; padding: 24px 16px; text-align: center; }
+.share-empty button { padding: 4px 12px; border-radius: 6px; background: rgb(var(--ink) / 0.05); }
 .share-footer { display: flex; align-items: center; gap: 8px; }
 .share-footer .buttons { margin-left: auto; }
 .popover label.share-audio { display: flex; align-items: center; gap: 6px; color: var(--text); }
