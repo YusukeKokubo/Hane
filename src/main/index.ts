@@ -81,7 +81,7 @@ function saveProfileList(): void {
   );
 }
 
-/** ページのセッションへ、権限の答え方・広告ブロック・キー操作・払って戻る・ダウンロードを当てる。ページを読ませる前に呼ぶ。 */
+/** ページのセッションへ、権限の答え方・広告ブロック・キー操作・払って戻る・ダウンロード・Amazon の価格グラフを当てる。ページを読ませる前に呼ぶ。 */
 function prepareSession(profile: Profile): void {
   profile.permissions.attach(profile.session);
   enableAdBlock(profile.session);
@@ -89,6 +89,7 @@ function prepareSession(profile: Profile): void {
   swipe.attach(profile.session);
   downloads.attach(profile.session);
   profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-passkey.cjs') });
+  profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-keepa.cjs') });
 }
 
 function ensureProfile(slot: ProfileSlot): Profile {
