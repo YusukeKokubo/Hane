@@ -5,10 +5,17 @@ export interface LogEntry {
   date: Date;
   level: string;
   message: string;
+  /** 未処理の例外の呼び出し元（"at …" の行）。 */
+  stack?: string[];
+  /** スタックが console の知らせより先に届いたとき、その知らせと突き合わせるための例外の一行目。 */
+  awaiting?: string;
 }
 
 const capacity = 200;
 const maxMessageLength = 2000;
+const maxFrames = 12;
+/** console の知らせとスタックを、同じ例外のものとみなす間隔。 */
+const pairWindow = 2000;
 
 export class PageLog {
   entries: LogEntry[] = [];
@@ -20,6 +27,34 @@ export class PageLog {
     this.entries.push({ date, level, message: message.slice(0, maxMessageLength) });
   }
 
+  /**
+   * 未処理の例外。console の "Uncaught …"（場所つき）と、preload が送るスタックは、別の口から順不同で届くので、
+   * 近くに届いた同じ例外の対を一つの記録にまとめる。
+   */
+  exception(part: { message: string } | { stack: string }, date = new Date()): void {
+    const recent = this.entries.filter((e) => e.level === 'exception' && date.getTime() - e.date.getTime() < pairWindow);
+    if ('stack' in part) {
+      const [first = '', ...rest] = part.stack.split('\n');
+      const head = first.trim();
+      const frames = rest.map((l) => l.trim()).filter((l) => l.startsWith('at ')).slice(0, maxFrames);
+      const pair = recent.find((e) => !e.stack && !e.awaiting && e.message.includes(head));
+      if (pair) {
+        pair.stack = frames;
+        return;
+      }
+      this.append('exception', `Uncaught ${head}`, date);
+      Object.assign(this.entries.at(-1)!, { stack: frames, awaiting: head });
+      return;
+    }
+    const pair = recent.find((e) => e.awaiting !== undefined && part.message.includes(e.awaiting));
+    if (pair) {
+      pair.message = part.message.slice(0, maxMessageLength);
+      pair.awaiting = undefined;
+      return;
+    }
+    this.append('exception', part.message, date);
+  }
+
   clear(): void {
     this.entries = [];
   }
@@ -28,7 +63,7 @@ export class PageLog {
   format(limit: number): string {
     const shown = limit === 0 ? [] : this.entries.slice(-limit);
     if (shown.length === 0) return '（記録なし）';
-    return shown.map((e) => `${clock(e.date)} [${e.level}] ${e.message}`).join('\n');
+    return shown.map((e) => `${clock(e.date)} [${e.level}] ${e.message}${(e.stack ?? []).map((f) => `\n    ${f}`).join('')}`).join('\n');
   }
 }
 
@@ -37,9 +72,12 @@ function clock(date: Date): string {
   return `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
 }
 
+/** 開発用の実体の preload（src/preload/errors.ts）が、未処理の例外のスタックを送る口。 */
+export const exceptionChannel = 'hane:page-exception';
+
 /**
  * ページの出来事を記録へ流す。console 出力は開発用の実体だけ（普段使いでは溜めない）。
- * 未処理の例外は Chromium が console に "Uncaught …" として出すので、同じ口で拾える。
+ * 未処理の例外は Chromium が console に "Uncaught …" として出すので、同じ口で拾える。そのスタックは preload から届く。
  */
 export function watchPage(wc: WebContents, log: PageLog, collectConsole: boolean): void {
   if (collectConsole) {
@@ -49,7 +87,11 @@ export function watchPage(wc: WebContents, log: PageLog, collectConsole: boolean
       if (message.startsWith('Electron Security Warning')) return;
       const uncaught = level === 'error' && message.startsWith('Uncaught');
       const where = uncaught && sourceId ? ` (${sourceId}:${lineNumber})` : '';
-      log.append(uncaught ? 'exception' : level === 'warning' ? 'warn' : level, message + where);
+      if (uncaught) log.exception({ message: message + where });
+      else log.append(level === 'warning' ? 'warn' : level, message);
+    });
+    wc.ipc.on(exceptionChannel, (_event, stack: unknown) => {
+      if (typeof stack === 'string') log.exception({ stack: stack.slice(0, 8000) });
     });
   }
   wc.on('did-start-navigation', (details) => {

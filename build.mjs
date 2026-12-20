@@ -40,6 +40,7 @@ await Promise.all([
   build({ ...common, entryPoints: ['src/preload/keynav.ts'], outfile: 'dist/preload-keynav.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/passkey.ts'], outfile: 'dist/preload-passkey.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/keepa.ts'], outfile: 'dist/preload-keepa.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({ ...common, entryPoints: ['src/preload/errors.ts'], outfile: 'dist/preload-errors.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/swipe.ts'], outfile: 'dist/preload-swipe.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/preload/settings.ts'], outfile: 'dist/preload-settings.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/settings/index.ts'], outfile: 'dist/settings.js', platform: 'browser', format: 'iife' }),

@@ -1,5 +1,5 @@
 // hanectl からの命令を受ける。ソケットに一行の JSON（{ args }）が来て、一つの JSON（{ ok, text }）を返す。
-import { Menu, app, nativeImage, screen, type MenuItem, type WebContents } from 'electron';
+import { Menu, app, clipboard, nativeImage, screen, type MenuItem, type WebContents } from 'electron';
 import fs from 'node:fs';
 import net from 'node:net';
 import { resolveAddress } from '../shared/address.ts';
@@ -7,7 +7,7 @@ import { judgePermission, permissionSite, type SavedPermissions } from '../share
 import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, headless, instance, reveal } from './instance.ts';
-import { hoistTab, tabIndex, tabRef } from './control/args.ts';
+import { batchCommands, hoistTab, tabIndex, tabRef } from './control/args.ts';
 import { openPopups } from './popups.ts';
 import { pageCommand, untilDialog } from './control/pageCommands.ts';
 import { helpFor, nearCommands, pageHelp } from './control/help.ts';
@@ -92,6 +92,12 @@ const help = `命令:
   quit                     終える
   start                    動いていなければ起こす（普段使いの実体は ~/Applications の Hane.app で起こす）
   restart                  終えて、プロセスが消えるのを待ってから起こし直す（作り直した Hane.app に入れ替えた後など）
+  batch <命令>…            一つの引数を一行の命令として、順に走らせて返事を並べる（各行の頭に $ 命令）。--stdin なら一行に一つ
+                           （空行と # の行は飛ばす。頭の hanectl は省ける）。失敗したらそこで止め、それまでの返事ごと失敗として返す。
+                           例: hanectl batch 'open example.com' 'click text=More' 'wait --idle' 'snapshot --diff'
+  clipboard [read [--html]] | clipboard write <文字列>
+                           OS のクリップボード（持ち主のものと共有）を読む・書く。ページの「コピー」を押した結果を読んだり、
+                           書いてから press cmd+v で貼ったりする
 ${keyNavHelp}`;
 
 function run(context: ControlContext, args: string[]): Reply {
@@ -108,6 +114,8 @@ function run(context: ControlContext, args: string[]): Reply {
     setImmediate(() => app.quit());
     return 'quit';
   }
+  if (name === 'batch') return batch(context, rest);
+  if (name === 'clipboard') return clipboardCommand(rest);
   const w = context.front();
   if (!w) throw new Error('窓がない');
   const paged = pageCommand({ w, uiText: () => uiText(w, context.buildTime) }, name, rest);
@@ -230,6 +238,49 @@ function run(context: ControlContext, args: string[]): Reply {
       throw new Error(unknownCommand(fullHelp, name));
     }
   }
+}
+
+/** 命令を順に走らせ、返事を並べる。失敗したらそこで止め、それまでの返事ごと失敗として返す。 */
+async function batch(context: ControlContext, args: string[]): Promise<string> {
+  const commands = batchCommands(args);
+  if (commands.length === 0) throw new Error(`命令がない。例: hanectl batch 'open example.com' 'snapshot'、hanectl batch --stdin < 命令.txt`);
+  const nested = commands.find((c) => c[0] === 'batch' || c[0] === 'start' || c[0] === 'restart');
+  if (nested) throw new Error(`${nested[0]} は batch の中では使えない。`);
+  const out: string[] = [];
+  for (const [i, command] of commands.entries()) {
+    out.push(`$ ${command.map((a) => (/[\s'"]/.test(a) || a === '' ? JSON.stringify(a) : a)).join(' ')}`);
+    try {
+      out.push(await run(context, command));
+    } catch (error) {
+      out.push(`失敗: ${error instanceof Error ? error.message : String(error)}`);
+      const left = commands.length - i - 1;
+      if (left > 0) out.push(`（失敗したので、残りの ${left} 個は走らせていない）`);
+      throw new Error(out.join('\n'));
+    }
+  }
+  return out.join('\n');
+}
+
+/** OS のクリップボード（持ち主のものと共有）。 */
+async function clipboardCommand(args: string[]): Promise<string> {
+  const [how = 'read', ...rest] = args;
+  if (how === 'read') {
+    const html = rest[0] === '--html';
+    if (rest.length > (html ? 1 : 0)) throw new Error(`clipboard read に余分な引数がある: ${rest.join(' ')}`);
+    const items = await clipboard.read();
+    const holder = html ? items.find((item) => item.types.includes('text/html')) : undefined;
+    const body = html ? await holder?.getType('text/html').then((blob) => (blob as Blob).text()) : await clipboard.readText();
+    if (body) return body;
+    const types = [...new Set(items.flatMap((item) => item.types))];
+    return `（${html ? 'HTML' : '文字'}は入っていない。入っている形式: ${types.join('、') || 'なし'}）`;
+  }
+  if (how === 'write') {
+    if (rest.length === 0) throw new Error("書く文字列がない。例: clipboard write 'こんにちは'");
+    const text = rest.join(' ');
+    await clipboard.writeText(text);
+    return `クリップボードに ${[...text].length} 字を書いた（ページへは press cmd+v で貼る）`;
+  }
+  throw new Error('clipboard は read か write で使う。例: clipboard、clipboard read --html、clipboard write <文字列>');
 }
 
 function unknownCommand(fullHelp: string, name: string): string {

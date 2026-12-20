@@ -1,6 +1,6 @@
 import { ControlError } from './args.ts';
 import type { Cdp } from './cdp.ts';
-import { callOn, chainOffset, hitAt, resolve, type Handle } from './dom.ts';
+import { callOn, chainOffset, hitAt, resolve, type Handle, type Target } from './dom.ts';
 import type { Ref } from './snapshot.ts';
 import * as scripts from './scripts.ts';
 
@@ -54,10 +54,11 @@ export interface InspectOptions {
   htmlLimit: number;
 }
 
-export async function inspect(cdp: Cdp, ref: Ref, number: number, options: InspectOptions): Promise<string> {
-  const element = await resolve(cdp, ref, number);
+/** spec は指した書き方（番号か css=… など）で、頭の行に出す。 */
+export async function inspect(cdp: Cdp, { ref, what }: Target, spec: string, options: InspectOptions): Promise<string> {
+  const element = await resolve(cdp, ref, what);
   const info = (await callOn(cdp, element, read, [options.styles ?? defaultStyles, options.htmlLimit])) as Read;
-  const lines = [`[${number}] ${ref.role} "${ref.name}" — <${info.tag}>${info.inShadow ? '（shadow DOM の中）' : ''}`];
+  const lines = [`[${spec}] ${ref.role} "${ref.name}" — <${info.tag}>${info.inShadow ? '（shadow DOM の中）' : ''}`];
   if (info.attributes.length > 0) lines.push(`属性: ${info.attributes.map(([k, v]) => (v === '' ? k : `${k}="${clip(v, 120)}"`)).join(' ')}`);
   if (info.text) lines.push(`文字: ${info.text}`);
   if (info.value !== undefined) lines.push(`値: "${clip(info.value, 200)}"`);

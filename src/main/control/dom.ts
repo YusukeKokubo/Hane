@@ -1,7 +1,7 @@
 // CDP でページを読む下回り。アクセシビリティツリーをフレームごとに読み、番号の控えから要素を引き、位置を測る。
 // 別のサイトの iframe は別のターゲットなので、要素はそのターゲットの session で引き、位置は外側の iframe の位置を足して測る。
 import type { WebContents } from 'electron';
-import { ControlError } from './args.ts';
+import { ControlError, matchRefs, parseLocator } from './args.ts';
 import type { Cdp } from './cdp.ts';
 import * as scripts from './scripts.ts';
 import { formatSnapshot, iframeNodes, type AxNode, type FrameDump, type FrameRef, type Ref, type SnapshotFilter, type SnapshotResult } from './snapshot.ts';
@@ -105,6 +105,67 @@ export async function refOf(cdp: Cdp, number: number): Promise<Ref> {
   return ref;
 }
 
+// MARK: 番号か書き方で要素を引く
+
+/** 要素と、知らせに使う呼び名（「番号 3」や「text=保存」）。 */
+export interface Target {
+  ref: Ref;
+  what: string;
+}
+
+/** snapshot の番号か、css=…・text=…・role=… で指した要素。一つに決まらなければ断る。 */
+export async function targetOf(cdp: Cdp, spec: string | undefined): Promise<Target> {
+  if (spec === undefined) throw new ControlError('要素がない。snapshot の番号か、css=…・text=…・role=… で指すこと。');
+  if (/^\d+$/.test(spec)) return { ref: await refOf(cdp, Number(spec)), what: `番号 ${spec}` };
+  const locator = parseLocator(spec);
+  if (!locator) throw new ControlError(`要素は snapshot の番号か、css=…・text=…・role=… で指すこと: ${spec}`);
+  if (locator.kind === 'css') return { ref: await refBySelector(cdp, locator.selector, spec), what: spec };
+  const { refs } = formatSnapshot(await loadFrames(cdp), Number.MAX_SAFE_INTEGER);
+  const found = matchRefs(refs, locator);
+  if (found.length === 1) return { ref: refs[found[0]!]!, what: spec };
+  if (found.length === 0) {
+    throw new ControlError(`${spec} に当てはまる操作できる要素はない（操作できる要素は ${refs.length} 個）。snapshot か snapshot --name で名前を確かめること。`);
+  }
+  // 候補を番号で選び直せるよう、番号を振る。
+  const taken = await takeSnapshot(cdp, Number.MAX_SAFE_INTEGER);
+  const again = matchRefs(taken.refs, locator);
+  const list = again.slice(0, 20).map((i) => `[${i + 1}] ${taken.refs[i]!.role} "${taken.refs[i]!.name}"`);
+  if (again.length > 20) list.push(`… ほか ${again.length - 20} 個`);
+  throw new ControlError(`${spec} に当てはまる要素が ${again.length} 個ある。番号を振ったので、次の番号で指すか、名前を引用符でくくって同じ名前のものだけにすること:\n${list.join('\n')}`);
+}
+
+/** 主フレームでセレクタに当たる要素。見えているものが一つならそれ。役割と名前はアクセシビリティツリーから。 */
+async function refBySelector(cdp: Cdp, selector: string, spec: string): Promise<Ref> {
+  const expression = `(() => {
+    const all = [...document.querySelectorAll(${JSON.stringify(selector)})];
+    const shown = all.filter((e) => e.getClientRects().length > 0);
+    const pick = shown.length > 0 ? shown : all;
+    if (pick.length === 1) return pick[0];
+    const name = (e) => e.localName + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\\s+/).join('.') : '');
+    return JSON.stringify({ count: pick.length, shown: shown.length > 0, samples: pick.slice(0, 10).map((e) => name(e) + ' "' + (e.innerText ?? e.textContent ?? '').replace(/\\s+/g, ' ').trim().slice(0, 40) + '"') });
+  })()`;
+  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression });
+  if (exceptionDetails) throw new ControlError(`セレクタを読めない: ${selector}`);
+  if (result.subtype !== 'node') {
+    const { count, shown, samples } = JSON.parse(result.value) as { count: number; shown: boolean; samples: string[] };
+    if (count === 0) throw new ControlError(`${spec} に当たる要素は主フレームにない（iframe の中は snapshot の番号で指すこと）。`);
+    throw new ControlError(`${spec} に当たる${shown ? '見えている' : ''}要素が ${count} 個ある。セレクタを絞るか、snapshot の番号で指すこと:\n${samples.join('\n')}`);
+  }
+  const { node } = await cdp.send('DOM.describeNode', { objectId: result.objectId });
+  await cdp.send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => {});
+  let role = node.localName as string;
+  let name = '';
+  try {
+    const { nodes } = (await cdp.send('Accessibility.getPartialAXTree', { backendNodeId: node.backendNodeId, fetchRelatives: false })) as { nodes: AxNode[] };
+    const ax = nodes.find((n) => n.backendDOMNodeId === node.backendNodeId) ?? nodes[0];
+    if (ax && !ax.ignored) {
+      role = String(ax.role?.value ?? role);
+      name = String(ax.name?.value ?? '');
+    }
+  } catch {}
+  return { role, name, backendNodeId: node.backendNodeId, chain: [] };
+}
+
 /** `--frame 1.2` のフレーム。省けば主フレーム。 */
 export async function frameByLabel(cdp: Cdp, label: string | undefined): Promise<FrameRef> {
   if (!label) {
@@ -133,13 +194,14 @@ export interface Handle {
   objectId: string;
 }
 
-export async function resolve(cdp: Cdp, ref: Ref, number: number): Promise<Handle> {
+/** what は知らせに使う要素の呼び名（「番号 3」や「text=保存」）。 */
+export async function resolve(cdp: Cdp, ref: Ref, what: string): Promise<Handle> {
   const session = sessionOf(cdp, ref.chain);
   try {
     const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: ref.backendNodeId }, session);
     return { session, objectId: object.objectId };
   } catch {
-    throw new ControlError(`番号 ${number} の要素が見つからない。snapshot を取り直すこと。`);
+    throw new ControlError(`${what} の要素が見つからない。snapshot を取り直すこと。`);
   }
 }
 
@@ -225,8 +287,8 @@ async function viewport(cdp: Cdp): Promise<{ width: number; height: number }> {
 }
 
 /** 番号の要素を表示範囲へ出し、真ん中の位置と、そこで事象を受ける要素を返す。 */
-export async function locateRef(cdp: Cdp, ref: Ref, number: number): Promise<Located> {
-  const element = await resolve(cdp, ref, number);
+export async function locateRef(cdp: Cdp, ref: Ref, what: string): Promise<Located> {
+  const element = await resolve(cdp, ref, what);
   // 外側の iframe から順に表示範囲へ出す。
   for (let i = 0; i < ref.chain.length; i++) {
     const parent = sessionOf(cdp, ref.chain.slice(0, i));
@@ -238,14 +300,14 @@ export async function locateRef(cdp: Cdp, ref: Ref, number: number): Promise<Loc
   try {
     model = (await cdp.send('DOM.getBoxModel', { backendNodeId: ref.backendNodeId }, element.session)).model;
   } catch {
-    throw new ControlError(`番号 ${number} の要素は箱を持たず（隠れているか大きさがない）、押せない。`);
+    throw new ControlError(`${what} の要素は箱を持たず（隠れているか大きさがない）、押せない。`);
   }
   const local = center(model.border);
   const offset = await chainOffset(cdp, ref.chain);
   const point = { x: local.x + offset.x, y: local.y + offset.y };
   const view = await viewport(cdp);
   if (point.x < 0 || point.y < 0 || point.x >= view.width || point.y >= view.height) {
-    throw new ControlError(`番号 ${number} の要素は表示範囲（${view.width}x${view.height}）の外にあり、出せなかった（${Math.round(point.x)},${Math.round(point.y)}）。`);
+    throw new ControlError(`${what} の要素は表示範囲（${view.width}x${view.height}）の外にあり、出せなかった（${Math.round(point.x)},${Math.round(point.y)}）。`);
   }
   let target = await callOn(cdp, element, scripts.describe);
   const hit = await hitAt(cdp, element.session, local);

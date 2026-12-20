@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HaneWindow } from '../window.ts';
 import type { Page, PageDialog } from '../page.ts';
-import { ControlError, fillPairs, integer, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
+import { ControlError, fillPairs, integer, isElementSpec, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
 import { withCdp, type Cdp } from './cdp.ts';
-import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, previousLines, refOf, resolve, runIn, sessionOf, takeSnapshot, type Handle, type Located } from './dom.ts';
+import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, previousLines, resolve, runIn, sessionOf, takeSnapshot, targetOf, type Handle, type Located } from './dom.ts';
 import { diffLines } from './snapshotDiff.ts';
 import { inspect } from './inspect.ts';
 import { heapSnapshot, startTrace, stopTrace } from './tracing.ts';
@@ -303,8 +303,7 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     case 'inspect': {
       const css = takeFlag(args, '--css');
       const style = takeOption(args, '--style');
-      const number = integer(args[0], '要素の番号');
-      const body = await inspect(cdp, await refOf(cdp, number), number, {
+      const body = await inspect(cdp, await targetOf(cdp, args[0]), args[0]!, {
         css,
         styles: style?.split(',').map((s) => s.trim()).filter(Boolean),
         htmlLimit: options.limit ?? 2000,
@@ -341,25 +340,26 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       const pairs = fillPairs(args);
       if (!pairs && args.length < 2) throw new ControlError('入力する文字列がない。例: fill 3 "hello"、fill 3=山田 5=東京');
       // 入れ終えた欄を知らせられるよう、先に全部の番号を引いてから入れる。
-      const fields = pairs ?? [{ number: integer(args[0], '要素の番号'), value: args.slice(1).join(' ') }];
-      const elements = await Promise.all(fields.map(async ({ number }) => resolve(cdp, await refOf(cdp, number), number)));
-      for (const [i, { number, value }] of fields.entries()) {
+      const fields = pairs?.map(({ number, value }) => ({ spec: String(number), value })) ?? [{ spec: args[0]!, value: args.slice(1).join(' ') }];
+      const targets = await Promise.all(fields.map(({ spec }) => targetOf(cdp, spec)));
+      const elements = await Promise.all(targets.map(({ ref, what }) => resolve(cdp, ref, what)));
+      for (const [i, { value }] of fields.entries()) {
         const error = await callOn(cdp, elements[i]!, scripts.fill, [value]);
-        if (error) throw new ControlError(`番号 ${number}: ${error}${i > 0 ? `（${fields.slice(0, i).map((f) => f.number).join('、')} は入れ終えた）` : ''}`);
+        if (error) throw new ControlError(`${targets[i]!.what}: ${error}${i > 0 ? `（${fields.slice(0, i).map((f) => f.spec).join('、')} は入れ終えた）` : ''}`);
       }
       return pairs ? `filled ${fields.length} fields\n${await surface.after()}` : surface.after();
     }
     case 'upload': {
-      const number = integer(args[0], '要素の番号');
+      const { ref, what } = await targetOf(cdp, args[0]);
       const files = args.slice(1);
       if (files.length === 0) throw new ControlError('ファイルがない。例: upload 3 /path/to/a.png');
       for (const file of files) {
         if (!path.isAbsolute(file)) throw new ControlError(`ファイルは絶対パスで指すこと: ${file}`);
         if (!fs.existsSync(file)) throw new ControlError(`ファイルがない: ${file}`);
       }
-      const element = await resolve(cdp, await refOf(cdp, number), number);
+      const element = await resolve(cdp, ref, what);
       const field = await callOn(cdp, element, scripts.fileInput, [], false);
-      if (!field.objectId) throw new ControlError(`番号 ${number} はファイルを選ぶ欄（input type=file）ではない。`);
+      if (!field.objectId) throw new ControlError(`${what} はファイルを選ぶ欄（input type=file）ではない。`);
       await cdp.send('DOM.setFileInputFiles', { files, objectId: field.objectId }, field.session);
       return `uploaded ${files.map((f) => path.basename(f)).join('、')}\n${await surface.after()}`;
     }
@@ -455,12 +455,12 @@ async function settled(surface: Surface): Promise<string> {
 
 async function locate(cdp: Cdp, wc: WebContents, reference: string | undefined): Promise<Located> {
   if (reference === undefined) throw new ControlError('要素の番号か位置がない');
-  if (/^\d+$/.test(reference)) {
-    const number = Number(reference);
-    return locateRef(cdp, await refOf(cdp, number), number);
+  if (isElementSpec(reference)) {
+    const { ref, what } = await targetOf(cdp, reference);
+    return locateRef(cdp, ref, what);
   }
   const parts = reference.split(',').map((p) => Number(p.trim()));
-  if (parts.length !== 2 || parts.some((n) => Number.isNaN(n))) throw new ControlError(`要素の番号か、x,y の位置で指すこと: ${reference}`);
+  if (parts.length !== 2 || parts.some((n) => Number.isNaN(n))) throw new ControlError(`要素は snapshot の番号か、css=…・text=…・role=…、x,y の位置で指すこと: ${reference}`);
   return locatePoint(cdp, { x: parts[0]!, y: parts[1]! });
 }
 
@@ -469,9 +469,8 @@ function at(located: Located): string {
 }
 
 async function focus(cdp: Cdp, wc: WebContents, reference: string): Promise<void> {
-  const number = integer(reference, '--on の要素の番号');
-  const ref = await refOf(cdp, number);
-  const { session } = await resolve(cdp, ref, number);
+  const { ref, what } = await targetOf(cdp, reference);
+  const { session } = await resolve(cdp, ref, what);
   await cdp.send('DOM.focus', { backendNodeId: ref.backendNodeId }, session);
 }
 
@@ -487,7 +486,7 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   const verb = options.right ? 'right-clicked' : options.double ? 'double-clicked' : 'clicked';
   if (surface.page) surface.page.log.failure = undefined;
 
-  if (!/^\d+$/.test(reference)) {
+  if (!isElementSpec(reference)) {
     requireShown(surface);
     const located = await locate(cdp, wc, reference);
     // 別のプロセスの iframe の中を押した事象は、このページの window を通らないので見張らない。
@@ -498,18 +497,17 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
     return clickReply(cdp, `${verb} ${located.target} at ${at(located)}`, state, hit && watch ? { element: hit, watch } : undefined, true);
   }
 
-  const number = Number(reference);
-  const ref = await refOf(cdp, number);
-  const element = await resolve(cdp, ref, number);
+  const { ref, what } = await targetOf(cdp, reference);
+  const element = await resolve(cdp, ref, what);
   // 押した後に何かが変わったかを見る。本物の入力でも、覆われていて別の要素が受けることがある。
   const watch = await callOn(cdp, element, scripts.watch, [], false);
   let head: string;
   if (surface.shown) {
     // マウスを載せたときだけ出る要素（visibility で隠し :hover で出す）は、載せて描き直されるまで押せない。
     // 先にポインタを載せてから測り直すので、手前の要素が受けるかもその後の様子で分かる。
-    const first = await locateRef(cdp, ref, number);
+    const first = await locateRef(cdp, ref, what);
     await input.hover(cdp, first.point.x, first.point.y, 50);
-    const located = await locateRef(cdp, ref, number);
+    const located = await locateRef(cdp, ref, what);
     await input.click(cdp, located.point.x, located.point.y, options);
     head = `${verb} ${located.target} at ${at(located)}`;
   } else {
@@ -525,15 +523,16 @@ const choiceRoles = new Set(['option', 'menuitem', 'menuitemradio', 'menuitemche
 // select 要素を開くと OS の一覧が出て、CDP の入力が届かなくなる。
 async function choose(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
   if (args.length < 2) throw new ControlError('一覧の番号と、選ぶ項目の名前を並べること。例: choose 3 "CNAME"');
-  const number = integer(args[0], '要素の番号');
+  const spec = args[0]!;
   const wanted = args.slice(1).join(' ');
-  const element = await resolve(cdp, await refOf(cdp, number), number);
+  const { ref, what } = await targetOf(cdp, spec);
+  const element = await resolve(cdp, ref, what);
   if ((await callOn(cdp, element, 'function () { return this.localName; }')) === 'select') {
     const error = await callOn(cdp, element, scripts.fill, [wanted]);
-    if (error) throw new ControlError(`番号 ${number}: ${error}`);
+    if (error) throw new ControlError(`${what}: ${error}`);
     return `chose "${wanted}"\n${await surface.after()}`;
   }
-  const opened = await click(cdp, surface, [String(number)]);
+  const opened = await click(cdp, surface, [spec]);
   const { refs } = await takeSnapshot(cdp, Number.MAX_SAFE_INTEGER);
   const choices = refs.map((ref, i) => ({ ref, number: i + 1 })).filter(({ ref }) => choiceRoles.has(ref.role));
   const key = wanted.toLowerCase();
@@ -574,9 +573,9 @@ async function clickReply(cdp: Cdp, head: string, state: string, watched: { elem
 async function scroll(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
   const where = args[0] ?? 'down';
   const amount = args[1] === undefined ? 0 : integer(args[1], '画素数');
-  if (/^\d+$/.test(where)) {
-    const number = Number(where);
-    const located = await locateRef(cdp, await refOf(cdp, number), number);
+  if (isElementSpec(where)) {
+    const { ref, what } = await targetOf(cdp, where);
+    const located = await locateRef(cdp, ref, what);
     return `${surface.line()}\nscrolled to ${where}（${at(located)}）`;
   }
   if (!['down', 'up', 'top', 'bottom', 'pagedown', 'pageup'].includes(where)) {
@@ -598,7 +597,7 @@ async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<s
   if (annotate && (full || on !== undefined)) throw new ControlError('--annotate は見えている所を撮るときだけ使える（--full・--on とは一緒に使えない）。');
   if (baseline !== undefined && path.resolve(baseline) === path.resolve(file)) throw new ControlError('--compare の画像と保存先は別のファイルにすること。');
   requireShown(surface);
-  const shoot = () => capture(cdp, { full, hidpi, on: on === undefined ? undefined : integer(on, '--on の要素の番号') });
+  const shoot = () => capture(cdp, { full, hidpi, on });
   let png: Buffer;
   let ratio: number;
   let extra = '';
@@ -617,7 +616,7 @@ async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<s
   return `${file}（${size}、${unit}）${extra}`;
 }
 
-export async function capture(cdp: Cdp, { full = false, hidpi = false, on }: { full?: boolean; hidpi?: boolean; on?: number }): Promise<{ png: Buffer; ratio: number }> {
+export async function capture(cdp: Cdp, { full = false, hidpi = false, on }: { full?: boolean; hidpi?: boolean; on?: string }): Promise<{ png: Buffer; ratio: number }> {
   const { result } = await cdp.send('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true });
   const ratio = Number(result.value) || 1;
   // 既定は CSS の画素で撮り、画像の中の位置をそのまま click x,y に渡せるようにする。
@@ -626,8 +625,9 @@ export async function capture(cdp: Cdp, { full = false, hidpi = false, on }: { f
   const v = metrics.cssVisualViewport;
   let clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight };
   if (on !== undefined) {
-    const { box } = await locateRef(cdp, await refOf(cdp, on), on);
-    if (box.width < 1 || box.height < 1) throw new ControlError(`番号 ${on} の要素は大きさがなく、撮れない。`);
+    const { ref, what } = await targetOf(cdp, on);
+    const { box } = await locateRef(cdp, ref, what);
+    if (box.width < 1 || box.height < 1) throw new ControlError(`${what} の要素は大きさがなく、撮れない。`);
     const now = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
     clip = { x: box.x + now.pageX, y: box.y + now.pageY, width: box.width, height: box.height };
   } else if (full) {

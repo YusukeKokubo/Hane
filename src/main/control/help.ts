@@ -61,7 +61,15 @@ cookie と保存データ（選んでいるページのもの）
                          主フレームの localStorage・sessionStorage を一覧する（値は 200 字まで）・読む・書く・消す
 
 ページを操作する（番号は直前の snapshot のもの）
+  要素を番号で指す所（click・hover・drag・fill・choose・upload・scroll・inspect・press --on・type --on・screenshot --on）は、
+  番号の代わりに次の書き方でも指せる（snapshot を取らずに済む）。一つに決まらなければ断り、当てはまる要素を並べる。
+    css=<セレクタ>             主フレームでセレクタに当たる要素（見えているものが一つなら、それ）。例: click 'css=#save'
+    text=<名前>                操作できる要素（snapshot に出るもの。iframe の中も）を名前で。同じ名前を先に、
+                               なければ部分一致（大文字と小文字、空白の違いは見ない）。text='"保存"' のように引用符でくくると同じ名前だけ。
+                               二つ以上当たると番号を振って並べるので、続けてその番号で指せる
+    role=<役割>[name=<名前>]   役割（snapshot の行の役割）と名前で。例: click 'role=button[name=保存]'、fill 'role=textbox[name="メール"]' a@b.jp
   click [--double] [--right] [--with <修飾>] <番号|x,y>
+                         番号の代わりに css=…・text=…・role=… でも指せる（書き方は help の「ページを操作する」の頭）。
                          要素の真ん中か、位置 x,y（CSS の画素。ページの左上から）を本物のマウスで押す。
                          iframe の中（別のサイトも）も押せる。ほかの要素に覆われていれば、手前の要素が受けると添える。
                          マウスを載せたときだけ出る要素も押せるよう、先にポインタを載せて一拍おいてから押す。
@@ -118,7 +126,8 @@ cookie と保存データ（選んでいるページのもの）
 
 記録
   logs [--limit N] [--clear]
-                         console 出力、未処理の例外、読み込み失敗（時系列）。
+                         console 出力、未処理の例外、読み込み失敗（時系列）。例外には呼び出し元（at …）を 12 段まで添える
+                         （Error でないものを throw したときは添えられない）。
                          console と例外は開発用の実体（HANE_INSTANCE が default 以外）だけ。
                          後ろに DevTools の Issues（CSP の違反、mixed content、cookie が送られないわけ、label のない入力欄など）を続ける
   requests --reload       記録を始めてページを読み直し、通信が落ち着いたら記録を出す

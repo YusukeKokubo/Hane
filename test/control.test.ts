@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ControlError, fillPairs, hoistTab, tabIndex, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
+import { ControlError, batchCommands, fillPairs, hoistTab, isElementSpec, matchRefs, parseLocator, splitCommand, tabIndex, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
 import { helpFor, nearCommands } from '../src/main/control/help.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
@@ -208,6 +208,71 @@ test('ログ: 上限を越えたら古いものから捨て、時系列で最後
   assert.match(lines[1]!, /m204$/);
   log.clear();
   assert.equal(log.entries.length, 0);
+});
+
+test('記録: 例外の console の知らせとスタックは、どちらが先に届いても一つにまとめる', () => {
+  const at = new Date(2026, 0, 1, 12, 0, 0);
+  const stack = 'Error: ぼん\n    at boom (http://x/a.js:3:9)\n    at HTMLButtonElement.onclick (http://x/:1:1)';
+  const log = new PageLog();
+  log.exception({ message: 'Uncaught Error: ぼん (http://x/a.js:3)' }, at);
+  log.exception({ stack }, at);
+  // スタックが先に届く順。
+  log.exception({ stack: 'TypeError: x is not a function\n    at f (http://x/b.js:1:1)' }, at);
+  log.exception({ message: 'Uncaught (in promise) TypeError: x is not a function' }, at);
+  // 対のない知らせはそのまま残る。
+  log.exception({ message: 'Uncaught 文字列' }, at);
+  assert.deepEqual(
+    log.entries.map((e) => [e.message, e.stack]),
+    [
+      ['Uncaught Error: ぼん (http://x/a.js:3)', ['at boom (http://x/a.js:3:9)', 'at HTMLButtonElement.onclick (http://x/:1:1)']],
+      ['Uncaught (in promise) TypeError: x is not a function', ['at f (http://x/b.js:1:1)']],
+      ['Uncaught 文字列', undefined],
+    ],
+  );
+  assert.match(log.format(10), /\[exception\] Uncaught Error: ぼん \(http:\/\/x\/a.js:3\)\n    at boom/);
+  // 離れて届いたものは別の例外とみなす。
+  log.exception({ stack }, new Date(at.getTime() + 5000));
+  assert.equal(log.entries.length, 4);
+});
+
+test('要素の書き方: css=・text=・role= を読み、名前で要素を探す', () => {
+  assert.deepEqual(parseLocator('css=#a .b'), { kind: 'css', selector: '#a .b' });
+  assert.deepEqual(parseLocator('text=保存'), { kind: 'text', text: '保存', exact: false });
+  assert.deepEqual(parseLocator('text="保存"'), { kind: 'text', text: '保存', exact: true });
+  assert.deepEqual(parseLocator('role=button'), { kind: 'role', role: 'button', exact: false });
+  assert.deepEqual(parseLocator('role=button[name="保存 する"]'), { kind: 'role', role: 'button', name: '保存 する', exact: true });
+  assert.deepEqual(parseLocator('role=textbox[name=メール]'), { kind: 'role', role: 'textbox', name: 'メール', exact: false });
+  assert.equal(parseLocator('3'), undefined);
+  assert.throws(() => parseLocator('text='), ControlError);
+  assert.throws(() => parseLocator('role=button[名前]'), ControlError);
+  assert.ok(isElementSpec('12') && isElementSpec('css=a') && !isElementSpec('10,20') && !isElementSpec('#a'));
+
+  const refs = [
+    { role: 'button', name: '保存' },
+    { role: 'button', name: '保存して閉じる' },
+    { role: 'link', name: 'Save' },
+    { role: 'textbox', name: ' メール  アドレス ' },
+    { role: 'DisclosureTriangle', name: '詳細' },
+  ];
+  assert.deepEqual(matchRefs(refs, { kind: 'text', text: '保存', exact: false }), [0]);
+  assert.deepEqual(matchRefs(refs, { kind: 'text', text: '閉じる', exact: false }), [1]);
+  assert.deepEqual(matchRefs(refs, { kind: 'text', text: '閉じる', exact: true }), []);
+  assert.deepEqual(matchRefs(refs, { kind: 'text', text: 'save', exact: false }), [2]);
+  assert.deepEqual(matchRefs(refs, { kind: 'text', text: 'メール アドレス', exact: true }), [3]);
+  assert.deepEqual(matchRefs(refs, { kind: 'role', role: 'button', exact: false }), [0, 1]);
+  assert.deepEqual(matchRefs(refs, { kind: 'role', role: 'link', name: '保存', exact: false }), []);
+  assert.deepEqual(matchRefs(refs, { kind: 'role', role: 'summary', name: '詳細', exact: false }), [4]);
+});
+
+test('batch: 行を引数に分け、空行と # の行と頭の hanectl を飛ばす', () => {
+  assert.deepEqual(splitCommand(`fill 3 'a b' "c \\"d\\"" e\\ f ''`), ['fill', '3', 'a b', 'c "d"', 'e f', '']);
+  assert.deepEqual(splitCommand(`click 'role=button[name="保存"]'`), ['click', 'role=button[name="保存"]']);
+  assert.throws(() => splitCommand(`eval 'a`), ControlError);
+  assert.deepEqual(batchCommands(['open example.com', '\n# 押す\nbin/hanectl click 3\n\nhanectl wait --idle\n']), [
+    ['open', 'example.com'],
+    ['click', '3'],
+    ['wait', '--idle'],
+  ]);
 });
 
 function recorded(): RequestLog {

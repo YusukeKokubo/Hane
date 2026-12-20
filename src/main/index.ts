@@ -89,6 +89,8 @@ function prepareSession(profile: Profile): void {
   downloads.attach(profile.session);
   profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-passkey.cjs') });
   profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-keepa.cjs') });
+  // 例外のスタックを logs に添える。console を溜めるのと同じく、開発用の実体だけ。
+  if (instance !== 'default') profile.session.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-errors.cjs') });
 }
 
 function ensureProfile(slot: ProfileSlot): Profile {

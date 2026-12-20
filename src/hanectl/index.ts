@@ -131,9 +131,11 @@ async function main(): Promise<void> {
   process.exit(reply.ok ? 0 : 1);
 }
 
+// batch は命令を並べるぶん長くかかる。
+const waitSeconds = args[0] === 'batch' ? 600 : 120;
 const timer = setTimeout(() => {
-  console.error('120 秒待っても答えがない');
+  console.error(`${waitSeconds} 秒待っても答えがない`);
   process.exit(2);
-}, 120_000);
+}, waitSeconds * 1000);
 timer.unref();
 void main();

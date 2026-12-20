@@ -111,7 +111,8 @@ test('console と例外が logs に残る', () => {
   const logs = hane('logs');
   assert.match(logs, /起動した/);
   assert.match(logs, /えらー/);
-  assert.match(logs, /ぼん/);
+  // 例外には、preload から届いたスタックが添えられる。
+  assert.match(logs, /\[exception\] Uncaught Error: ぼん[^\n]*\n {4}at /);
 });
 
 test('リンクで移り、戻って、進める', () => {
@@ -513,6 +514,42 @@ test('範囲を絞った snapshot、まとめた入力、ダウンロードと�
   assert.match(hane('wait', '--url', '*#done'), /条件が成り立った/);
   assert.match(hane('reload', '--hard'), /エージェント/);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('番号の代わりに css=・text=・role= で要素を指し、batch で命令を並べ、クリップボードを読み書きできる', () => {
+  hane('open', `${site}/agent.html`);
+  hane('fill', 'role=textbox[name=名前]', '佐藤');
+  hane('fill', 'css=#address', '大阪');
+  assert.deepEqual(evaluate('[document.getElementById("name").value, document.getElementById("address").value]'), ['佐藤', '大阪']);
+  assert.match(hane('inspect', 'css=#later'), /^\[css=#later\] button "あとで移る"/m);
+  // 部分一致で一つに決まれば押す。
+  hane('click', 'text=外の');
+  // 二つ以上当たれば、番号を振って並べるので、その番号で続けられる。
+  const many = fails('click', 'role=button');
+  assert.match(many, /当てはまる要素が 4 個ある/);
+  assert.match(hane('inspect', many.match(/\[(\d+)\] button "登録する"/)![1]!), /<button>/);
+  assert.match(fails('click', 'text=ないもの'), /当てはまる操作できる要素はない/);
+  assert.match(fails('click', 'css=button'), /見えている要素が 4 個ある/);
+
+  const out = hane('batch', 'fill css=#name 鈴木', `eval 'document.getElementById("name").value'`);
+  assert.match(out, /^\$ fill css=#name 鈴木\n/);
+  assert.match(out, /\n"鈴木"$/);
+  const failed = fails('batch', 'click text=ないもの', 'eval 1');
+  assert.match(failed, /失敗: .*当てはまる操作できる要素はない/);
+  assert.match(failed, /残りの 1 個は走らせていない/);
+
+  // クリップボードは持ち主のものと共有なので、文字を控えて戻す。
+  const before = execFileSync('pbpaste', { encoding: 'utf8' });
+  try {
+    hane('fill', 'css=#name', 'コピーする字');
+    hane('press', '--on', 'css=#name', 'cmd+a', 'cmd+c');
+    assert.equal(hane('clipboard'), 'コピーする字');
+    hane('clipboard', 'write', '貼る字');
+    hane('press', '--on', 'css=#address', 'cmd+a', 'cmd+v');
+    assert.equal(evaluate('document.getElementById("address").value'), '貼る字');
+  } finally {
+    execFileSync('pbcopy', { input: before });
+  }
 });
 
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {

@@ -77,3 +77,101 @@ export function fillPairs(args: string[]): { number: number; value: string }[] |
     return { number: Number(match[1]), value: match[2]! };
   });
 }
+
+// MARK: 番号の代わりに要素を指す書き方
+
+export type Locator =
+  | { kind: 'css'; selector: string }
+  | { kind: 'text'; text: string; exact: boolean }
+  | { kind: 'role'; role: string; name?: string; exact: boolean };
+
+function unquote(s: string): { value: string; quoted: boolean } {
+  return /^(["']).*\1$/s.test(s) ? { value: s.slice(1, -1), quoted: true } : { value: s, quoted: false };
+}
+
+/** `css=…`、`text=…`、`role=button[name="保存"]`。どれでもなければ undefined。 */
+export function parseLocator(spec: string): Locator | undefined {
+  const match = /^(css|text|role)=(.*)$/s.exec(spec);
+  if (!match) return undefined;
+  const body = match[2]!.trim();
+  if (!body) throw new ControlError(`${match[1]}= の後ろが空: ${spec}`);
+  if (match[1] === 'css') return { kind: 'css', selector: body };
+  if (match[1] === 'text') {
+    const { value, quoted } = unquote(body);
+    return { kind: 'text', text: value, exact: quoted };
+  }
+  const role = /^([A-Za-z]+)\s*(?:\[\s*name\s*=\s*(.*?)\s*\])?$/s.exec(body);
+  if (!role) throw new ControlError(`role= は role=button か role=button[name="保存"] の形で書くこと: ${spec}`);
+  if (role[2] === undefined) return { kind: 'role', role: role[1]!, exact: false };
+  const { value, quoted } = unquote(role[2]);
+  return { kind: 'role', role: role[1]!, name: value, exact: quoted };
+}
+
+/** 要素の番号か、parseLocator で読める書き方か。 */
+export function isElementSpec(spec: string): boolean {
+  return /^\d+$/.test(spec) || parseLocator(spec) !== undefined;
+}
+
+/**
+ * text= と role= に当てはまる要素の位置。名前は大文字と小文字、空白の違いを無視して、同じものを先に、
+ * なければ部分一致で探す。引用符でくくった名前は同じものだけ。
+ */
+export function matchRefs(refs: readonly { role: string; name: string }[], locator: Exclude<Locator, { kind: 'css' }>): number[] {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const roleNames: Record<string, string> = { disclosuretriangle: 'summary' };
+  const roleOf = (r: string) => roleNames[norm(r)] ?? norm(r);
+  const candidates = refs.flatMap((ref, i) => (locator.kind === 'text' || roleOf(ref.role) === norm(locator.role) ? [i] : []));
+  const wanted = locator.kind === 'text' ? locator.text : locator.name;
+  if (wanted === undefined) return candidates;
+  const key = norm(wanted);
+  const same = candidates.filter((i) => norm(refs[i]!.name) === key);
+  if (same.length > 0 || locator.exact) return same;
+  return candidates.filter((i) => norm(refs[i]!.name).includes(key));
+}
+
+// MARK: batch
+
+/** 一行の命令を、シェルと同じように空白で区切る。'…' はそのまま、"…" は \ で次の字を逃がす。 */
+export function splitCommand(line: string): string[] {
+  const out: string[] = [];
+  let current = '';
+  let started = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === "'") {
+      const end = line.indexOf("'", i + 1);
+      if (end < 0) throw new ControlError(`' が閉じていない: ${line}`);
+      current += line.slice(i + 1, end);
+      started = true;
+      i = end;
+    } else if (c === '"') {
+      started = true;
+      for (i++; i < line.length && line[i] !== '"'; i++) {
+        if (line[i] === '\\' && i + 1 < line.length) i++;
+        current += line[i];
+      }
+      if (i >= line.length) throw new ControlError(`" が閉じていない: ${line}`);
+    } else if (c === '\\' && i + 1 < line.length) {
+      current += line[++i];
+      started = true;
+    } else if (/\s/.test(c)) {
+      if (started) out.push(current);
+      current = '';
+      started = false;
+    } else {
+      current += c;
+      started = true;
+    }
+  }
+  if (started) out.push(current);
+  return out;
+}
+
+/** batch の引数から命令の並びを作る。引数一つが一行の命令。改行を含む引数（--stdin）は行ごとに分ける。空行と # の行は飛ばす。 */
+export function batchCommands(args: string[]): string[][] {
+  return args
+    .flatMap((arg) => arg.split('\n'))
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'))
+    .map((line) => splitCommand(line.replace(/^(?:\S*\/)?hanectl\s+/, '')));
+}

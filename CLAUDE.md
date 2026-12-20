@@ -165,6 +165,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `swipe.ts`: 横方向の wheel を拾い、画面の端に矢印を出す。ページの listener が処理したあとで判定するため、少し待ってから判定する
   - `adblock/`: ページのセッションの preload。isolated world で動く
   - `passkey.ts`: パスキーのリクエストをすぐに拒否する。Electron は応答せずに待たせ続けるため。トップレベルのフレームだけで動く
+  - `errors.ts`: 開発用のインスタンスだけで読み込む。ページの未処理の例外のスタックを main に送り、`hanectl logs` の例外に添える（console-message にはスタックが入っていないため）
   - `keepa.ts`: Amazon の商品ページに Keepa の価格推移グラフの画像を挿入する。Keepa の拡張機能は Electron にない API を使うので読み込まない
 - `src/ui` — ウィンドウの UI（Solid 2.0）。
   - `TabBar.tsx`: ブックマーク、グループの切り替え、グループへの固定、タブ。ドラッグで並べ替えや移動ができる
