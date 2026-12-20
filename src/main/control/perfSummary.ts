@@ -83,34 +83,46 @@ export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceS
     list.push(e);
     threads.set(key, list);
   }
+  // 記録のための CPU プロファイラの立ち上げは、新しいプロセスで最初に走る JS の中に入る。
+  // それをスクリプトの時間やタスクの長さに数えると、たまたま最初に走った preload が重く見えるので、外側の時間から引く。
   for (const list of threads.values()) {
     list.sort((a, b) => a.ts - b.ts || b.dur! - a.dur!);
-    const stack: { event: TraceEvent; self: number }[] = [];
-    let task: Task | undefined;
-    let taskEnd = 0;
+    interface Frame {
+      event: TraceEvent;
+      self: number;
+      /** 記録の手間を引いた長さ。 */
+      net: number;
+      /** いちばん外側のタスクなら、その中身の控え。 */
+      task?: Task;
+    }
+    const stack: Frame[] = [];
     const finish = () => {
       const done = stack.pop()!;
       const kind = kindOf(done.event.name);
       busy.set(kind, (busy.get(kind) ?? 0) + done.self);
+      const outer = stack.find((f) => f.task)?.task;
+      if (scriptNames.has(done.event.name)) {
+        if (!stack.some((f) => scriptNames.has(f.event.name))) {
+          const url = done.event.args?.data?.url || '(URL なし)';
+          scripts.set(url, (scripts.get(url) ?? 0) + done.net);
+        }
+        if (outer && done.net > (outer.script?.dur ?? 0)) outer.script = { label: scriptLabel(done.event), dur: done.net };
+      } else if (outer && !taskNames.has(done.event.name) && kind !== '記録そのもの' && done.net > (outer.other?.dur ?? 0)) {
+        outer.other = { label: done.event.name, dur: done.net };
+      }
+      if (done.task && done.net > longTask) {
+        done.task.duration = done.net;
+        tasks.push(done.task);
+      }
     };
     for (const e of list) {
       while (stack.length > 0 && stack.at(-1)!.event.ts + stack.at(-1)!.event.dur! <= e.ts) finish();
       const parent = stack.at(-1);
       if (parent) parent.self -= Math.min(e.dur!, parent.self);
-      if (task && e.ts >= taskEnd) task = undefined;
-      if (scriptNames.has(e.name) && !stack.some((s) => scriptNames.has(s.event.name))) {
-        const url = e.args?.data?.url || '(URL なし)';
-        scripts.set(url, (scripts.get(url) ?? 0) + e.dur!);
-      }
-      if (task) {
-        if (scriptNames.has(e.name) && e.dur! > (task.script?.dur ?? 0)) task.script = { label: scriptLabel(e), dur: e.dur! };
-        else if (!taskNames.has(e.name) && e.dur! > (task.other?.dur ?? 0)) task.other = { label: e.name, dur: e.dur! };
-      } else if (taskNames.has(e.name) && e.dur! > longTask) {
-        task = { start: e.ts, duration: e.dur! };
-        taskEnd = e.ts + e.dur!;
-        tasks.push(task);
-      }
-      stack.push({ event: e, self: e.dur! });
+      if (kindOf(e.name) === '記録そのもの') for (const f of stack) f.net -= Math.min(e.dur!, f.net);
+      const frame: Frame = { event: e, self: e.dur!, net: e.dur! };
+      if (taskNames.has(e.name) && !stack.some((f) => f.task)) frame.task = { start: e.ts, duration: e.dur! };
+      stack.push(frame);
     }
     while (stack.length > 0) finish();
   }

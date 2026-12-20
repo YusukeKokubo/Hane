@@ -307,3 +307,16 @@ test('storage: 引数を読み、足りなければ断る', () => {
   assert.throws(() => parseStorage(['cookie']), ControlError);
   assert.throws(() => parseStorage(['local', 'get']), ControlError);
 });
+
+test('trace の要約: 記録のためのプロファイラの立ち上げは、スクリプトの時間にもタスクの長さにも数えない', () => {
+  const events: TraceEvent[] = [
+    { name: 'thread_name', ph: 'M', ts: 0, pid: 1, tid: 1, args: { name: 'CrRendererMain' } },
+    { name: 'RunTask', ph: 'X', ts: 1000, dur: 60_000, pid: 1, tid: 1 },
+    { name: 'FunctionCall', ph: 'X', ts: 1000, dur: 55_000, pid: 1, tid: 1, args: { data: { url: 'file:///preload.cjs' } } },
+    { name: 'CpuProfiler::StartProfiling', ph: 'X', ts: 1000, dur: 53_000, pid: 1, tid: 1 },
+  ];
+  const s = summarizeTrace(events, new Set([1]));
+  assert.equal(s.longTaskCount, 0);
+  assert.deepEqual(s.scripts, [['file:///preload.cjs', 2]]);
+  assert.equal(Object.fromEntries(s.busy)['記録そのもの'], 53);
+});
