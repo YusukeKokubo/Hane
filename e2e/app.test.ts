@@ -212,6 +212,9 @@ test('画面は CSS の画素で撮り、--hidpi で端末の画素で撮る', (
   const [width, height, ratio] = evaluate('[innerWidth, innerHeight, devicePixelRatio]') as number[];
   assert.match(hane('screenshot', file), new RegExp(`（${width}x${height}、CSS の画素`));
   assert.match(hane('screenshot', '--hidpi', file), new RegExp(`（${width! * ratio!}x${height! * ratio!}、`));
+  // メニューの「ページ全体を画像で保存」もこの撮り方。ページの下まで、端末の画素で撮る。
+  const [fullWidth, fullHeight] = evaluate('[document.documentElement.scrollWidth, document.documentElement.scrollHeight]') as number[];
+  assert.match(hane('screenshot', '--full', '--hidpi', file), new RegExp(`（${fullWidth! * ratio!}x${fullHeight! * ratio!}、`));
 });
 
 test('ページが全画面に入ると帯を隠して窓いっぱいに広げ、出ると元に戻す', () => {
@@ -306,7 +309,10 @@ test('本文を Markdown で読み、PDF に書き出せる', () => {
   assert.doesNotMatch(markdown, /ホーム|フッター|隠れた/);
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-')), 'a.pdf');
   hane('pdf', file);
-  assert.equal(fs.readFileSync(file).subarray(0, 5).toString(), '%PDF-');
+  const pdf = fs.readFileSync(file).toString('latin1');
+  assert.ok(pdf.startsWith('%PDF-'));
+  // A4 は 595x842 ポイント。
+  assert.match(pdf, /\/MediaBox \[0 0 59[45]\.?\d* 84[12]\.?\d*\]/);
 });
 
 test('サイトの cookie と保存データを消して読み直す', () => {

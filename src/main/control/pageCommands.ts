@@ -485,6 +485,16 @@ async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<s
   const file = args[0];
   if (!file) throw new ControlError('保存先がない。例: screenshot /tmp/a.png、screenshot --full /tmp/a.png、screenshot --on 3 /tmp/a.png');
   requireShown(surface);
+  const { png, ratio } = await capture(cdp, { full, hidpi, on: on === undefined ? undefined : integer(on, '--on の要素の番号') });
+  fs.writeFileSync(file, png);
+  // PNG の IHDR から、実際に撮れた大きさを読む。
+  const size = `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
+  const unit = hidpi && ratio !== 1 ? `端末の画素。CSS の画素の ${ratio} 倍なので、位置を click x,y に渡すときは ${ratio} で割る` : on !== undefined || full ? 'CSS の画素' : 'CSS の画素。画像の中の位置をそのまま click x,y に渡せる';
+  return `${file}（${size}、${unit}）`;
+}
+
+/** 見えている所（full でページ全体、on でその番号の要素）を PNG で撮る。メニューの「ページ全体を画像で保存」も使う。 */
+export async function capture(cdp: Cdp, { full = false, hidpi = false, on }: { full?: boolean; hidpi?: boolean; on?: number }): Promise<{ png: Buffer; ratio: number }> {
   const { result } = await cdp.send('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true });
   const ratio = Number(result.value) || 1;
   // 既定は CSS の画素で撮り、画像の中の位置をそのまま click x,y に渡せるようにする。
@@ -493,21 +503,15 @@ async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<s
   const v = metrics.cssVisualViewport;
   let clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight };
   if (on !== undefined) {
-    const number = integer(on, '--on の要素の番号');
-    const { box } = await locateRef(cdp, await refOf(cdp, number), number);
-    if (box.width < 1 || box.height < 1) throw new ControlError(`番号 ${number} の要素は大きさがなく、撮れない。`);
+    const { box } = await locateRef(cdp, await refOf(cdp, on), on);
+    if (box.width < 1 || box.height < 1) throw new ControlError(`番号 ${on} の要素は大きさがなく、撮れない。`);
     const now = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
     clip = { x: box.x + now.pageX, y: box.y + now.pageY, width: box.width, height: box.height };
   } else if (full) {
     clip = { x: 0, y: 0, width: metrics.cssContentSize.width, height: metrics.cssContentSize.height };
   }
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale }, captureBeyondViewport: full });
-  const png = Buffer.from(data, 'base64');
-  fs.writeFileSync(file, png);
-  // PNG の IHDR から、実際に撮れた大きさを読む。
-  const size = `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
-  const unit = hidpi && ratio !== 1 ? `端末の画素。CSS の画素の ${ratio} 倍なので、位置を click x,y に渡すときは ${ratio} で割る` : on !== undefined || full ? 'CSS の画素' : 'CSS の画素。画像の中の位置をそのまま click x,y に渡せる';
-  return `${file}（${size}、${unit}）`;
+  return { png: Buffer.from(data, 'base64'), ratio };
 }
 
 // MARK: eval と wait

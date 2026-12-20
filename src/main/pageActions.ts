@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readPageScript } from '../shared/markdown.ts';
 import { withCdp } from './control/cdp.ts';
+import { capture } from './control/pageCommands.ts';
 
 // 本文を読む world。ページが Array や getComputedStyle を書き換えていても影響を受けない。
 const readWorldId = 1003;
@@ -13,22 +14,12 @@ export function printPage(wc: WebContents): void {
 }
 
 export async function writePDF(wc: WebContents, file: string): Promise<void> {
-  fs.writeFileSync(file, await wc.printToPDF({ printBackground: true }));
+  fs.writeFileSync(file, await wc.printToPDF({ printBackground: true, pageSize: 'A4' }));
 }
 
 /** 本文を Markdown で返す。頭に題名とアドレスが付く。 */
 export async function readMarkdown(wc: WebContents): Promise<string> {
   return String((await wc.executeJavaScriptInIsolatedWorld(readWorldId, [{ code: readPageScript }])) ?? '');
-}
-
-/** ページを下まで全部、端末の画素で撮った PNG。 */
-export function fullPagePNG(wc: WebContents): Promise<Buffer> {
-  return withCdp(wc, async (cdp) => {
-    const { cssContentSize } = await cdp.send('Page.getLayoutMetrics');
-    const clip = { x: 0, y: 0, width: cssContentSize.width, height: cssContentSize.height, scale: 1 };
-    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true });
-    return Buffer.from(data, 'base64');
-  });
 }
 
 /**
@@ -81,7 +72,8 @@ export async function saveFullImageAs(parent: BaseWindow, wc: WebContents): Prom
   const file = await askSavePath(parent, wc, 'png', 'PNG 画像');
   if (!file) return;
   try {
-    fs.writeFileSync(file, await fullPagePNG(wc));
+    // hanectl の screenshot --full --hidpi と同じ撮り方。
+    fs.writeFileSync(file, (await withCdp(wc, (cdp) => capture(cdp, { full: true, hidpi: true }))).png);
   } catch (e) {
     await report(parent, 'ページを画像にできなかった', e);
   }
