@@ -2,7 +2,7 @@
 export const pageHelp = `
 どの命令にも --tab <番号|名札> が付けられる（tabs の番号か、行の終わりの @… の名札。省くと選んでいるタブ）。
 番号は並びが変わるとずれるので、自分で開いたタブは名札で指すと取り違えない。眠っているタブには使えない。
-ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・heap・route は使えない）。
+ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・heap・route・init-script は使えない）。
 どの命令も --stdin を付けると、標準入力の中身を最後の引数にする（長い JavaScript や文章を、シェルの引用なしで渡せる）。
 例: hanectl eval --stdin < a.js、hanectl fill 3 --stdin < 本文.txt
 本物の入力（click・hover・drag・press・type・wheel）と screenshot は、窓に出ているタブにだけ効く。
@@ -97,11 +97,13 @@ cookie と保存データ（選んでいるページのもの）
                          deltaX・deltaY の向き（負の横は右へ払う＝戻る）。--at の既定は 100,100。
                          横に払って戻る・進むの確かめに使う（慣性の分は送らない）
 
-真似る・差し替える（している間は CDP を付けたまま。タブを閉じるか --reset・unroute で戻る）
+真似る・差し替える（している間は CDP を付けたまま。タブを閉じるか --reset・unroute・init-script --clear で戻る）
   emulate [--dark|--light] [--size <幅>x<高さ>] [--mobile] [--offline|--slow] [--cpu <倍>]
-          [--ua <文字列>] [--geo <緯度>,<経度>] [--headers <JSON>] [--reduced-motion] [--reset]
+          [--ua <文字列>] [--geo <緯度>,<経度>] [--headers <JSON>] [--reduced-motion]
+          [--timezone <IANA の名前>] [--locale <言語タグ>] [--reset]
                          外観、画面の大きさ（--mobile はタッチも）、回線（--slow は 400ms・400kbps）、
-                         CPU の遅さ、User-Agent、位置、通信に足す頭（{"名前":"値"}）、動きを減らす設定を真似る。
+                         CPU の遅さ、User-Agent、位置、通信に足す頭（{"名前":"値"}）、動きを減らす設定、
+                         タイムゾーン（例: America/New_York。Date と Intl に効く）、言語（例: en-US。Intl、navigator.language、Accept-Language に効く）を真似る。
                          重ねて指せる。何も指さなければ今の様子。位置を読ませるには permission で geolocation を許しておく
   route [<パターン> (--abort | [--status N] [--body <文字列> | --file <ファイル>] [--content-type <型>])]
                          パターンに当たる通信を止める（--abort。ERR_BLOCKED_BY_CLIENT になる）か、決めた中身で答える
@@ -109,6 +111,10 @@ cookie と保存データ（選んでいるページのもの）
                          別のサイトの iframe の通信にも効く。決まりがある間は、すべての通信が本体を通る。
                          何も指さなければ今の決まりと当たった回数
   unroute [<パターン>]     決まりを外す（省くと全部）
+  init-script [<JavaScript>] [--clear]
+                         次の読み込みから、ページのスクリプトより先に走らせる JS を登録する（Date や fetch の差し替え、
+                         window.onerror で例外を拾うなど）。重ねて登録でき、何も指さなければ一覧。主フレームと同じサイトの
+                         iframe に効き、別のサイトの iframe には効かない。--clear で全部外す
 
 記録
   logs [--limit N] [--clear]
@@ -128,6 +134,8 @@ cookie と保存データ（選んでいるページのもの）
                          その通信の頼みと応答の頭、中身（記録中だけ）。--save で中身をそのまま書き出す
   trace --reload [--save <保存先>]
                          パフォーマンスを記録しながら読み直し、読み終えて 1 秒で止めて要約する（FCP・LCP・CLS、
+                         LCP の要素とその内訳（最初の 1 バイトまで・画像を読み始めるまで・画像の読み込み・描画まで）、
+                         FCP より前に描画を止めた CSS とスクリプト、
                          ページのメインスレッドが種類ごとに働いた時間、50ms を超えたタスクとその中身、スクリプトの URL ごとの時間）。
                          --save で DevTools の Performance に読み込める JSON を書き出す
   trace start | trace stop [--save <保存先>]

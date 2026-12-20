@@ -352,3 +352,28 @@ test('trace の要約: 記録のためのプロファイラの立ち上げは、
   assert.deepEqual(s.scripts, [['file:///preload.cjs', 2]]);
   assert.equal(Object.fromEntries(s.busy)['記録そのもの'], 53);
 });
+
+test('trace の要約: LCP の要素と内訳、FCP より前に描画を止めた通信を出す', () => {
+  const nav = 1_000_000;
+  const data = (d: object) => ({ frame: 'F', data: d });
+  const events: TraceEvent[] = [
+    { name: 'navigationStart', ph: 'R', ts: nav, pid: 1, tid: 1, args: { frame: 'F', data: { isLoadingMainFrame: true, documentLoaderURL: 'http://a/', navigationId: 'N' } } },
+    // 文書の応答の頭は 20ms に届き始めた（requestTime は秒）。
+    { name: 'ResourceReceiveResponse', ph: 'I', ts: nav + 25_000, pid: 1, tid: 1, args: { data: { requestId: 'N', timing: { requestTime: (nav + 10_000) / 1e6, receiveHeadersStart: 10, receiveHeadersEnd: 12 } } } },
+    { name: 'ResourceSendRequest', ph: 'I', ts: nav + 30_000, pid: 1, tid: 1, args: { data: { frame: 'F', requestId: 'css', url: 'http://a/a.css', renderBlocking: 'blocking' } } },
+    { name: 'ResourceFinish', ph: 'I', ts: nav + 80_000, pid: 1, tid: 1, args: { data: { requestId: 'css' } } },
+    { name: 'ResourceSendRequest', ph: 'I', ts: nav + 30_000, pid: 1, tid: 1, args: { data: { frame: 'F', requestId: 'img', url: 'http://a/b.png' } } },
+    { name: 'ResourceFinish', ph: 'I', ts: nav + 90_000, pid: 1, tid: 1, args: { data: { requestId: 'img' } } },
+    { name: 'ResourceSendRequest', ph: 'I', ts: nav + 120_000, pid: 1, tid: 1, args: { data: { frame: 'F', requestId: 'late', url: 'http://a/late.css', renderBlocking: 'blocking' } } },
+    { name: 'ResourceFinish', ph: 'I', ts: nav + 150_000, pid: 1, tid: 1, args: { data: { requestId: 'late' } } },
+    { name: 'firstContentfulPaint', ph: 'R', ts: nav + 100_000, pid: 1, tid: 1, args: { frame: 'F' } },
+    { name: 'LargestImagePaint::Candidate', ph: 'R', ts: nav + 200_000, pid: 1, tid: 1, args: data({ DOMNodeId: 4, imageUrl: 'http://a/b.png' }) },
+    { name: 'largestContentfulPaint::Candidate', ph: 'R', ts: nav + 200_000, pid: 1, tid: 1, args: data({ nodeId: 4, nodeName: 'IMG', type: 'image', size: 900, imageLoadStart: 30, imageLoadEnd: 90 }) },
+  ];
+  const s = summarizeTrace(events, new Set([1]));
+  assert.deepEqual(s.lcp, { time: 200, size: 900, node: 'IMG', url: 'http://a/b.png', phases: { ttfb: 20, loadDelay: 10, loadTime: 60, renderDelay: 110 } });
+  assert.deepEqual(s.blocking, [{ url: 'http://a/a.css', start: 30, end: 80 }]);
+  const text = traceText(s);
+  assert.match(text, /LCP の要素: IMG http:\/\/a\/b\.png\n  内訳: 最初の 1 バイトまで 20ms、画像を読み始めるまで 10ms、画像の読み込み 60ms、描画まで 110ms/);
+  assert.match(text, /描画を止めた通信: 1 個[^\n]*\n  30〜80ms  http:\/\/a\/a\.css/);
+});

@@ -15,6 +15,10 @@ export interface Emulation {
   geo?: { latitude: number; longitude: number };
   headers?: Record<string, string>;
   reducedMotion?: boolean;
+  /** IANA のタイムゾーン（Asia/Tokyo など）。 */
+  timezone?: string;
+  /** BCP 47 の言語タグ（en-US など）。 */
+  locale?: string;
 }
 
 const states = new WeakMap<WebContents, Emulation>();
@@ -56,6 +60,24 @@ export function parseEmulation(args: string[]): Emulation | 'reset' | undefined 
     change.headers = parsed as Record<string, string>;
   }
   if (takeFlag(args, '--reduced-motion')) change.reducedMotion = true;
+  const timezone = takeOption(args, '--timezone');
+  if (timezone !== undefined) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: timezone });
+    } catch {
+      throw new ControlError(`--timezone は Asia/Tokyo のような IANA の名前で指すこと: ${timezone}`);
+    }
+    change.timezone = timezone;
+  }
+  const locale = takeOption(args, '--locale');
+  if (locale !== undefined) {
+    try {
+      new Intl.Locale(locale);
+    } catch {
+      throw new ControlError(`--locale は en-US のような言語タグで指すこと: ${locale}`);
+    }
+    change.locale = locale;
+  }
   if (args[0]) throw new ControlError(`emulate に余分な引数がある: ${args[0]}`);
   return Object.keys(change).length > 0 ? change : undefined;
 }
@@ -73,6 +95,8 @@ export function emulationText(wc: WebContents): string {
     state.geo && `位置 ${state.geo.latitude},${state.geo.longitude}`,
     state.headers && `足す頭 ${Object.keys(state.headers).join('、')}`,
     state.reducedMotion && '動きを減らす',
+    state.timezone && `タイムゾーン ${state.timezone}`,
+    state.locale && `言語 ${state.locale}`,
   ].filter(Boolean);
   return `真似ている: ${parts.join('、')}（emulate --reset で戻す）`;
 }
@@ -90,6 +114,8 @@ export async function emulate(wc: WebContents, change: Emulation | 'reset'): Pro
       cdp.send('Emulation.clearDeviceMetricsOverride'),
       cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }),
       cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }),
+      cdp.send('Emulation.setTimezoneOverride', { timezoneId: '' }),
+      cdp.send('Emulation.setLocaleOverride', {}),
       cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }),
     ]).catch(() => {});
     cdp.release(holder);
@@ -103,7 +129,10 @@ export async function emulate(wc: WebContents, change: Emulation | 'reset'): Pro
     ...(state.reducedMotion ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : []),
   ];
   if (features.length > 0) await cdp.send('Emulation.setEmulatedMedia', { features });
-  if (state.userAgent) await cdp.send('Emulation.setUserAgentOverride', { userAgent: state.userAgent });
+  // acceptLanguage は navigator.language と Accept-Language に効く（setLocaleOverride は Intl だけ）。
+  if (state.userAgent || state.locale) {
+    await cdp.send('Emulation.setUserAgentOverride', { userAgent: state.userAgent ?? wc.getUserAgent(), ...(state.locale ? { acceptLanguage: state.locale } : {}) });
+  }
   if (state.geo) await cdp.send('Emulation.setGeolocationOverride', { ...state.geo, accuracy: 50 });
   if (state.headers) {
     await cdp.send('Network.enable');
@@ -125,4 +154,13 @@ export async function emulate(wc: WebContents, change: Emulation | 'reset'): Pro
     });
   }
   if (state.cpu) await cdp.send('Emulation.setCPUThrottlingRate', { rate: state.cpu });
+  // どちらも、真似ている最中に別の値を重ねると断られるので、一度解いてから付け直す。
+  if (change.timezone) {
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId: state.timezone });
+  }
+  if (change.locale) {
+    await cdp.send('Emulation.setLocaleOverride', {});
+    await cdp.send('Emulation.setLocaleOverride', { locale: state.locale });
+  }
 }

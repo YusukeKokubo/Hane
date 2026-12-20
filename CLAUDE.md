@@ -150,6 +150,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
     - `inspect.ts`: 要素の中身と、当たっている CSS のルール（CSS ドメイン）
     - `network.ts` と `requests.ts`: 通信の記録と HAR の書き出し
     - `route.ts`: 通信を止める・差し替える（Fetch ドメイン。決まりがある間だけ attach する）
+    - `initScripts.ts`: `init-script`。ページのスクリプトより先に走らせる JS（登録がある間だけ attach する）
     - `storage.ts`: cookie（Electron のセッションの API）と localStorage・sessionStorage
     - `tracing.ts` と `perfSummary.ts`: パフォーマンスのトレースと JS ヒープのスナップショット、その要約（要約は純粋な部分）
     - `downloads.ts`: `downloads` と `wait --download`

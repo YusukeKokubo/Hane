@@ -37,8 +37,21 @@ export interface TraceSummary {
   longTaskCount: number;
   scripts: [string, number][];
   fcp?: number;
-  lcp?: { time: number; size?: number };
+  lcp?: Lcp;
   cls?: number;
+  /** 描画を止めた通信（CSS や head の同期スクリプト）。FCP より前に終わったもの。時刻は読み込みの始まりから。 */
+  blocking?: { url: string; start: number; end: number }[];
+}
+
+export interface Lcp {
+  time: number;
+  size?: number;
+  /** 要素のタグと id・class（BUTTON id='go' class='big' など）。 */
+  node?: string;
+  /** 画像なら、その URL。 */
+  url?: string;
+  /** DevTools の LCP の内訳と同じ分け方（ms）。画像でなければ、読み込みの二つはない。 */
+  phases?: { ttfb: number; loadDelay?: number; loadTime?: number; renderDelay: number };
 }
 
 export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceSummary {
@@ -131,11 +144,49 @@ export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceS
     const fcp = events.find((e) => e.name === 'firstContentfulPaint' && after(e));
     if (fcp) summary.fcp = ms(fcp.ts - navigation.ts);
     const lcp = events.filter((e) => e.name === 'largestContentfulPaint::Candidate' && after(e)).at(-1);
-    if (lcp) summary.lcp = { time: ms(lcp.ts - navigation.ts), size: lcp.args?.data?.size };
+    if (lcp) summary.lcp = lcpOf(events, navigation, lcp, ms);
+    const end = fcp?.ts ?? Infinity;
+    const finished = new Map(events.filter((e) => e.name === 'ResourceFinish').map((e) => [e.args?.data?.requestId, e.ts]));
+    summary.blocking = events
+      .filter((e) => e.name === 'ResourceSendRequest' && e.ts >= navigation.ts && (!frame || e.args?.data?.frame === frame) && blockingKinds.has(e.args?.data?.renderBlocking))
+      .flatMap((e) => {
+        const done = finished.get(e.args.data.requestId);
+        return done !== undefined && done <= end ? [{ url: String(e.args.data.url), start: ms(e.ts - navigation.ts), end: ms(done - navigation.ts) }] : [];
+      })
+      .sort((a, b) => b.end - a.end);
     const shifts = events.filter((e) => e.name === 'LayoutShift' && e.ts >= navigation.ts && !e.args?.data?.had_recent_input && (pages.size === 0 || pages.has(e.pid)));
     summary.cls = Math.round(shifts.reduce((sum, e) => sum + (e.args?.data?.weighted_score_delta ?? e.args?.data?.score ?? 0), 0) * 1000) / 1000;
   }
   return summary;
+}
+
+const blockingKinds = new Set(['blocking', 'in_body_parser_blocking']);
+
+function lcpOf(events: TraceEvent[], navigation: TraceEvent, candidate: TraceEvent, ms: (us: number) => number): Lcp {
+  const data = candidate.args?.data ?? {};
+  const lcp: Lcp = { time: ms(candidate.ts - navigation.ts), size: data.size };
+  if (data.nodeName) lcp.node = data.nodeName;
+  const image = events.find((e) => e.name === 'LargestImagePaint::Candidate' && e.ts === candidate.ts && e.args?.data?.DOMNodeId === data.nodeId);
+  if (image?.args?.data?.imageUrl) lcp.url = image.args.data.imageUrl;
+  // 文書の応答の頭が届き始めた時刻。requestTime は秒で、ts と同じ時計。
+  const navigationId = navigation.args?.data?.navigationId;
+  const response = events.find((e) => e.name === 'ResourceReceiveResponse' && navigationId && e.args?.data?.requestId === navigationId);
+  const timing = response?.args?.data?.timing;
+  if (!timing) return lcp;
+  const ttfb = Math.max(0, timing.requestTime * 1_000_000 + (timing.receiveHeadersStart ?? timing.receiveHeadersEnd) * 1000 - navigation.ts);
+  const round = (n: number) => Math.round(n * 10) / 10;
+  // imageLoadStart・imageLoadEnd は読み込みの始まりからの ms。
+  if (data.type === 'image' && typeof data.imageLoadStart === 'number' && typeof data.imageLoadEnd === 'number') {
+    lcp.phases = {
+      ttfb: ms(ttfb),
+      loadDelay: round(Math.max(0, data.imageLoadStart - ttfb / 1000)),
+      loadTime: round(data.imageLoadEnd - data.imageLoadStart),
+      renderDelay: round(Math.max(0, lcp.time - data.imageLoadEnd)),
+    };
+  } else {
+    lcp.phases = { ttfb: ms(ttfb), renderDelay: round(Math.max(0, lcp.time - ttfb / 1000)) };
+  }
+  return lcp;
 }
 
 function scriptLabel(e: TraceEvent): string {
@@ -153,6 +204,21 @@ export function traceText(s: TraceSummary): string {
       s.cls !== undefined && `CLS ${s.cls}`,
     ].filter(Boolean);
     lines.push(`読み込み: ${parts.join('、')}（読み込みの始まりから）`);
+  }
+  if (s.lcp && (s.lcp.node || s.lcp.phases)) {
+    const what = [s.lcp.node, s.lcp.url && clipUrl(s.lcp.url)].filter(Boolean).join(' ');
+    const p = s.lcp.phases;
+    const phases = p && [
+      `最初の 1 バイトまで ${p.ttfb}ms`,
+      p.loadDelay !== undefined && `画像を読み始めるまで ${p.loadDelay}ms`,
+      p.loadTime !== undefined && `画像の読み込み ${p.loadTime}ms`,
+      `描画まで ${p.renderDelay}ms`,
+    ].filter(Boolean).join('、');
+    lines.push(`LCP の要素: ${what || '（不明）'}${phases ? `\n  内訳: ${phases}` : ''}`);
+  }
+  if (s.blocking && s.blocking.length > 0) {
+    lines.push(`FCP より前に描画を止めた通信: ${s.blocking.length} 個（遅く終わった順。読み込みの始まりからの時刻）`);
+    for (const b of s.blocking.slice(0, 8)) lines.push(`  ${b.start}〜${b.end}ms  ${clipUrl(b.url)}`);
   }
   const total = s.busy.reduce((sum, [, v]) => sum + v, 0);
   lines.push(`ページのメインスレッドが働いた時間: ${Math.round(total * 10) / 10}ms（その他は、タスクの枠や IPC の受け取りなど種類に分けていないもの）`);

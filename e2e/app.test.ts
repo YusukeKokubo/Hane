@@ -417,9 +417,15 @@ test('通信を差し替え・止め、記録を HAR で書き出し、cookie �
   assert.match(hane('storage', 'local', 'clear'), /1 個消した/);
 });
 
-test('User-Agent、動きを減らす設定、位置、足す頭を真似て、元に戻せる', () => {
+test('User-Agent、動きを減らす設定、位置、足す頭、タイムゾーン、言語を真似て、元に戻せる', () => {
   hane('permission', site, 'geolocation', 'allow');
-  hane('emulate', '--ua', 'HaneTest/1', '--reduced-motion', '--geo', '35.0,137.1', '--headers', '{"x-hane":"1"}');
+  const zone = 'return [Intl.DateTimeFormat().resolvedOptions().timeZone, navigator.language]';
+  const [timezone, language] = evaluate(zone) as string[];
+  hane('emulate', '--ua', 'HaneTest/1', '--reduced-motion', '--geo', '35.0,137.1', '--headers', '{"x-hane":"1"}', '--timezone', 'America/New_York', '--locale', 'fr-FR');
+  assert.deepEqual(evaluate(zone), ['America/New_York', 'fr-FR']);
+  // 真似ている最中に別の値へ替えられる。
+  hane('emulate', '--timezone', 'Europe/London');
+  assert.equal((evaluate(zone) as string[])[0], 'Europe/London');
   const read = `return (async () => [
     navigator.userAgent,
     matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -430,7 +436,20 @@ test('User-Agent、動きを減らす設定、位置、足す頭を真似て、�
   hane('emulate', '--reset');
   const [ua, reduced, , header] = evaluate(read) as unknown[];
   assert.deepEqual([ua === 'HaneTest/1', reduced, header], [false, false, null]);
+  assert.deepEqual(evaluate(zone), [timezone, language]);
   hane('permission', site, 'geolocation', 'forget');
+});
+
+test('ページのスクリプトより先に走る JS を登録し、外せる', () => {
+  hane('open', `${site}/smoke.html`);
+  assert.match(fails('init-script', 'syntax error('), /JavaScript を読めない/);
+  assert.match(hane('init-script', 'window.__early = document.body === null; Date.now = () => 0'), /^1\. window\.__early/m);
+  hane('reload');
+  // 本文が読まれる前に走っている。
+  assert.deepEqual(evaluate('return [window.__early, Date.now()]'), [true, 0]);
+  assert.match(hane('init-script', '--clear'), /1 個外した/);
+  hane('reload');
+  assert.equal(evaluate('return window.__early ?? null'), null);
 });
 
 test('読み直しながらパフォーマンスを記録して要約し、JS ヒープを書き出せる', () => {
@@ -438,6 +457,7 @@ test('読み直しながらパフォーマンスを記録して要約し、JS �
   const file = path.join(dataDir(instance), 'e2e-trace.json');
   const trace = hane('trace', '--reload', '--save', file);
   assert.match(trace, /読み込み: FCP \d/);
+  assert.match(trace, /LCP の要素: BUTTON id='go'[^\n]*\n  内訳: 最初の 1 バイトまで [\d.]+ms、描画まで [\d.]+ms/);
   assert.match(trace, /50ms を超えるタスク: [1-9]/);
   assert.match(trace, /devtools\.html/);
   assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents.length > 100);

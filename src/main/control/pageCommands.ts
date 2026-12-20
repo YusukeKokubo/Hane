@@ -24,6 +24,7 @@ import { startedDownloads, waitDownload } from './downloads.ts';
 import { idleQuiet, watchNetwork, type NetworkWatch } from './idle.ts';
 import { issuesText, readIssues } from './issues.ts';
 import { compareText, withLabels } from './shots.ts';
+import { addInitScript, clearInitScripts, initScriptsText } from './initScripts.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -33,7 +34,7 @@ export interface PageCommandContext {
 
 const pageNames = new Set([
   'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
-  'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage',
+  'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage', 'init-script',
 ]);
 /** ページに通信を起こしうる操作。 */
 const actionNames = new Set(['click', 'choose', 'drag', 'fill', 'press', 'type', 'upload']);
@@ -182,6 +183,15 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
       });
       return `${surface.line()}\n${routesText(page.webContents)}\n（決まりはタブを閉じるか unroute まで続き、読み直しても効く）`;
     }
+    case 'init-script': {
+      if (options.clear) {
+        const removed = await clearInitScripts(page.webContents);
+        return `${surface.line()}\n${removed} 個外した（今の文書で走った分は残る。reload で消える）`;
+      }
+      if (args.length > 0) await addInitScript(page.webContents, args.join(' '));
+      const note = args.length > 0 ? '\n（次の読み込みから効く。今のページに効かせるなら reload。タブを閉じるか init-script --clear まで続く）' : '';
+      return `${surface.line()}\n${initScriptsText(page.webContents)}${note}`;
+    }
     case 'unroute': {
       const removed = await removeRoutes(page.webContents, args[0]);
       if (args[0] !== undefined && removed === 0) throw new ControlError(`${args[0]} の決まりはない。\n${routesText(page.webContents)}`);
@@ -199,7 +209,7 @@ async function popupExecute(name: string, args: string[], options: PageOptions):
     const names = popups.map((p) => p.name).join('、');
     throw new ControlError(`${options.tab} の小窓はない（閉じられた）。${names ? `今ある小窓: ${names}` : '今は小窓がない'}`);
   }
-  if (['logs', 'requests', 'response', 'emulate', 'dialog', 'trace', 'heap', 'route', 'unroute'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
+  if (['logs', 'requests', 'response', 'emulate', 'dialog', 'trace', 'heap', 'route', 'unroute', 'init-script'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
   const wc = popup.window.webContents;
   const surface: Surface = {
     wc,
