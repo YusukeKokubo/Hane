@@ -23,7 +23,6 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
     const w = front();
     if (w) action(w);
   };
-  // 選んでいるタブのページで行う。まっさらなタブや眠っているタブでは何もしない。
   const onPage = (action: (w: HaneWindow, wc: WebContents) => unknown) =>
     on((w) => {
       const wc = w.selectedPage()?.webContents;

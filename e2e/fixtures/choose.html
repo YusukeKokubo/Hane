@@ -5,7 +5,6 @@
 <button id="type" role="combobox" aria-expanded="false" aria-controls="list" aria-label="種類">A</button>
 <p id="out"></p>
 <script>
-  // 開くたびに項目を作り直し、番号が振り直される一覧（よくある作りの真似）。
   const button = document.getElementById('type');
   button.addEventListener('click', () => {
     const list = document.createElement('ul');

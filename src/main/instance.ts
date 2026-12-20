@@ -6,7 +6,6 @@ import { dataDir, instanceName, socketPath } from '../shared/paths.ts';
 export const instance = instanceName();
 export const instanceDir = dataDir(instance);
 export const controlSocket = socketPath(instance);
-/** 窓を見せずに動かす（hanectl で裏で確かめるため）。普段使いの実体では効かない。reveal で途中から見せられる。 */
 export let headless = instance !== 'default' && process.env.HANE_HEADLESS === '1';
 
 /** 眠らせるまでの時間を縮める（通し確認で、待たずに確かめるため）。普段使いの実体では効かない。 */
@@ -28,10 +27,6 @@ export function present(window: BaseWindow): void {
   window.showInactive();
 }
 
-/**
- * 見せずに動かしていた窓を、起こし直さずに見せる。ログインのように人が手で触る場面で、開いたページを失わずに渡すため。
- * これより後は普段の実体と同じく、権限やダイアログを持ち主に聞く。
- */
 export function reveal(): boolean {
   if (!headless) return false;
   headless = false;

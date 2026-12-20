@@ -59,3 +59,17 @@ test('本文でないもの、見えないもの、中身のないリンクを�
 test('ページで走らせる式は、関数の中身を含んだ文法として正しい JS になる', () => {
   assert.doesNotThrow(() => new Function(`return ${readPageScript}`));
 });
+
+test('markdownOf は関数の外の名前を使わない（文字列から作り直しても同じ結果になる）', () => {
+  const rebuilt = new Function(`return (${markdownOf})`)() as typeof markdownOf;
+  const hiddenOne = h('p', '隠れた');
+  const root = h('main',
+    h('h1', '題'), h('nav', 'メニュー'), hiddenOne,
+    h('p', 'これは ', h('strong', '太字'), ' と ', h('a', { href: '/next' }, '次'), h('img', { src: 'a.png', alt: '図' })),
+    h('ul', h('li', 'りんご', h('ol', h('li', '赤')))),
+    h('pre', 'a\n  b\n'),
+    h('table', h('tr', h('th', '名')), h('tr', h('td', 'a|b'))),
+    h('blockquote', h('p', '引用')));
+  const options = { base: 'https://e.com/', hidden: (n: MdNode) => n === hiddenOne };
+  assert.equal(rebuilt(root, options), markdownOf(root, options));
+});

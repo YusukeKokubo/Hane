@@ -81,7 +81,6 @@ function saveProfileList(): void {
   );
 }
 
-/** ページのセッションへ、権限の答え方・広告ブロック・キー操作・払って戻る・ダウンロード・Amazon の価格グラフを当てる。ページを読ませる前に呼ぶ。 */
 function prepareSession(profile: Profile): void {
   profile.permissions.attach(profile.session);
   enableAdBlock(profile.session);

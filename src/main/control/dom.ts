@@ -69,7 +69,6 @@ async function currentEntry(cdp: Cdp): Promise<number> {
   return history.entries[history.currentIndex]?.id ?? -1;
 }
 
-/** 絞らずに取った直前の snapshot の行（snapshot --diff で突き合わせる）。 */
 const linesOf = new WeakMap<WebContents, { lines: string[]; entry: number }>();
 
 export async function takeSnapshot(cdp: Cdp, limit: number, filter?: SnapshotFilter): Promise<SnapshotResult> {
@@ -80,7 +79,6 @@ export async function takeSnapshot(cdp: Cdp, limit: number, filter?: SnapshotFil
   return result;
 }
 
-/** 前に絞らずに取った snapshot の行と、それが今と同じページのものか。 */
 export async function previousLines(cdp: Cdp): Promise<{ lines: string[]; samePage: boolean } | undefined> {
   const taken = linesOf.get(cdp.wc);
   if (!taken) return undefined;

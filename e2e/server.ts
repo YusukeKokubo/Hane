@@ -18,7 +18,6 @@ function serve(request: http.IncomingMessage, response: http.ServerResponse): vo
     return;
   }
   if (pathname === '/headers') {
-    // 届いた頭をそのまま返す（emulate --headers の確かめ）。
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify(request.headers));
     return;

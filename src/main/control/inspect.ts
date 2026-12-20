@@ -1,18 +1,14 @@
-// inspect: 番号の要素の中身（タグと属性、箱、状態、計算後のスタイル、outerHTML）と、当たっている CSS のルールを読む。
-// eval で毎回 JS を書かずに済ませるため。ルールは CSS ドメインで引くので、どのファイルの何行目かまで出る。
 import { ControlError } from './args.ts';
 import type { Cdp } from './cdp.ts';
 import { callOn, chainOffset, hitAt, resolve, type Handle } from './dom.ts';
 import type { Ref } from './snapshot.ts';
 import * as scripts from './scripts.ts';
 
-/** --style を省いたときに出す、見た目と押せるかに効くもの。 */
 const defaultStyles = [
   'display', 'visibility', 'opacity', 'position', 'z-index', 'pointer-events', 'overflow', 'cursor',
   'color', 'background-color', 'font-size', 'font-weight', 'font-family', 'width', 'height', 'margin', 'padding',
 ];
 
-/** ページの中で要素を読む。this は要素。 */
 const read = String.raw`function (names, htmlLimit) {
   const el = this;
   const style = getComputedStyle(el);
@@ -54,7 +50,6 @@ interface Read {
 
 export interface InspectOptions {
   css: boolean;
-  /** 出す計算後のスタイルの名前。['all'] なら全部。 */
   styles?: string[];
   htmlLimit: number;
 }
@@ -74,7 +69,6 @@ export async function inspect(cdp: Cdp, ref: Ref, number: number, options: Inspe
   return lines.join('\n');
 }
 
-/** 箱の位置（ページの左上から、CSS の画素）、表示範囲に入っているか、真ん中を押すと何が受けるか。 */
 async function stateText(cdp: Cdp, element: Handle, ref: Ref, info: Read): Promise<string> {
   const parts: string[] = [];
   let box: { x: number; y: number; width: number; height: number } | undefined;
@@ -92,7 +86,6 @@ async function stateText(cdp: Cdp, element: Handle, ref: Ref, info: Read): Promi
     const inside = box.x + box.width > 0 && box.y + box.height > 0 && box.x < view.clientWidth && box.y < view.clientHeight;
     parts.push(inside ? '表示範囲の中' : `表示範囲（${view.clientWidth}x${view.clientHeight}）の外`);
     if (inside && box.width > 0 && box.height > 0 && ref.chain.length === 0) {
-      // 真ん中で事象を受けるのが自分（か中の要素）でなければ、覆われている。
       const hit = await hitAt(cdp, element.session, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
       if (hit && !(await callOn(cdp, element, scripts.contains, [hit]).catch(() => false))) parts.push(`覆われている（真ん中は ${await callOn(cdp, hit, scripts.describe)} が受ける）`);
     }
@@ -118,7 +111,6 @@ interface CssRule {
   rule: { selectorList: { text: string }; origin: string; styleSheetId?: string; style: { cssProperties: CssProperty[]; range?: { startLine: number } } };
 }
 
-/** 当たっているルールを、勝つほう（後ろ）から並べる。ブラウザの既定のルールは数だけ出す。 */
 async function matchedRules(cdp: Cdp, session: string, backendNodeId: number): Promise<string[]> {
   const sheets = new Map<string, { url: string; startLine: number }>();
   const off = cdp.on('CSS.styleSheetAdded', ({ header }, from) => {

@@ -1,5 +1,3 @@
-// trace と heap: パフォーマンスのトレースと、JS ヒープのスナップショットを取る。
-// どちらも頼まれた間だけ CDP を付け、書き出したファイルは DevTools の Performance・Memory でそのまま開ける。
 import type { WebContents } from 'electron';
 import fs from 'node:fs';
 import { ControlError } from './args.ts';
@@ -8,7 +6,6 @@ import { heapText, summarizeHeap, summarizeTrace, traceText, type TraceEvent } f
 
 const holder = 'trace';
 
-// DevTools の Performance の記録とほぼ同じ。画面の絵（screenshot）は大きいので入れない。
 const categories = [
   '-*', 'devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame',
   'toplevel', 'blink.console', 'blink.user_timing', 'latencyInfo', 'loading', 'v8.execute', 'v8',
@@ -41,7 +38,6 @@ export async function startTrace(wc: WebContents): Promise<void> {
   tracings.set(wc, { cdp, events, off, started: Date.now() });
 }
 
-/** 止めて、要約を返す。file を指せば、DevTools で開ける形で書き出す。 */
 export async function stopTrace(wc: WebContents, file: string | undefined): Promise<string> {
   const tracing = tracings.get(wc);
   if (!tracing) throw new ControlError('記録していない。trace start か trace --reload で始めること。');
@@ -69,14 +65,12 @@ export async function stopTrace(wc: WebContents, file: string | undefined): Prom
   return lines.join('\n');
 }
 
-/** ページと、その iframe を描くプロセス。トレースにはほかのタブや窓まわりの画面のプロセスも入るので、これで絞る。 */
 function pagePids(wc: WebContents): Set<number> {
   const pids = new Set<number>([wc.getOSProcessId()]);
   for (const frame of wc.mainFrame.framesInSubtree) if (frame.osProcessId) pids.add(frame.osProcessId);
   return pids;
 }
 
-/** 主フレームのプロセスの JS ヒープを書き出し、要約を返す。大きすぎるものは要約を省く（本体のメモリを食うので）。 */
 export async function heapSnapshot(wc: WebContents, file: string): Promise<string> {
   const cdp = await Cdp.open(wc, 'heap');
   const fd = fs.openSync(file, 'w');

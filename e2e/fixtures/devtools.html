@@ -9,7 +9,6 @@
 <button id="add">足す</button>
 <p id="out"></p>
 <script>
-  // 読み込みで 80ms 塞ぐ（trace の長いタスクに出る）。
   const until = performance.now() + 80;
   while (performance.now() < until) {}
   document.getElementById('go').onclick = async () => {

@@ -1,7 +1,3 @@
-// ページの本文を Markdown にする。本体からページの中へ関数の文字列として送って走らせるので、
-// markdownOf は外の名前を一つも使わない（toString した中身だけで動く）。テストは DOM の代わりの小さな木で回す。
-
-/** markdownOf が読む DOM の部分。ページでは本物の Node が入る。 */
 export interface MdNode {
   nodeType: number;
   nodeName: string;
@@ -11,17 +7,13 @@ export interface MdNode {
 }
 
 export interface MdOptions {
-  /** 相対のリンクと画像を解く基準のアドレス。 */
   base?: string;
-  /** 見えていない要素（display: none など）。ページの中でだけ渡す。 */
   hidden?(node: MdNode): boolean;
 }
 
 export function markdownOf(root: MdNode, options: MdOptions = {}): string {
-  // 本文でないもの。header は記事の題名を持つことが多いので残す。
   const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'IFRAME', 'NAV', 'FOOTER', 'ASIDE', 'FORM', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'DIALOG', 'CANVAS', 'VIDEO', 'AUDIO', 'OBJECT', 'EMBED']);
   const blocks = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FIGURE', 'FIGCAPTION', 'DL', 'DT', 'DD', 'ADDRESS', 'DETAILS', 'SUMMARY', 'LI', 'CENTER', 'HGROUP']);
-  // 字下げの空白は最後に行の頭を詰めるときに消えないよう、別の字で持っておく。
   const indent = '\u0001';
   const attr = (node: MdNode, name: string) => (node.getAttribute ? node.getAttribute(name) : null) ?? '';
   const absolute = (url: string) => {
@@ -114,10 +106,6 @@ export function markdownOf(root: MdNode, options: MdOptions = {}): string {
   return tidy(walk(root)).replace(new RegExp(indent, 'g'), ' ').trim();
 }
 
-/**
- * ページの中で走らせて、題名とアドレスを頭に付けた本文の Markdown を返す式。
- * いちばん長い article が本文の三割を超えればそれを、なければ main、それもなければ body を読む。
- */
 export const readPageScript = `(() => {
   const markdownOf = ${markdownOf.toString()};
   const hidden = (el) => {

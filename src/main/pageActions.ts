@@ -1,4 +1,3 @@
-// 今のページを印刷・保存・コピーする、サイトのデータを消す。メニューからは保存先や確認を聞き、hanectl からは聞かずに行う。
 import { app, clipboard, dialog, type BaseWindow, type WebContents } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +5,6 @@ import { readPageScript } from '../shared/markdown.ts';
 import { withCdp } from './control/cdp.ts';
 import { capture } from './control/pageCommands.ts';
 
-// 本文を読む world。ページが Array や getComputedStyle を書き換えていても影響を受けない。
 const readWorldId = 1003;
 
 export function printPage(wc: WebContents): void {
@@ -17,15 +15,10 @@ export async function writePDF(wc: WebContents, file: string): Promise<void> {
   fs.writeFileSync(file, await wc.printToPDF({ printBackground: true, pageSize: 'A4' }));
 }
 
-/** 本文を Markdown で返す。頭に題名とアドレスが付く。 */
 export async function readMarkdown(wc: WebContents): Promise<string> {
   return String((await wc.executeJavaScriptInIsolatedWorld(readWorldId, [{ code: readPageScript }])) ?? '');
 }
 
-/**
- * このページに送られる cookie（親のドメインの分も）と、この origin の保存データを消して読み直す。
- * 同じサイトのほかのサブドメインだけの cookie は残る。
- */
 export async function clearSiteData(wc: WebContents): Promise<{ origin: string; cookies: number }> {
   const url = wc.getURL();
   const { origin, protocol } = new URL(url);
@@ -40,7 +33,6 @@ export async function clearSiteData(wc: WebContents): Promise<{ origin: string; 
   return { origin, cookies: cookies.length };
 }
 
-/** ファイル名に使えない字を除いた題名。空なら host。 */
 function fileTitle(wc: WebContents): string {
   const title = wc.getTitle().replace(/[/\\:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
   if (title) return title;
@@ -72,7 +64,6 @@ export async function saveFullImageAs(parent: BaseWindow, wc: WebContents): Prom
   const file = await askSavePath(parent, wc, 'png', 'PNG 画像');
   if (!file) return;
   try {
-    // hanectl の screenshot --full --hidpi と同じ撮り方。
     fs.writeFileSync(file, (await withCdp(wc, (cdp) => capture(cdp, { full: true, hidpi: true }))).png);
   } catch (e) {
     await report(parent, 'ページを画像にできませんでした', e);

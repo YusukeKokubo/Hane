@@ -1,5 +1,3 @@
-// cookies と storage: 選んでいるページの cookie と、localStorage・sessionStorage を読み書きする。
-// cookie は Electron のセッションの口で扱う（HttpOnly のものも読めて、CDP を付けずに済む）。
 import type { WebContents } from 'electron';
 import { ControlError, takeFlag, takeOption } from './args.ts';
 
@@ -70,7 +68,6 @@ export async function cookiesCommand(wc: WebContents, args: string[]): Promise<s
   throw new ControlError('cookies は list、set、delete、clear のどれか。何も指さなければ一覧');
 }
 
-/** ページの中で走らせる。kind は local か session。 */
 export const storageScript = String.raw`return (() => {
   const store = kind === 'local' ? localStorage : sessionStorage;
   if (op === 'get') return store.getItem(key);

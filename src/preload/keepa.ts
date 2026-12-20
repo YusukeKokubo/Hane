@@ -1,4 +1,3 @@
-// Amazon の商品ページに、Keepa の価格の推移グラフを差し込む。
 // Keepa の拡張機能は Electron に無い API（alarms・offscreen など）を使うので読み込まず、公開のグラフ画像だけを使う。
 import { amazonTld, keepaGraphUrl, keepaPageUrl, keepaProduct } from '../shared/keepa.ts';
 
@@ -7,7 +6,6 @@ const ID = 'hane-keepa';
 function insert(): void {
   const product = keepaProduct(location.href);
   if (!product || document.getElementById(ID)) return;
-  // 商品の説明の塊（画像・題名・値段）のすぐ下に、窓の幅いっぱいで置く。
   // 2026-12 の作りでは #dp-container の中の #bottomRow がその下の塊で、古い作りでは #ppd がその塊。
   const below = document.querySelector('#dp-container > #bottomRow');
   const above = below ? undefined : document.getElementById('ppd');

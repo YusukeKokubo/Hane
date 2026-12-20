@@ -234,7 +234,6 @@ test('snapshot --diff: 番号がずれても、足された行と消えた行だ
   const after = ['# 見出し', '[1] button "閉じる"', '[2] dialog "設定"', '[3] link "次へ" -> /next', '[4-7] gridcell ""（名前なしが 4 個）'];
   assert.deepEqual(diffLines(before, after), ['+ [1] button "閉じる"', '+ [2] dialog "設定"', '- button "開く"']);
   assert.deepEqual(diffLines(before, before), []);
-  // iframe の中の行は字下げを外して出す。
   assert.deepEqual(diffLines(['frame 1', '  [1] button "a"'], ['frame 1', '  [1] button "b"']), ['+ [1] button "b"', '- button "a"']);
 });
 

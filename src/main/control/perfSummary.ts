@@ -1,6 +1,3 @@
-// trace と heap の要約。Electron に依らない純粋な部分。
-// 書き出したファイルは DevTools でそのまま開けるので、ここでは読み手（LLM）が次の手を決めるのに要るものだけを数える。
-
 export interface TraceEvent {
   name: string;
   ph: string;
@@ -12,13 +9,11 @@ export interface TraceEvent {
   args?: any;
 }
 
-/** 自分の時間（中で呼んだものを除いた時間）を、この種類に分けて足す。名前に無いものは「その他」。 */
 const kinds: Record<string, string> = {
   FunctionCall: 'スクリプト', EvaluateScript: 'スクリプト', 'v8.compile': 'スクリプト', 'v8.compileModule': 'スクリプト',
   'v8.evaluateModule': 'スクリプト', 'v8.run': 'スクリプト', TimerFire: 'スクリプト', FireAnimationFrame: 'スクリプト',
   EventDispatch: 'スクリプト', RunMicrotasks: 'スクリプト', FireIdleCallback: 'スクリプト', 'V8.Execute': 'スクリプト',
   BlinkScheduler_PerformMicrotaskCheckpoint: 'スクリプト', 'V8.HandleInterrupts': 'スクリプト',
-  // 記録のために CPU プロファイラを立ち上げる時間。ページの重さではない。
   'CpuProfiler::StartProfiling': '記録そのもの',
   MinorGC: 'GC', MajorGC: 'GC', 'V8.GC_SCAVENGER': 'GC', 'V8.GC_MARK_COMPACTOR': 'GC', BlinkGC: 'GC', 'BlinkGC.AtomicPhase': 'GC',
   UpdateLayoutTree: 'スタイル', RecalculateStyles: 'スタイル', ParseAuthorStyleSheet: 'スタイル',
@@ -36,24 +31,16 @@ const taskNames = new Set(['RunTask', 'ThreadControllerImpl::RunTask']);
 const longTask = 50_000;
 
 export interface TraceSummary {
-  /** 記録した長さ（ms）。 */
   duration: number;
-  /** ページの描画プロセスのメインスレッドの、種類ごとの自分の時間（ms。多い順）。 */
   busy: [string, number][];
-  /** 50ms を超えたタスク（長い順に最大 10 個）。 */
   longTasks: { start: number; duration: number; top: string }[];
   longTaskCount: number;
-  /** スクリプトの URL ごとの時間（外側の呼び出しだけを足す。ms。多い順）。 */
   scripts: [string, number][];
   fcp?: number;
   lcp?: { time: number; size?: number };
   cls?: number;
 }
 
-/**
- * 要約を組む。pids はページ（と iframe）を描くプロセス。省くと TracingStartedInBrowser に出るフレームのプロセスを使う。
- * トレースはブラウザ全体のものなので、ほかのタブや窓まわりの画面のプロセスを数えないよう絞る。
- */
 export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceSummary {
   const started = events.find((e) => e.name === 'TracingStartedInBrowser');
   const pages = pids ?? new Set<number>((started?.args?.data?.frames ?? []).map((f: any) => f.processId).filter((p: unknown) => typeof p === 'number'));
@@ -67,7 +54,6 @@ export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceS
 
   const busy = new Map<string, number>();
   const scripts = new Map<string, number>();
-  // 長いタスクの中身は、スクリプトがあればいちばん長いスクリプトを、なければいちばん長い出来事を見せる。
   interface Task {
     start: number;
     duration: number;
@@ -138,7 +124,6 @@ export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceS
     scripts: [...scripts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => [k, ms(v)]),
   };
 
-  // 読み込みの指標は、記録の中で主フレームが移ったとき（--reload）だけ数える。
   const navigation = events.filter((e) => e.name === 'navigationStart' && e.args?.data?.isLoadingMainFrame && e.args?.data?.documentLoaderURL).at(-1);
   if (navigation) {
     const frame = navigation.args.frame;
@@ -184,11 +169,9 @@ export function traceText(s: TraceSummary): string {
   return lines.join('\n');
 }
 
-/** heap snapshot（.heapsnapshot の JSON）を、型ごとの自分の大きさで数える。保持する大きさ（retained）は数えない。 */
 export interface HeapSummary {
   nodes: number;
   total: number;
-  /** [名前, 個数, 自分の大きさの合計]。大きい順。 */
   top: [string, number, number][];
   detached: number;
 }
@@ -212,7 +195,6 @@ export function summarizeHeap(snapshot: any, limit = 15): HeapSummary {
     const size = nodes[i + sizeAt]!;
     total += size;
     if (name.startsWith('Detached ')) detached++;
-    // DevTools の「Summary」と同じく、オブジェクトは作った関数の名前で、それ以外は型でまとめる。
     const key = type === 'object' || type === 'native' ? (name.startsWith('Detached ') ? 'Detached' : name.slice(0, 80)) || `(${type})` : `(${type})`;
     const group = groups.get(key) ?? [0, 0];
     group[0]++;
@@ -235,7 +217,6 @@ export function heapText(s: HeapSummary): string {
   return lines.join('\n');
 }
 
-/** 読み込みをまとめる URL は数千字になるので、頭と終わり（行番号）を残して縮める。 */
 function clipUrl(text: string): string {
   return text.length > 160 ? `${text.slice(0, 120)}…${text.slice(-30)}` : text;
 }

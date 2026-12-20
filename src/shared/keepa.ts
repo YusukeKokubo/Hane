@@ -1,4 +1,3 @@
-// Amazon の商品ページから、Keepa の価格の推移グラフのアドレスを組む。
 // 番号は Keepa の拡張機能（5.80 の content.js）が使う対応表と同じ。keepa.com の商品ページのアドレスに要る。
 const DOMAINS: Record<string, number> = {
   com: 1,
@@ -17,22 +16,18 @@ const DOMAINS: Record<string, number> = {
 };
 
 export interface KeepaProduct {
-  /** amazon. の後ろ（co.jp など） */
   tld: string;
   asin: string;
 }
 
 const HOST = /^(?:[a-z0-9-]+\.)*amazon\.([a-z.]+)$/;
-// 商品ページの道筋。/dp/ と /gp/product/ のほか、携帯向けの /gp/aw/d/ と古い /exec/obidos/ASIN/ がある。
 const PATH = /\/(?:dp|gp\/product|gp\/aw\/d|exec\/obidos\/ASIN)\/([A-Z0-9]{10})(?:[/?#]|$)/i;
 
-/** Amazon のアドレスなら、その tld を返す。Keepa が扱わない国のものは undefined。 */
 export function amazonTld(hostname: string): string | undefined {
   const tld = HOST.exec(hostname.toLowerCase())?.[1];
   return tld && tld in DOMAINS ? tld : undefined;
 }
 
-/** 商品ページのアドレスから tld と ASIN を取る。商品ページでなければ undefined。 */
 export function keepaProduct(url: string): KeepaProduct | undefined {
   let u: URL;
   try {
@@ -64,7 +59,6 @@ export function keepaGraphUrl(p: KeepaProduct, width: number, height: number): s
   return `https://graph.keepa.com/pricehistory.png?${q}`;
 }
 
-/** keepa.com のその商品のページ。 */
 export function keepaPageUrl(p: KeepaProduct): string {
   return `https://keepa.com/#!product/${DOMAINS[p.tld]}-${p.asin}`;
 }

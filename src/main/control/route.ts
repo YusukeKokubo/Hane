@@ -1,5 +1,3 @@
-// route: ページの通信を止める・決めた中身で答える。CDP の Fetch で頼みを途中で止めて決める。
-// 決まりがある間だけ CDP を付け、すべての通信を本体へ回すので、unroute で外せば元の速さに戻る。
 import type { WebContents } from 'electron';
 import { ControlError } from './args.ts';
 import { Cdp } from './cdp.ts';
@@ -8,12 +6,10 @@ const holder = 'route';
 
 export interface Route {
   pattern: string;
-  /** undefined なら止める。 */
   reply?: { status: number; body: string; contentType: string };
   hits: number;
 }
 
-/** * を含めば glob（* は何でも）、含まなければ部分一致。大文字と小文字は区別しない。 */
 export function matchesPattern(pattern: string, url: string): boolean {
   const p = pattern.toLowerCase();
   const u = url.toLowerCase();
@@ -37,7 +33,6 @@ interface Routing {
 
 const routings = new WeakMap<WebContents, Routing>();
 
-/** DevTools を開いたときなどに外から外されていたら、決まりも消えている。 */
 function live(wc: WebContents): Routing | undefined {
   const routing = routings.get(wc);
   if (routing && !routing.cdp.isHeld(holder)) {
@@ -65,11 +60,9 @@ export async function addRoute(wc: WebContents, route: Route): Promise<void> {
     routings.set(wc, routing);
     await Promise.all(cdp.sessions().map((s) => enable(cdp, s)));
   }
-  // 同じパターンは置き換える。後から足したものが先に当たる。
   routing.routes.splice(0, routing.routes.length, route, ...routing.routes.filter((r) => r.pattern !== route.pattern));
 }
 
-/** 頼みを止めて決める。決まりに当たらなければ、そのまま通す。 */
 async function answer(cdp: Cdp, routes: Route[], params: any, session: string): Promise<void> {
   const route = routes.find((r) => matchesPattern(r.pattern, params.request.url));
   const requestId = params.requestId;
@@ -84,7 +77,6 @@ async function answer(cdp: Cdp, routes: Route[], params: any, session: string): 
         responseCode: route.reply.status,
         responseHeaders: [
           { name: 'content-type', value: route.reply.contentType },
-          // 差し替えた中身をほかのオリジンの fetch からも読めるように。
           { name: 'access-control-allow-origin', value: '*' },
         ],
         body: Buffer.from(route.reply.body).toString('base64'),
@@ -92,11 +84,9 @@ async function answer(cdp: Cdp, routes: Route[], params: any, session: string): 
       session,
     );
   } catch {
-    // ページが移って頼みが消えたときなど。
   }
 }
 
-/** pattern を省くとすべて外す。外した数を返す。 */
 export async function removeRoutes(wc: WebContents, pattern?: string): Promise<number> {
   const routing = live(wc);
   if (!routing) return 0;

@@ -196,7 +196,6 @@ test('開くと番号が振り直される一覧でも、名前で項目を選�
   const type = numberOf(hane('snapshot'), '種類');
   assert.match(hane('choose', type, 'CNAME'), /clicked li "CNAME"/);
   assert.equal(evaluate('document.getElementById("out").textContent'), 'chose:CNAME');
-  // 当たらなければ、押さずに項目を新しい番号で並べる。
   assert.match(fails('choose', numberOf(hane('snapshot'), '種類'), 'ax'), /"ax" という項目はない。番号を振り直したので[^]*option "HTTPS"/);
 });
 
@@ -212,7 +211,6 @@ test('画面は CSS の画素で撮り、--hidpi で端末の画素で撮る', (
   const [width, height, ratio] = evaluate('[innerWidth, innerHeight, devicePixelRatio]') as number[];
   assert.match(hane('screenshot', file), new RegExp(`（${width}x${height}、CSS の画素`));
   assert.match(hane('screenshot', '--hidpi', file), new RegExp(`（${width! * ratio!}x${height! * ratio!}、`));
-  // メニューの「ページ全体を画像で保存」もこの撮り方。ページの下まで、端末の画素で撮る。
   const [fullWidth, fullHeight] = evaluate('[document.documentElement.scrollWidth, document.documentElement.scrollHeight]') as number[];
   assert.match(hane('screenshot', '--full', '--hidpi', file), new RegExp(`（${fullWidth! * ratio!}x${fullHeight! * ratio!}、`));
 });
@@ -385,7 +383,6 @@ test('押した後の変化を snapshot --diff で読み、要素の中身と当
 test('通信を差し替え・止め、記録を HAR で書き出し、cookie と storage を読み書きできる', () => {
   hane('open', `${site}/devtools.html`);
   hane('route', '/data.json', '--body', '{"v":1}');
-  // 別のサイトの iframe（別のプロセス）の通信にも効く。
   hane('open', `${site}/cross.html`);
   hane('wait', '--js', 'true', '--frame', '1');
   assert.equal(evaluate('return (async () => (await fetch("/data.json")).status + ":" + await (await fetch("/data.json")).text())()', '--frame', '1'), '200:{"v":1}');
@@ -441,7 +438,6 @@ test('読み直しながらパフォーマンスを記録して要約し、JS �
   assert.match(trace, /50ms を超えるタスク: [1-9]/);
   assert.match(trace, /devtools\.html/);
   assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents.length > 100);
-  // 読み直さずに、始めてから止めるまでの間を測る。
   hane('trace', 'start');
   evaluate('(() => { const until = performance.now() + 80; while (performance.now() < until) {} return 1; })()');
   assert.match(hane('trace', 'stop'), /50ms を超えるタスク: [1-9]/);

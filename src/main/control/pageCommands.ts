@@ -250,7 +250,6 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       const grep = takeOption(args, '--grep');
       const frame = await frameByLabel(cdp, label);
       const limit = options.limit ?? 50_000;
-      // 絞るときは、後ろのほうの行も探せるよう、ページの中では切らずに持ってくる。
       let body = String(await runIn(cdp, frame, scripts.text, { limit: grep === undefined ? limit : Number.MAX_SAFE_INTEGER }));
       if (grep !== undefined) {
         const word = grep.toLowerCase();
@@ -477,10 +476,7 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
 
 const choiceRoles = new Set(['option', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'treeitem']);
 
-/**
- * 一覧を開いて、名前で項目を選ぶ。開くと番号が振り直されるので、前の snapshot の番号で選ぶと別の項目を押してしまう。
- * select 要素は開かずに fill と同じく値を入れる（開くと OS の一覧が出て触れなくなる）。
- */
+// select 要素を開くと OS の一覧が出て、CDP の入力が届かなくなる。
 async function choose(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
   if (args.length < 2) throw new ControlError('一覧の番号と、選ぶ項目の名前を並べること。例: choose 3 "CNAME"');
   const number = integer(args[0], '要素の番号');
@@ -559,7 +555,6 @@ async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<s
   return `${file}（${size}、${unit}）`;
 }
 
-/** 見えている所（full でページ全体、on でその番号の要素）を PNG で撮る。メニューの「ページ全体を画像で保存」も使う。 */
 export async function capture(cdp: Cdp, { full = false, hidpi = false, on }: { full?: boolean; hidpi?: boolean; on?: number }): Promise<{ png: Buffer; ratio: number }> {
   const { result } = await cdp.send('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true });
   const ratio = Number(result.value) || 1;
@@ -689,7 +684,6 @@ async function checkWait(
   return { met, detail: (conditions.gone ? '消えるのを待っている: ' : '') + results.map((r) => r.label).join('; ') };
 }
 
-// MARK: trace
 
 async function trace(page: Page, surface: Surface, args: string[]): Promise<string> {
   const wc = page.webContents;
@@ -703,7 +697,6 @@ async function trace(page: Page, surface: Surface, args: string[]): Promise<stri
     wc.reload();
     try {
       await settled(surface);
-      // LCP の候補や遅れて走るスクリプトも拾えるよう、読み込みの後に少し待つ。
       await sleep(1000);
     } catch (error) {
       await stopTrace(wc, undefined).catch(() => {});

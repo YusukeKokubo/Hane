@@ -12,7 +12,6 @@ export interface RequestEntry {
   url: string;
   /** 知らせの時刻（秒。単調）。 */
   started: number;
-  /** 始まった時刻（秒。壁時計）。HAR に要る。 */
   wallTime?: number;
   ended?: number;
   status?: number;
@@ -224,7 +223,6 @@ export function requestsJson(log: RequestLog, tab: number, filter: RequestFilter
   );
 }
 
-/** HAR 1.2 の形。中身（応答の本文）は入れない。DevTools の Network に読み込める。 */
 export function requestsHar(log: RequestLog, filter: RequestFilter): { log: { entries: object[] } & Record<string, unknown> } {
   const { shown } = select(log, filter, Number.MAX_SAFE_INTEGER);
   const headers = (h: Record<string, string> | undefined) => Object.entries(h ?? {}).map(([name, value]) => ({ name, value }));
@@ -235,7 +233,6 @@ export function requestsHar(log: RequestLog, filter: RequestFilter): { log: { en
       creator: { name: 'Hane', version: '1' },
       pages: [],
       entries: shown.map((e) => {
-        // 壁時計の時刻は頼みごとに来るとは限らないので、無いものは最初の一件から単調な時刻で数える。
         const wall = e.wallTime ?? (base?.wallTime !== undefined ? base.wallTime + (e.started - base.started) : e.started);
         const time = e.ended === undefined ? -1 : Math.round((e.ended - e.started) * 1000 * 10) / 10;
         let queryString: { name: string; value: string }[] = [];
