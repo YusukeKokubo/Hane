@@ -161,6 +161,8 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
     - `a11y.ts`: `a11y`。axe-core（build.mjs が `dist/axe.min.js` に写す）を isolated world に入れて走らせる。自分でルールを書くより確実なので依存に加えた
     - `record.ts`: `record`。`Page.startScreencast` の絵を書き出し、ffmpeg があれば動画と一覧の画像を作る
     - `trust.ts`: `credentials` と `cert-errors`。HTTP の認証の答えと、証明書の誤りを見逃すホスト（プロセスが動いている間だけ覚える）
+    - `profiling.ts`: `profiler`（JS の CPU プロファイル）と `coverage`（使っていない JS と CSS）。要約は `perfSummary.ts`
+    - `state.ts`: `state save` と `state load`。サイトの cookie と localStorage を JSON に書き出し、開発用の実体に読み込む
     - `emulate.ts`、`stats.ts`
 - `src/preload`
   - `ui.ts`: UI に `window.hane` だけを公開する

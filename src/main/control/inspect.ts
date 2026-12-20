@@ -50,6 +50,7 @@ interface Read {
 
 export interface InspectOptions {
   css: boolean;
+  listeners: boolean;
   styles?: string[];
   htmlLimit: number;
 }
@@ -66,6 +67,7 @@ export async function inspect(cdp: Cdp, { ref, what }: Target, spec: string, opt
   lines.push('計算後のスタイル:');
   for (const [name, value] of Object.entries(info.styles)) lines.push(`  ${name}: ${value}`);
   if (options.css) lines.push(...(await matchedRules(cdp, element.session, ref.backendNodeId)));
+  if (options.listeners) lines.push(...(await listenersText(cdp, element)));
   lines.push('outerHTML:', info.html);
   return lines.join('\n');
 }
@@ -147,9 +149,88 @@ async function matchedRules(cdp: Cdp, session: string, backendNodeId: number): P
     return [`当たっている CSS: 読めなかった（${error instanceof Error ? error.message : String(error)}）`];
   } finally {
     off();
-    await cdp.send('CSS.disable', {}, session).catch(() => {});
-    await cdp.send('DOM.disable', {}, session).catch(() => {});
+    // coverage が CSS の使われ方を記録している間は、切ると記録が消える。
+    if (session !== '' || !cdp.isHeld('coverage')) {
+      await cdp.send('CSS.disable', {}, session).catch(() => {});
+      await cdp.send('DOM.disable', {}, session).catch(() => {});
+    }
   }
+}
+
+// MARK: イベントリスナー
+
+interface Listener {
+  type: string;
+  useCapture: boolean;
+  passive: boolean;
+  once: boolean;
+  scriptId: string;
+  lineNumber: number;
+  columnNumber: number;
+}
+
+/** 祖先や window で受けて振り分けるページ（React など）が多いので、祖先は押す・打つ・入れるに関わるものだけを出す。 */
+const delegated = /^(click|dblclick|auxclick|contextmenu|mouse|pointer|touch|key|input|change|submit|focus|blur|beforeinput)/;
+
+/** 要素と祖先（shadow DOM の外も、document と window も）のイベントリスナー。場所は logpoint にそのまま渡せる形（1 から数える）。 */
+async function listenersText(cdp: Cdp, element: Handle): Promise<string[]> {
+  const session = element.session;
+  const urls = new Map<string, string>();
+  const off = cdp.on('Debugger.scriptParsed', (params, from) => {
+    if (from === session) urls.set(params.scriptId, params.url || `(URL なし: スクリプト ${params.scriptId})`);
+  });
+  // logpoint が Debugger を使っている間は、切らずに残す。
+  const debugging = cdp.isHeld('logpoint');
+  try {
+    // Debugger.enable は、今あるスクリプトをすべて scriptParsed で知らせてから返る。
+    await cdp.send('Debugger.enable', {}, session);
+    const lines = ['イベントリスナー（場所は logpoint に渡せる。祖先は押す・打つ・入れるに関わるものだけ）:'];
+    let node: Handle | undefined = element;
+    let depth = 0;
+    let found = 0;
+    while (node && depth < 60) {
+      const { listeners } = (await cdp.send('DOMDebugger.getEventListeners', { objectId: node.objectId }, session)) as { listeners: Listener[] };
+      const shown = depth === 0 ? listeners : listeners.filter((l) => delegated.test(l.type));
+      if (shown.length > 0) {
+        lines.push(`  ${depth === 0 ? 'この要素' : await callOn(cdp, node, describeTarget)}`);
+        for (const l of shown) lines.push(`    ${listenerLine(l, urls)}`);
+        found += shown.length;
+      }
+      const parent = (await callOn(cdp, node, parentTarget, [], false)) as Handle;
+      node = parent.objectId ? parent : undefined;
+      depth++;
+    }
+    if (found === 0) lines.push('  （ない。iframe の外の親や、ブラウザの既定の動きは数えない）');
+    return lines;
+  } catch (error) {
+    return [`イベントリスナー: 読めなかった（${error instanceof Error ? error.message : String(error)}）`];
+  } finally {
+    off();
+    if (!debugging) await cdp.send('Debugger.disable', {}, session).catch(() => {});
+  }
+}
+
+/** 次に事象が伝わる先。shadow root の次はその host、document の次は window、window で終わり。 */
+const parentTarget = String.raw`function () {
+  if (this === this.window) return null;
+  if (this.nodeType === 9) return this.defaultView;
+  if (this.nodeType === 11 && this.host) return this.host;
+  return this.parentNode;
+}`;
+
+const describeTarget = String.raw`function () {
+  if (this === this.window) return 'window';
+  if (this.nodeType === 9) return 'document';
+  if (this.nodeType === 11) return '#shadow-root';
+  const cls = typeof this.className === 'string' ? this.className.trim().split(/\s+/)[0] : '';
+  return this.localName + (this.id ? '#' + this.id : '') + (cls ? '.' + cls : '');
+}`;
+
+function listenerLine(l: Listener, urls: ReadonlyMap<string, string>): string {
+  const flags = [l.useCapture && 'capture', l.passive && 'passive', l.once && 'once'].filter(Boolean).join(' ');
+  const url = urls.get(l.scriptId);
+  const where = url ? `${url}:${l.lineNumber + 1}:${l.columnNumber + 1}` : '（場所は不明）';
+  return `${l.type}${flags ? ` (${flags})` : ''}  ${where}`;
 }
 
 function declaration(p: CssProperty): string {

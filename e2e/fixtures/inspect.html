@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>調べる</title>
+<style>
+  .used { color: green }
+  .never-used-rule { color: red; margin: 10px; padding: 10px; border: 1px solid red }
+  #list { height: 60px; overflow: auto }
+  #wide { width: 120px; overflow-x: auto; white-space: nowrap }
+</style>
+<p class="used" id="out"></p>
+<button id="slow">遅い</button>
+<input type="checkbox" id="agree" aria-label="同意">
+<div role="switch" aria-checked="false" aria-label="通知" tabindex="0" id="notify" style="display: inline-block; width: 40px; height: 20px; background: gray"></div>
+<div id="list"><p>一</p><p>二</p><p>三</p><p>四</p><p>五</p><button>中のボタン</button></div>
+<div id="wide">とても長い一行の文章がここにあり、横にスクロールしないと最後まで読めない。</div>
+<button id="send">送る</button>
+<script>
+  function busy(ms) { const t = performance.now(); while (performance.now() - t < ms); }
+  function neverCalled() { return 'この関数は呼ばれないので、カバレッジでは使っていない分に数えられる'; }
+  document.getElementById('slow').addEventListener('click', () => { busy(120); document.getElementById('out').textContent = 'slow done'; });
+  document.addEventListener('keydown', () => {}, { capture: true });
+  const notify = document.getElementById('notify');
+  notify.addEventListener('click', () => notify.setAttribute('aria-checked', String(notify.getAttribute('aria-checked') !== 'true')));
+  const socket = new WebSocket(`ws://${location.host}/socket`);
+  socket.onmessage = (e) => { document.getElementById('out').textContent = e.data; };
+  document.getElementById('send').addEventListener('click', () => socket.send('hello'));
+  const request = indexedDB.open('e2e-db', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('items', { keyPath: 'id' });
+  request.onsuccess = () => {
+    const tx = request.result.transaction('items', 'readwrite');
+    tx.objectStore('items').put({ id: 1, name: 'りんご' });
+    tx.oncomplete = () => request.result.close();
+  };
+  caches.open('e2e-cache').then((c) => c.put(new Request('/cached.txt'), new Response('cached', { headers: { 'content-type': 'text/plain' } })));
+</script>

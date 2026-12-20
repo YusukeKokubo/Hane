@@ -26,7 +26,23 @@ export interface RequestEntry {
   requestHeaders: Record<string, string>;
   responseHeaders?: Record<string, string>;
   postData?: string;
+  /** WebSocket なら、送り受けしたフレーム（古いものから捨てる）。 */
+  frames?: SocketFrame[];
+  /** 捨てたフレームの数。 */
+  droppedFrames?: number;
 }
+
+export interface SocketFrame {
+  sent: boolean;
+  /** 知らせの時刻（秒。単調）。 */
+  time: number;
+  /** 1 は文字、2 はバイナリ（payload は base64）、8 は閉じる、9・10 は ping・pong。 */
+  opcode: number;
+  payload: string;
+}
+
+const framesPerSocket = 200;
+const payloadLimit = 4000;
 
 /** 長く記録したままでも膨らみ続けないよう、古いものから捨てる。 */
 const capacity = 2000;
@@ -37,6 +53,7 @@ export class RequestLog {
   frames: { id: string; url: string }[] = [];
   private next = 1;
   private live = new Map<string, RequestEntry>();
+  private sockets = new Map<string, RequestEntry>();
 
   /** CDP の Network と Page の知らせを一つ受ける。 */
   receive(method: string, params: any, session: string): void {
@@ -90,6 +107,65 @@ export class RequestLog {
       case 'Page.frameNavigated':
         this.noteFrame(params.frame.id, params.frame.url);
         return;
+      // WebSocket は requestWillBeSent を出さず、別の知らせで来る。時刻は webSocketCreated だけが持たないので、続く知らせで埋める。
+      case 'Network.webSocketCreated': {
+        const entry: RequestEntry = {
+          number: this.next++,
+          requestId: params.requestId,
+          session,
+          frameId: '',
+          type: 'websocket',
+          method: 'GET',
+          url: params.url,
+          started: this.entries.at(-1)?.started ?? 0,
+          requestHeaders: {},
+          frames: [],
+        };
+        this.entries.push(entry);
+        if (this.entries.length > capacity) this.entries.splice(0, this.entries.length - capacity);
+        this.sockets.set(params.requestId, entry);
+        return;
+      }
+      case 'Network.webSocketWillSendHandshakeRequest': {
+        const entry = this.sockets.get(params.requestId);
+        if (!entry) return;
+        entry.started = params.timestamp;
+        entry.wallTime = params.wallTime;
+        entry.requestHeaders = params.request?.headers ?? {};
+        return;
+      }
+      case 'Network.webSocketHandshakeResponseReceived': {
+        const entry = this.sockets.get(params.requestId);
+        if (!entry) return;
+        entry.status = params.response.status;
+        entry.statusText = params.response.statusText;
+        entry.responseHeaders = params.response.headers;
+        return;
+      }
+      case 'Network.webSocketFrameSent':
+      case 'Network.webSocketFrameReceived': {
+        const entry = this.sockets.get(params.requestId);
+        if (!entry?.frames) return;
+        const { opcode, payloadData } = params.response;
+        entry.frames.push({ sent: method === 'Network.webSocketFrameSent', time: params.timestamp, opcode, payload: clip(String(payloadData ?? ''), payloadLimit) });
+        if (entry.frames.length > framesPerSocket) {
+          entry.frames.shift();
+          entry.droppedFrames = (entry.droppedFrames ?? 0) + 1;
+        }
+        return;
+      }
+      case 'Network.webSocketFrameError': {
+        const entry = this.sockets.get(params.requestId);
+        if (entry) entry.error = params.errorMessage;
+        return;
+      }
+      case 'Network.webSocketClosed': {
+        const entry = this.sockets.get(params.requestId);
+        if (!entry) return;
+        entry.ended = params.timestamp;
+        this.sockets.delete(params.requestId);
+        return;
+      }
     }
   }
 
@@ -274,6 +350,21 @@ export function requestsHar(log: RequestLog, filter: RequestFilter): { log: { en
       }),
     },
   };
+}
+
+/** WebSocket の送り受け。新しいほう limit 件。 */
+export function socketFramesText(entry: RequestEntry, limit: number): string {
+  const frames = entry.frames ?? [];
+  if (frames.length === 0) return 'フレーム: （まだ送り受けしていない）';
+  const shown = frames.slice(Math.max(0, frames.length - limit));
+  const dropped = (entry.droppedFrames ?? 0) + frames.length - shown.length;
+  const kinds: Record<number, string> = { 2: 'バイナリ(base64)', 8: '閉じる', 9: 'ping', 10: 'pong' };
+  const lines = [`フレーム: ${frames.length + (entry.droppedFrames ?? 0)} 個${dropped > 0 ? `（古い ${dropped} 個は省略。--limit で増やせる）` : ''}`];
+  for (const f of shown) {
+    const at = `+${Math.round((f.time - entry.started) * 1000)}ms`;
+    lines.push(`  ${pad(at, 9, true)} ${f.sent ? '→ 送った' : '← 受けた'}${kinds[f.opcode] ? ` ${kinds[f.opcode]}` : ''}  ${clip(f.payload, 500)}`);
+  }
+  return lines.join('\n');
 }
 
 /** response の頭の部分（頼みと応答の頭）。 */

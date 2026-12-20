@@ -41,6 +41,21 @@ export interface TraceSummary {
   cls?: number;
   /** 描画を止めた通信（CSS や head の同期スクリプト）。FCP より前に終わったもの。時刻は読み込みの始まりから。 */
   blocking?: { url: string; start: number; end: number }[];
+  /** 押す・打つなどの操作（EventTiming の interactionId ごと）。長い順。 */
+  interactions?: Interaction[];
+}
+
+/** 操作から次の描画までの時間と、その内訳（ms）。INP はこのうち最も長いもの（操作が 50 回未満のとき）。 */
+export interface Interaction {
+  type: string;
+  /** 事象を受けた要素の backendNodeId。0 は不明。 */
+  nodeId: number;
+  /** 記録の始まりから。 */
+  start: number;
+  duration: number;
+  inputDelay: number;
+  processing: number;
+  presentation: number;
 }
 
 export interface Lcp {
@@ -137,6 +152,9 @@ export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceS
     scripts: [...scripts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => [k, ms(v)]),
   };
 
+  const interactions = interactionsOf(events, pages, first);
+  if (interactions.length > 0) summary.interactions = interactions;
+
   const navigation = events.filter((e) => e.name === 'navigationStart' && e.args?.data?.isLoadingMainFrame && e.args?.data?.documentLoaderURL).at(-1);
   if (navigation) {
     const frame = navigation.args.frame;
@@ -158,6 +176,40 @@ export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceS
     summary.cls = Math.round(shifts.reduce((sum, e) => sum + (e.args?.data?.weighted_score_delta ?? e.args?.data?.score ?? 0), 0) * 1000) / 1000;
   }
   return summary;
+}
+
+// EventTiming の時刻は文書の時刻（ms）。始まりの印（ph: b）だけが中身を持つ。
+// 一つの操作（pointerdown・pointerup・click など）は同じ interactionId を持ち、duration は 8ms 刻みに丸められている。
+function interactionsOf(events: TraceEvent[], pages: Set<number>, first: number): Interaction[] {
+  const groups = new Map<string, TraceEvent[]>();
+  for (const e of events) {
+    const data = e.args?.data;
+    if (e.name !== 'EventTiming' || e.ph !== 'b' || !data?.interactionId || (pages.size > 0 && !pages.has(e.pid))) continue;
+    const key = `${e.pid}:${data.frame}:${data.interactionId}`;
+    groups.set(key, [...(groups.get(key) ?? []), e]);
+  }
+  const round = (n: number) => Math.round(n * 10) / 10;
+  return [...groups.values()]
+    .map((list) => {
+      const data = list.map((e) => e.args.data);
+      const longest = data.reduce((a, b) => (b.duration > a.duration ? b : a));
+      const begin = Math.min(...data.map((d) => d.timeStamp));
+      const processingStart = Math.min(...data.map((d) => d.processingStart));
+      const processingEnd = Math.max(...data.map((d) => d.processingEnd));
+      const end = Math.max(...data.map((d) => d.timeStamp + d.duration));
+      // 操作の名前は、押すなら click か pointerup、打つなら keydown を先に使う。
+      const named = data.find((d) => ['click', 'keydown'].includes(d.type)) ?? data.find((d) => d.type === 'pointerup') ?? longest;
+      return {
+        type: String(named.type),
+        nodeId: Number(data.find((d) => d.nodeId)?.nodeId ?? 0),
+        start: Math.round((Math.min(...list.map((e) => e.ts)) - first) / 100) / 10,
+        duration: round(longest.duration),
+        inputDelay: round(Math.max(0, processingStart - begin)),
+        processing: round(Math.max(0, processingEnd - processingStart)),
+        presentation: round(Math.max(0, end - processingEnd)),
+      };
+    })
+    .sort((a, b) => b.duration - a.duration);
 }
 
 const blockingKinds = new Set(['blocking', 'in_body_parser_blocking']);
@@ -195,7 +247,8 @@ function scriptLabel(e: TraceEvent): string {
   return `${e.name}${data.functionName ? ` ${data.functionName}` : ''}${where}`;
 }
 
-export function traceText(s: TraceSummary): string {
+/** nodes は backendNodeId から要素の書き表し（button#go など）。引けなかったものは無い。 */
+export function traceText(s: TraceSummary, nodes: ReadonlyMap<number, string> = new Map()): string {
   const lines = [`記録した長さ ${s.duration}ms`];
   if (s.fcp !== undefined || s.lcp || s.cls !== undefined) {
     const parts = [
@@ -219,6 +272,14 @@ export function traceText(s: TraceSummary): string {
   if (s.blocking && s.blocking.length > 0) {
     lines.push(`FCP より前に描画を止めた通信: ${s.blocking.length} 個（遅く終わった順。読み込みの始まりからの時刻）`);
     for (const b of s.blocking.slice(0, 8)) lines.push(`  ${b.start}〜${b.end}ms  ${clipUrl(b.url)}`);
+  }
+  if (s.interactions) {
+    const [worst] = s.interactions;
+    lines.push(`操作: ${s.interactions.length} 回。INP ${worst!.duration}ms（操作から次の描画までの最長。${worst!.duration <= 200 ? '200ms 以下で良い' : worst!.duration <= 500 ? '200ms を超え、改善が要る' : '500ms を超え、悪い'}）`);
+    for (const i of s.interactions.slice(0, 5)) {
+      const node = nodes.get(i.nodeId);
+      lines.push(`  +${i.start}ms  ${i.type}${node ? ` ${node}` : ''}  ${i.duration}ms（入力の待ち ${i.inputDelay}ms、処理 ${i.processing}ms、描画まで ${i.presentation}ms）`);
+    }
   }
   const total = s.busy.reduce((sum, [, v]) => sum + v, 0);
   lines.push(`ページのメインスレッドが働いた時間: ${Math.round(total * 10) / 10}ms（その他は、タスクの枠や IPC の受け取りなど種類に分けていないもの）`);
@@ -358,4 +419,155 @@ function clipUrl(text: string): string {
 
 function mb(bytes: number): string {
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
+
+// MARK: CPU プロファイル
+
+/** Profiler.stop の profile（.cpuprofile の中身）。 */
+export interface CpuProfile {
+  nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number; columnNumber: number }; children?: number[] }[];
+  startTime: number;
+  endTime: number;
+  samples?: number[];
+  timeDeltas?: number[];
+}
+
+export interface ProfileSummary {
+  duration: number;
+  /** (idle)・(program)・(garbage collector) を除いて JS を走らせていた時間。 */
+  busy: number;
+  gc: number;
+  /** 関数ごとの自分の時間（呼んだ先の時間を含まない）。場所は 1 から数える。 */
+  functions: { name: string; where: string; self: number; total: number }[];
+  urls: [string, number][];
+}
+
+const profilerSpecial = new Set(['(idle)', '(program)', '(garbage collector)', '(root)']);
+
+export function summarizeProfile(profile: CpuProfile): ProfileSummary {
+  const samples = profile.samples ?? [];
+  const deltas = profile.timeDeltas ?? [];
+  const selfOf = new Map<number, number>();
+  // 標本 i の時間は、次の標本までの間。最後の標本は記録の終わりまで。
+  for (let i = 0; i < samples.length; i++) {
+    const dur = i + 1 < deltas.length ? deltas[i + 1]! : 0;
+    selfOf.set(samples[i]!, (selfOf.get(samples[i]!) ?? 0) + Math.max(0, dur));
+  }
+  const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+  const parentOf = new Map<number, number>();
+  for (const n of profile.nodes) for (const c of n.children ?? []) parentOf.set(c, n.id);
+  const keyOf = (id: number) => {
+    const f = byId.get(id)!.callFrame;
+    return `${f.functionName}\u0000${f.url}\u0000${f.lineNumber}\u0000${f.columnNumber}`;
+  };
+  const functions = new Map<string, { name: string; where: string; self: number; total: number }>();
+  const urls = new Map<string, number>();
+  let busy = 0;
+  let gc = 0;
+  for (const [id, self] of selfOf) {
+    const f = byId.get(id)?.callFrame;
+    if (!f || self === 0) continue;
+    if (f.functionName === '(garbage collector)') gc += self;
+    if (profilerSpecial.has(f.functionName)) continue;
+    busy += self;
+    const key = keyOf(id);
+    const entry = functions.get(key) ?? { name: f.functionName || '(無名)', where: f.url ? `${f.url}:${f.lineNumber + 1}:${f.columnNumber + 1}` : '(URL なし)', self: 0, total: 0 };
+    entry.self += self;
+    functions.set(key, entry);
+    urls.set(f.url || '(URL なし)', (urls.get(f.url || '(URL なし)') ?? 0) + self);
+    // 呼んだ側にも、その時間を数える（再帰で同じ関数を二度数えない）。
+    const seen = new Set<string>();
+    for (let at: number | undefined = id; at !== undefined; at = parentOf.get(at)) {
+      const frame = byId.get(at)!.callFrame;
+      if (profilerSpecial.has(frame.functionName)) continue;
+      const k = keyOf(at);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const e = functions.get(k) ?? { name: frame.functionName || '(無名)', where: frame.url ? `${frame.url}:${frame.lineNumber + 1}:${frame.columnNumber + 1}` : '(URL なし)', self: 0, total: 0 };
+      e.total += self;
+      functions.set(k, e);
+    }
+  }
+  const ms = (us: number) => Math.round(us / 100) / 10;
+  return {
+    duration: ms(profile.endTime - profile.startTime),
+    busy: ms(busy),
+    gc: ms(gc),
+    functions: [...functions.values()]
+      .filter((f) => f.self > 0)
+      .sort((a, b) => b.self - a.self)
+      .slice(0, 15)
+      .map((f) => ({ ...f, self: ms(f.self), total: ms(f.total) })),
+    urls: [...urls].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([u, t]) => [u, ms(t)]),
+  };
+}
+
+export function profileText(s: ProfileSummary): string {
+  const lines = [`記録した長さ ${s.duration}ms、JS を走らせていた時間 ${s.busy}ms、GC ${s.gc}ms（主フレームのプロセスの分だけ）`];
+  if (s.functions.length === 0) lines.push('JS はほとんど走らなかった');
+  else {
+    lines.push('自分の時間が長い関数（自分 / 呼んだ先も含む。場所は logpoint に渡せる）:');
+    for (const f of s.functions) lines.push(`  ${String(f.self).padStart(8)}ms / ${String(f.total).padStart(8)}ms  ${f.name}  ${clipUrl(f.where)}`);
+    lines.push('スクリプトの時間（URL ごと。自分の時間の合計）:');
+    for (const [url, time] of s.urls) lines.push(`  ${String(time).padStart(8)}ms  ${clipUrl(url)}`);
+  }
+  return lines.join('\n');
+}
+
+// MARK: カバレッジ
+
+export interface ScriptCoverage {
+  url: string;
+  functions: { ranges: { startOffset: number; endOffset: number; count: number }[] }[];
+}
+
+/** 使った文字数と全体の文字数。範囲は入れ子で、内側の数え方が外側に勝つ。 */
+export function scriptUsage(script: ScriptCoverage): { used: number; total: number } {
+  const ranges = script.functions.flatMap((f) => f.ranges);
+  const total = Math.max(0, ...ranges.map((r) => r.endOffset));
+  const marks = new Uint8Array(total);
+  // 外側（始まりが早く、終わりが遅い）から塗れば、内側が上に塗られる。
+  for (const r of ranges.slice().sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset)) marks.fill(r.count > 0 ? 1 : 0, r.startOffset, r.endOffset);
+  let used = 0;
+  for (const m of marks) used += m;
+  return { used, total };
+}
+
+export interface CoverageRow {
+  kind: 'JS' | 'CSS';
+  url: string;
+  used: number;
+  total: number;
+}
+
+/** CSS のルールの使われ方を、stylesheet ごとの使った文字数にまとめる。lengths は styleSheetId から長さと URL。 */
+export function cssUsage(rules: { styleSheetId: string; startOffset: number; endOffset: number; used: boolean }[], sheets: ReadonlyMap<string, { url: string; length: number }>): CoverageRow[] {
+  const used = new Map<string, number>();
+  for (const r of rules) if (r.used) used.set(r.styleSheetId, (used.get(r.styleSheetId) ?? 0) + (r.endOffset - r.startOffset));
+  return [...sheets].map(([id, s]) => ({ kind: 'CSS' as const, url: s.url, used: Math.min(used.get(id) ?? 0, s.length), total: s.length }));
+}
+
+/** 同じ URL（ページの中の script 要素や style 要素は、ページの URL）をまとめ、使っていない量が多い順に並べる。 */
+export function coverageText(rows: CoverageRow[], limit = 15): string {
+  const merged = new Map<string, CoverageRow>();
+  for (const r of rows) {
+    if (r.total === 0) continue;
+    const key = `${r.kind} ${r.url}`;
+    const m = merged.get(key) ?? { ...r, used: 0, total: 0 };
+    m.used += r.used;
+    m.total += r.total;
+    merged.set(key, m);
+  }
+  const list = [...merged.values()].sort((a, b) => b.total - b.used - (a.total - a.used));
+  const sum = (kind: string) => list.filter((r) => r.kind === kind).reduce((s, r) => ({ used: s.used + r.used, total: s.total + r.total }), { used: 0, total: 0 });
+  const percent = (r: { used: number; total: number }) => (r.total === 0 ? 0 : Math.round(((r.total - r.used) / r.total) * 100));
+  const lines = ['JS', 'CSS'].map((kind) => {
+    const s = sum(kind);
+    return `${kind}: 全 ${mb(s.total)} のうち使っていない ${mb(s.total - s.used)}（${percent(s)}%）`;
+  });
+  if (list.length === 0) return `${lines.join('\n')}\n（記録の間に読み込まれた JS も CSS もない）`;
+  lines.push('使っていない量が多い順（文字数。圧縮前の大きさ）:');
+  for (const r of list.slice(0, limit)) lines.push(`  ${r.kind.padEnd(3)} ${mb(r.total - r.used).padStart(8)} / ${mb(r.total).padStart(8)}（${String(percent(r)).padStart(3)}%）  ${clipUrl(r.url || '(URL なし)')}`);
+  if (list.length > limit) lines.push(`  … ほか ${list.length - limit} 個（--limit で増やせる）`);
+  return lines.join('\n');
 }

@@ -155,13 +155,33 @@ if (selector !== null) {
 return result;`;
 
 /** スクロール。引数: where（down up top bottom pagedown pageup）, amount（画素。0 なら画面の 8 割）。 */
-export const scroll = String.raw`const h = innerHeight;
-const by = amount || Math.round(h * 0.8);
-if (where === 'down') scrollBy(0, by);
-else if (where === 'up') scrollBy(0, -by);
-else if (where === 'pagedown') scrollBy(0, h);
-else if (where === 'pageup') scrollBy(0, -h);
-else if (where === 'top') scrollTo(0, 0);
-else if (where === 'bottom') scrollTo(0, document.documentElement.scrollHeight);
-const el = document.scrollingElement || document.documentElement;
-return Math.round(el.scrollTop) + ' / ' + Math.round(el.scrollHeight - h);`;
+/** this は document か要素。要素なら、その要素か、いちばん近いスクロールできる祖先を動かす。動かせるものがなければ null。 */
+export const scroll = String.raw`function (where, amount) {
+  const horizontal = where === 'left' || where === 'right';
+  const page = (doc) => doc.scrollingElement || doc.documentElement;
+  const scrollable = (e) => {
+    const style = getComputedStyle(e);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    if (e === page(e.ownerDocument)) return true;
+    return /(auto|scroll|overlay)/.test(overflow) && (horizontal ? e.scrollWidth > e.clientWidth : e.scrollHeight > e.clientHeight);
+  };
+  let el = null;
+  if (this.nodeType === 9) el = page(this);
+  else for (let e = this; e; e = e.parentElement || (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null)) if (scrollable(e)) { el = e; break; }
+  if (!el) return null;
+  const isPage = el === page(el.ownerDocument);
+  const view = el.ownerDocument.defaultView;
+  const h = isPage ? view.innerHeight : el.clientHeight;
+  const w = isPage ? view.innerWidth : el.clientWidth;
+  const by = amount || Math.round((horizontal ? w : h) * 0.8);
+  const move = { down: [0, by], up: [0, -by], right: [by, 0], left: [-by, 0], pagedown: [0, h], pageup: [0, -h] }[where];
+  if (move) el.scrollBy({ left: move[0], top: move[1], behavior: 'instant' });
+  else if (where === 'top') el.scrollTo({ top: 0, behavior: 'instant' });
+  else if (where === 'bottom') el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+  const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '';
+  const name = isPage ? 'ページ' : el.localName + (el.id ? '#' + el.id : '') + (cls ? '.' + cls : '');
+  const position = horizontal
+    ? '横 ' + Math.round(el.scrollLeft) + ' / ' + Math.round(el.scrollWidth - w)
+    : Math.round(el.scrollTop) + ' / ' + Math.round(el.scrollHeight - h);
+  return name + ': ' + position;
+}`;

@@ -12,12 +12,12 @@ import { diffLines } from './snapshotDiff.ts';
 import { inspect } from './inspect.ts';
 import { heapSnapshot, startTrace, stopTrace } from './tracing.ts';
 import { addRoute, guessContentType, matchesPattern, removeRoutes, requireRoutePattern, routesText } from './route.ts';
-import { cookiesCommand, parseStorage, storageArgs, storageScript, storageText } from './storage.ts';
+import { cacheScript, cacheText, cookiesCommand, indexedDbScript, indexedDbText, parseStorage, storageArgs, storageScript, storageText } from './storage.ts';
 import * as input from './input.ts';
 import { parseHeldKey, parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
 import { emulate, emulationText, parseEmulation } from './emulate.ts';
 import { recordingOf, responseBody, startRecording, stopRecording } from './network.ts';
-import { parseFilter, requestsHar, requestsJson, requestsText, responseHead } from './requests.ts';
+import { parseFilter, requestsHar, requestsJson, requestsText, responseHead, socketFramesText } from './requests.ts';
 import * as scripts from './scripts.ts';
 import { openPopups } from '../popups.ts';
 import { startedDownloads, waitDownload } from './downloads.ts';
@@ -29,6 +29,8 @@ import { addLogpoint, clearLogpoints, logpointsText } from './logpoints.ts';
 import { audit, auditText } from './a11y.ts';
 import { startScreenRecording, stopScreenRecording } from './record.ts';
 import { instance } from '../instance.ts';
+import { loadState, saveState } from './state.ts';
+import { startCoverage, startProfiler, stopCoverage, stopProfiler } from './profiling.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -39,10 +41,10 @@ export interface PageCommandContext {
 const pageNames = new Set([
   'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
   'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage', 'init-script',
-  'logpoint', 'a11y', 'record', 'mouse', 'key',
+  'logpoint', 'a11y', 'record', 'mouse', 'key', 'state', 'profiler', 'coverage', 'check', 'uncheck',
 ]);
 /** ページに通信を起こしうる操作。 */
-const actionNames = new Set(['click', 'choose', 'drag', 'fill', 'press', 'type', 'upload', 'mouse', 'key']);
+const actionNames = new Set(['click', 'check', 'uncheck', 'choose', 'drag', 'fill', 'press', 'type', 'upload', 'mouse', 'key']);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
 /** 受け持つ命令なら返事（Promise）を、そうでなければ undefined を返す。 */
@@ -160,8 +162,16 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
       if (change) await emulate(page.webContents, change);
       return `${surface.line()}\n${emulationText(page.webContents)}`;
     }
-    case 'trace':
-      return trace(page, surface, args);
+    case 'trace': {
+      const save = takeOption(args, '--save');
+      return recordCommand(page, surface, args, 'trace', { start: startTrace, stop: (wc) => stopTrace(wc, save), wait: 1000 });
+    }
+    case 'profiler': {
+      const save = takeOption(args, '--save');
+      return recordCommand(page, surface, args, 'profiler', { start: startProfiler, stop: (wc) => stopProfiler(wc, save), wait: 1000 });
+    }
+    case 'coverage':
+      return recordCommand(page, surface, args, 'coverage', { start: startCoverage, stop: (wc) => stopCoverage(wc, options.limit), wait: 0 });
     case 'heap': {
       const compare = takeOption(args, '--compare');
       const file = args[0];
@@ -219,6 +229,13 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
       if (how === 'stop') return `${surface.line()}\n${await stopScreenRecording(page.webContents)}`;
       throw new ControlError('使い方: record start <保存先のフォルダ> [--max-width 画素] | record stop');
     }
+    case 'state': {
+      const [how, file] = args;
+      if ((how !== 'save' && how !== 'load') || !file || args.length > 2) throw new ControlError('使い方: state save <保存先> | state load <ファイル>');
+      if (how === 'save') return `${surface.line()}\n${await saveState(page.webContents, file)}`;
+      page.log.failure = undefined;
+      return loadState(page.webContents, file, () => surface.after());
+    }
     case 'unroute': {
       const removed = await removeRoutes(page.webContents, args[0]);
       if (args[0] !== undefined && removed === 0) throw new ControlError(`${args[0]} の決まりはない。\n${routesText(page.webContents)}`);
@@ -236,7 +253,7 @@ async function popupExecute(name: string, args: string[], options: PageOptions):
     const names = popups.map((p) => p.name).join('、');
     throw new ControlError(`${options.tab} の小窓はない（閉じられた）。${names ? `今ある小窓: ${names}` : '今は小窓がない'}`);
   }
-  if (['logs', 'requests', 'response', 'emulate', 'dialog', 'trace', 'heap', 'route', 'unroute', 'init-script', 'logpoint', 'record'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
+  if (['logs', 'requests', 'response', 'emulate', 'dialog', 'trace', 'heap', 'route', 'unroute', 'init-script', 'logpoint', 'record', 'state', 'profiler', 'coverage'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
   const wc = popup.window.webContents;
   const surface: Surface = {
     wc,
@@ -320,6 +337,9 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     }
     case 'choose':
       return choose(cdp, surface, args);
+    case 'check':
+    case 'uncheck':
+      return check(cdp, surface, args, name === 'check');
     case 'a11y': {
       const within = takeOption(args, '--in');
       const tags = takeOption(args, '--tags');
@@ -350,15 +370,25 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     case 'cookies':
       return `${surface.line()}\n${await cookiesCommand(wc, args)}`;
     case 'storage': {
+      if (args[0] === 'indexeddb' || args[0] === 'cache') {
+        const [kind, name, store] = args;
+        if (args.length > (kind === 'indexeddb' ? 3 : 2)) throw new ControlError(`storage ${kind} に余分な引数がある: ${args.slice(kind === 'indexeddb' ? 3 : 2).join(' ')}`);
+        const frame = await frameByLabel(cdp, undefined);
+        const limit = options.limit ?? 20;
+        if (kind === 'indexeddb') return `${surface.line()}\n${indexedDbText(name, store, await runIn(cdp, frame, indexedDbScript, { db: name ?? null, store: store ?? null, limit }))}`;
+        return `${surface.line()}\n${cacheText(name, await runIn(cdp, frame, cacheScript, { name: name ?? null, limit }))}`;
+      }
       const request = parseStorage(args);
       const result = await runIn(cdp, await frameByLabel(cdp, undefined), storageScript, storageArgs(request));
       return `${surface.line()}\n${storageText(request, result)}`;
     }
     case 'inspect': {
       const css = takeFlag(args, '--css');
+      const listeners = takeFlag(args, '--listeners');
       const style = takeOption(args, '--style');
       const body = await inspect(cdp, await targetOf(cdp, args[0]), args[0]!, {
         css,
+        listeners,
         styles: style?.split(',').map((s) => s.trim()).filter(Boolean),
         htmlLimit: options.limit ?? 2000,
       });
@@ -572,6 +602,28 @@ async function click(cdp: Cdp, surface: Surface, args: string[]): Promise<string
   return clickReply(cdp, head, await surface.after(), { element, watch }, surface.shown);
 }
 
+const checkedState = String.raw`function () {
+  if ((this.type === 'checkbox' || this.type === 'radio') && 'checked' in this) return this.checked;
+  const aria = this.getAttribute('aria-checked') ?? this.getAttribute('aria-pressed');
+  return aria === null ? null : aria === 'true';
+}`;
+
+/** 今の状態を見て、違うときだけ押す。押した後に状態が変わったかを確かめる。 */
+async function check(cdp: Cdp, surface: Surface, args: string[], wanted: boolean): Promise<string> {
+  const spec = args[0];
+  if (spec === undefined || args.length > 1) throw new ControlError(`使い方: ${wanted ? 'check' : 'uncheck'} <番号>`);
+  const { ref, what } = await targetOf(cdp, spec);
+  const element = await resolve(cdp, ref, what);
+  const before = (await callOn(cdp, element, checkedState)) as boolean | null;
+  if (before === null) throw new ControlError(`${what} はチェックの状態を持たない（checkbox・radio か、aria-checked・aria-pressed を持つ要素ではない）。`);
+  const word = (on: boolean) => (on ? 'checked' : 'unchecked');
+  if (before === wanted) return `${ref.role} "${ref.name}" はもう ${word(wanted)}（押していない）\n${surface.line()}`;
+  const clicked = await click(cdp, surface, [spec]);
+  const after = (await callOn(cdp, element, checkedState).catch(() => null)) as boolean | null;
+  if (after !== wanted) throw new ControlError(`${clicked}\n押したが ${word(wanted)} にならなかった（今は ${after === null ? '読めない' : word(after)}）。`);
+  return `${word(wanted)} ${ref.role} "${ref.name}"\n${clicked}`;
+}
+
 const choiceRoles = new Set(['option', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'treeitem']);
 
 // select 要素を開くと OS の一覧が出て、CDP の入力が届かなくなる。
@@ -625,18 +677,27 @@ async function clickReply(cdp: Cdp, head: string, state: string, watched: { elem
 }
 
 async function scroll(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
+  const within = takeOption(args, '--in');
   const where = args[0] ?? 'down';
   const amount = args[1] === undefined ? 0 : integer(args[1], '画素数');
   if (isElementSpec(where)) {
+    if (within !== undefined) throw new ControlError('要素を画面の中へ出すときは --in を使わない。');
     const { ref, what } = await targetOf(cdp, where);
     const located = await locateRef(cdp, ref, what);
     return `${surface.line()}\nscrolled to ${where}（${at(located)}）`;
   }
-  if (!['down', 'up', 'top', 'bottom', 'pagedown', 'pageup'].includes(where)) {
-    throw new ControlError('scroll は down、up、top、bottom、pagedown、pageup か要素の番号で指すこと。例: scroll down 400');
+  if (!['down', 'up', 'left', 'right', 'top', 'bottom', 'pagedown', 'pageup'].includes(where)) {
+    throw new ControlError('scroll は down、up、left、right、top、bottom、pagedown、pageup か要素の番号で指すこと。例: scroll down 400、scroll down --in 5');
   }
-  const position = await runIn(cdp, await frameByLabel(cdp, undefined), scripts.scroll, { where, amount });
-  return `${surface.line()}\nscroll: ${position}（今の位置 / 一番下の位置）`;
+  let position: string | null;
+  if (within === undefined) {
+    position = await runIn(cdp, await frameByLabel(cdp, undefined), `return (${scripts.scroll}).call(this, where, amount);`, { where, amount });
+  } else {
+    const { ref, what } = await targetOf(cdp, within);
+    position = await callOn(cdp, await resolve(cdp, ref, what), scripts.scroll, [where, amount]);
+    if (position === null) throw new ControlError(`${what} とその祖先に、${where === 'left' || where === 'right' ? '横' : '縦'}にスクロールできる要素はない。`);
+  }
+  return `${surface.line()}\nscroll: ${position}（今の位置 / 一番端の位置）`;
 }
 
 async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
@@ -728,7 +789,15 @@ async function waitCommand(cdp: Cdp, surface: Surface, args: string[]): Promise<
   const gone = takeFlag(args, '--gone');
   const timeout = waitTimeout(takeOption(args, '--timeout'), 10);
   const label = takeOption(args, '--frame');
+  const ms = takeOption(args, '--ms');
   if (args[0]) throw new ControlError(`wait に余分な引数がある: ${args[0]}`);
+  if (ms !== undefined) {
+    const time = Number(ms);
+    if (!(time >= 0 && time <= waitTimeoutLimit * 1000)) throw new ControlError(`--ms は 0〜${waitTimeoutLimit * 1000} の数で指定すること: ${ms}`);
+    if (text !== undefined || selector !== undefined || js !== undefined || url !== undefined || idle || gone || label) throw new ControlError('--ms はほかの条件と一緒に使えない。');
+    await sleep(time);
+    return `${surface.line()}\nwait: ${time}ms 待った`;
+  }
   const inPage = text !== undefined || selector !== undefined || js !== undefined;
   if (label && !inPage) throw new ControlError('--frame には、--text、--selector、--js のどれかが要る。');
   if (gone && idle) throw new ControlError('--gone と --idle は一緒に使えない。');
@@ -831,31 +900,38 @@ async function checkWait(cdp: Cdp, conditions: WaitConditions, label: string | u
 }
 
 
-async function trace(page: Page, surface: Surface, args: string[]): Promise<string> {
+interface Recorder {
+  start(wc: WebContents): Promise<void>;
+  stop(wc: WebContents): Promise<string>;
+  /** --reload で、読み終えてから止めるまで待つ ms。 */
+  wait: number;
+}
+
+/** trace・profiler・coverage の start・stop・--reload。 */
+async function recordCommand(page: Page, surface: Surface, args: string[], name: string, recorder: Recorder): Promise<string> {
   const wc = page.webContents;
-  const save = takeOption(args, '--save');
   const reload = takeFlag(args, '--reload');
   const how = args[0];
   if (reload) {
     if (how !== undefined) throw new ControlError('--reload は start・stop と一緒に使わない。');
-    await startTrace(wc);
+    await recorder.start(wc);
     page.log.failure = undefined;
     wc.reload();
     try {
       await settled(surface);
-      await sleep(1000);
+      await sleep(recorder.wait);
     } catch (error) {
-      await stopTrace(wc, undefined).catch(() => {});
+      await recorder.stop(wc).catch(() => {});
       throw error;
     }
-    return `${surface.line()}\n${await stopTrace(wc, save)}`;
+    return `${surface.line()}\n${await recorder.stop(wc)}`;
   }
   if (how === 'start') {
-    await startTrace(wc);
-    return `${surface.line()}\n記録を始めた。ページを触ってから trace stop [--save <保存先>] で止める`;
+    await recorder.start(wc);
+    return `${surface.line()}\n記録を始めた。ページを触ってから ${name} stop で止める`;
   }
-  if (how === 'stop') return `${surface.line()}\n${await stopTrace(wc, save)}`;
-  throw new ControlError('trace start、trace stop [--save <保存先>]、trace --reload [--save <保存先>] のどれか。');
+  if (how === 'stop') return `${surface.line()}\n${await recorder.stop(wc)}`;
+  throw new ControlError(`${name} start、${name} stop、${name} --reload のどれか。`);
 }
 
 // MARK: requests
@@ -916,6 +992,7 @@ async function response(page: Page, args: string[], options: PageOptions): Promi
   const entry = recording?.log.find(integer(args[0]?.replace(/^#/, ''), '通信の番号'));
   if (!entry) throw new ControlError(`#${args[0]} の通信は記録にない。requests で番号を確かめること。`);
   const head = responseHead(entry);
+  if (entry.type === 'websocket') return `${head}\n${socketFramesText(entry, options.limit ?? 50)}`;
   let body: { body: string; base64Encoded: boolean };
   try {
     body = await responseBody(page.webContents, entry.session, entry.requestId);

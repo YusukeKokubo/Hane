@@ -638,6 +638,78 @@ test('credentials で HTTP の認証に答え、cert-errors で自己署名の�
   hane('cert-errors', 'check');
 });
 
+test('trace に操作の INP、inspect にイベントリスナー、profiler と coverage、check、要素の中のスクロール、IndexedDB と Cache Storage、WebSocket、state', () => {
+  hane('open', `${site}/inspect.html`);
+  hane('wait', '--js', 'document.getElementById("out") && indexedDB.databases().then((d) => d.length > 0)');
+
+  hane('trace', 'start');
+  hane('click', 'css=#slow');
+  const traced = hane('trace', 'stop');
+  assert.match(traced, /操作: \d+ 回。INP \d+/);
+  assert.match(traced, /click button#slow {2}\d+(\.\d)?ms（入力の待ち .*処理 (1[2-9]\d|[2-9]\d\d)(\.\d)?ms/);
+
+  const listeners = hane('inspect', 'css=#slow', '--listeners');
+  assert.match(listeners, /この要素\n {4}click {2}http:\/\/127\.0\.0\.1:\d+\/inspect\.html:\d+:\d+/);
+  assert.match(listeners, /document\n {4}keydown \(capture\)/);
+
+  hane('profiler', 'start');
+  hane('click', 'css=#slow');
+  const profiled = hane('profiler', 'stop');
+  // busy は JIT で呼んだ側に埋め込まれることがあるので、どちらで出てもよい。
+  assert.match(profiled, /(busy|\(無名\)) {2}http:\/\/127\.0\.0\.1:\d+\/inspect\.html:\d+:\d+/);
+  const coverage = hane('coverage', '--reload');
+  assert.match(coverage, /JS: 全 .* のうち使っていない/);
+  assert.match(coverage, /CSS .*inspect\.html/);
+  hane('wait', '--js', 'indexedDB.databases().then((d) => d.length > 0)');
+
+  assert.match(hane('check', 'role=checkbox[name=同意]'), /checked checkbox "同意"/);
+  assert.match(hane('check', 'role=checkbox[name=同意]'), /もう checked（押していない）/);
+  assert.match(hane('check', 'role=switch[name=通知]'), /checked switch "通知"/);
+  assert.match(hane('uncheck', 'role=switch[name=通知]'), /unchecked switch "通知"/);
+  assert.match(fails('check', 'css=#slow'), /チェックの状態を持たない/);
+
+  assert.match(hane('scroll', 'down', '30', '--in', 'text=中のボタン'), /scroll: div#list: 30 \/ \d+/);
+  assert.match(hane('scroll', 'right', '50', '--in', 'css=#wide'), /scroll: div#wide: 横 50 \/ \d+/);
+  assert.match(hane('wait', '--ms', '50'), /50ms 待った/);
+
+  assert.match(hane('storage', 'indexeddb'), /e2e-db（version 1）/);
+  assert.match(hane('storage', 'indexeddb', 'e2e-db'), /items {2}1 件 {2}keyPath "id"/);
+  assert.match(hane('storage', 'indexeddb', 'e2e-db', 'items'), /1 = \{"id":1,"name":"りんご"\}/);
+  assert.match(fails('storage', 'indexeddb', 'nothing'), /nothing というデータベースはない/);
+  assert.match(hane('storage', 'cache'), /e2e-cache {2}1 件/);
+  assert.match(hane('storage', 'cache', 'e2e-cache'), /GET http:\/\/127\.0\.0\.1:\d+\/cached\.txt {2}200 {2}text\/plain/);
+
+  // 開いた後の WebSocket だけが記録に入るので、記録しながら読み直す。
+  hane('requests', '--reload');
+  hane('wait', '--js', 'socket.readyState === 1');
+  hane('click', 'css=#send');
+  hane('wait', '--text', 'echo:hello');
+  const socket = hane('requests', '--type', 'websocket').match(/#(\d+) .*101\s+websocket\s+ws:\/\/127\.0\.0\.1:\d+\/socket/);
+  assert.ok(socket, hane('requests'));
+  const frames = hane('response', socket[1]!);
+  assert.match(frames, /→ 送った {2}hello/);
+  assert.match(frames, /← 受けた {2}echo:hello/);
+  hane('requests', '--stop');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-state-'));
+  try {
+    const file = path.join(dir, 'state.json');
+    hane('cookies', 'set', 'sid', 'abc', '--http-only');
+    hane('storage', 'local', 'set', 'token', 'xyz');
+    assert.match(hane('state', 'save', file), /cookie 1 個、http:\/\/127\.0\.0\.1:\d+ の localStorage 1 個/);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    hane('cookies', 'clear');
+    hane('storage', 'local', 'clear');
+    // 別の origin のページから読み込んでも、保存した origin の localStorage に入る。
+    hane('open', `http://localhost:${new URL(site).port}/smoke.html`);
+    assert.match(hane('state', 'load', file), /inspect\.html/);
+    assert.match(hane('cookies'), /sid=abc .*HttpOnly/);
+    assert.equal(hane('storage', 'local', 'get', 'token').split('\n').at(-1), 'xyz');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
   const pid = (text: string) => text.match(/^pid (\d+)/m)?.[1];
   const before = pid(hane('ui'));

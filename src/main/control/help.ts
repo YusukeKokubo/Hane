@@ -2,10 +2,10 @@
 export const pageHelp = `
 どの命令にも --tab <番号|名札> が付けられる（tabs の番号か、行の終わりの @… の名札。省くと選んでいるタブ）。
 番号は並びが変わるとずれるので、自分で開いたタブは名札で指すと取り違えない。眠っているタブには使えない。
-ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・heap・route・init-script・logpoint・record は使えない）。
+ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・profiler・coverage・heap・route・init-script・logpoint・record・state は使えない）。
 どの命令も --stdin を付けると、標準入力の中身を最後の引数にする（長い JavaScript や文章を、シェルの引用なしで渡せる）。
 例: hanectl eval --stdin < a.js、hanectl fill 3 --stdin < 本文.txt
-本物の入力（click・hover・drag・press・type・wheel・mouse・key）と screenshot・record は、窓に出ているタブにだけ効く。
+本物の入力（click・check・hover・drag・press・type・wheel・mouse・key）と screenshot・record は、窓に出ているタブにだけ効く。
 
 ページを読む
   snapshot [--limit N] [--role <役割>] [--name <部分一致>] [--in <CSSセレクタ>]
@@ -22,11 +22,14 @@ export const pageHelp = `
                          前に（絞らずに）取った snapshot と比べ、足された行（+ 今の番号つき）と消えた行（-）だけを出す。
                          押した後に何が出て何が消えたかを、一覧を読み直さずに知るのに使う。番号は振り直す。
                          前の snapshot がないか、その後にページが移っていれば、全部を出す
-  inspect <番号> [--css] [--style <名前,…|all>] [--limit N]
+  inspect <番号> [--css] [--listeners] [--style <名前,…|all>] [--limit N]
                          要素のタグと属性、文字、値、箱の位置（ページの左上から CSS の画素）、表示範囲の中か、
                          覆われているか、disabled・checked・フォーカス、主な計算後のスタイル、outerHTML（既定 2000 字まで）。
                          --style color,display で出すスタイルを選ぶ（all で全部）。--css は当たっている CSS のルールを、
-                         勝つほうから、ファイルと行つきで（ブラウザの既定のルールは数だけ）
+                         勝つほうから、ファイルと行つきで（ブラウザの既定のルールは数だけ）。
+                         --listeners はその要素と祖先（document と window も）のイベントリスナーを、種類と場所（URL:行:列。
+                         logpoint にそのまま渡せる）で出す。祖先は押す・打つ・入れるに関わるものだけ。押しても何も起きないときに、
+                         誰が受けているかを調べるのに使う
   text [--limit N] [--frame <フレーム>] [--grep <語>]
                          本文のテキスト。--frame 1.2 のように snapshot のフレームを指すと、その中の本文。
                          --grep は、その語を含む行だけを行番号つきで（大文字と小文字は区別しない）
@@ -41,11 +44,13 @@ export const pageHelp = `
                          読み込みの後まで続く通信は数えられない。
                          --timeout は既定 10 秒、最大 100 秒。読み込みの途中でも、中の枠が読み込み中でも確かめる。
                          時間切れは失敗で、最後に見えた状態と、操作できる要素の数・本文の字数・読み込みの様子を出す
+  wait --ms <ミリ秒>        決まった時間だけ待つ（batch の中で、アニメーションが終わるのを待つなど）。ほかの条件とは一緒に使えない
   wait --download [--timeout 秒]
                          まだ受け取っていないダウンロードが終わるのを待ち、保存先を返す（始まっていなければ始まるのも待つ。
                          --timeout の既定は 30 秒）。click の返事に「ダウンロードが始まった」と出たら使う。一覧は downloads
-  scroll [down|up|top|bottom|pagedown|pageup|<番号>] [画素]
-                         ページをスクロールする。番号なら、その要素を画面の中へ
+  scroll [down|up|left|right|top|bottom|pagedown|pageup|<番号>] [画素] [--in <番号>]
+                         ページをスクロールする。番号なら、その要素を画面の中へ。--in はその要素か、いちばん近い
+                         スクロールできる祖先（一覧やダイアログの中など）を動かす。返事に動かした要素と、今の位置と一番端の位置
   screenshot [--full] [--on <番号>] [--hidpi] [--annotate] [--compare <前の画像>] <保存先>
                          見えている所を PNG で撮る。--full はページの下まで全部、--on はその要素だけ。
                          CSS の画素で撮るので、画像の中の位置をそのまま click x,y に渡せる。
@@ -67,6 +72,17 @@ cookie と保存データ（選んでいるページのもの）
                          ページに送られる cookie を一覧する（値は 60 字まで）・足す・消す。HttpOnly も読み書きできる
   storage local|session [get <鍵>|set <鍵> <値>|delete <鍵>|clear]
                          主フレームの localStorage・sessionStorage を一覧する（値は 200 字まで）・読む・書く・消す
+  storage indexeddb [<データベース> [<object store>]] [--limit N]
+                         主フレームの IndexedDB のデータベースの一覧、その中の object store（件数、keyPath、index）、
+                         中身（鍵 = 値を JSON で。既定 20 件）。読むだけ
+  storage cache [<名前>] [--limit N]
+                         Cache Storage（Service Worker が使うもの）のキャッシュの一覧と、中の URL・状態・型（既定 20 件）
+  state save <保存先> | state load <ファイル>
+                         ログインの状態（ページのサイトの cookie を、サブドメインの分も含めて全部と、ページの origin の
+                         localStorage）を JSON に書き出す・読み込む。普段使いの実体でログインしたサイトを、開発用の実体で
+                         確かめるのに使う（例: HANE_INSTANCE=default hanectl state save /tmp/s.json の後、dev で state load）。
+                         ファイルには鍵が入るので持ち主だけが読める形で書き、使い終えたら消す。load は開発用の実体だけで、
+                         origin のページを開いて localStorage を入れ、保存したときのページを開く
 
 ページを操作する（番号は直前の snapshot のもの）
   要素を番号で指す所（click・hover・drag・fill・choose・upload・scroll・inspect・press --on・type --on・screenshot --on）は、
@@ -85,6 +101,9 @@ cookie と保存データ（選んでいるページのもの）
                          visibility: hidden や pointer-events: none など、押せなかったわけが分かれば併せて出す。
                          --with opt や --with cmd+shift で修飾キーを押しながら。
                          裏のタブでは、番号の要素にページの中で作った click を送る（isTrusted は false）
+  check <番号> | uncheck <番号>
+                         チェックボックス・ラジオ・スイッチ（aria-checked・aria-pressed）が違う状態のときだけ押し、
+                         押した後にその状態になったかを確かめる（すでにそうなら押さない）
   choose <番号> <名前>     一覧（combobox やメニューのボタン）を押して開き、名前の項目を押す。名前は同じものを先に、
                          なければ部分一致で探す。開くと番号が振り直されるので、前の snapshot の番号で項目を押さずにこれを使う。
                          select 要素は開かずに選ぶ。見つからないか一つに決まらなければ、項目を新しい番号で並べて断る
@@ -154,7 +173,8 @@ cookie と保存データ（選んでいるページのもの）
   requests --har <保存先> [--failed] [--url <部分一致>] [--type <種類,…>]
                          記録を HAR で書き出す（応答の中身は入れない）
   response <番号> [--save <保存先>] [--limit N]
-                         その通信の頼みと応答の頭、中身（記録中だけ）。--save で中身をそのまま書き出す
+                         その通信の頼みと応答の頭、中身（記録中だけ）。--save で中身をそのまま書き出す。
+                         WebSocket（requests の種類が websocket）なら、送り受けしたフレームを新しいほう 50 個（--limit で変える）
   trace --reload [--save <保存先>]
                          パフォーマンスを記録しながら読み直し、読み終えて 1 秒で止めて要約する（FCP・LCP・CLS、
                          LCP の要素とその内訳（最初の 1 バイトまで・画像を読み始めるまで・画像の読み込み・描画まで）、
@@ -162,7 +182,15 @@ cookie と保存データ（選んでいるページのもの）
                          ページのメインスレッドが種類ごとに働いた時間、50ms を超えたタスクとその中身、スクリプトの URL ごとの時間）。
                          --save で DevTools の Performance に読み込める JSON を書き出す
   trace start | trace stop [--save <保存先>]
-                         記録を始める・止めて要約する（その間にページを触って重さを測る）
+                         記録を始める・止めて要約する（その間にページを触って重さを測る）。触った操作（押す・打つ）があれば、
+                         INP（操作から次の描画までの最長）と、長い操作 5 つの内訳（入力の待ち・処理・描画まで）と要素を出す
+  profiler --reload | profiler start | profiler stop [--save <保存先>]
+                         主フレームのプロセスの JS を 0.1ms おきに標本を取って記録し、自分の時間が長い関数（呼んだ先も含む時間、
+                         場所は URL:行:列）と URL ごとの時間を出す。--save で .cpuprofile を書き出す（DevTools に読み込める）。
+                         trace より軽く、どの関数が重いかまで分かる
+  coverage --reload | coverage start | coverage stop [--limit N]
+                         記録の間に使われなかった JS と CSS の量を、ファイルごとに多い順に出す（主フレームのプロセスの分だけ）。
+                         記録の前に走った JS は数えにくいので、読み込みの分は --reload で測る
   heap <保存先> [--compare <前の保存先>]
                          主フレームのプロセスの JS ヒープのスナップショットを書き出し（DevTools の Memory に読み込める）、
                          型ごとの数と大きさ、文書から外れた DOM の数を要約する。--compare は前に撮ったものと、

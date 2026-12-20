@@ -5,7 +5,11 @@ import { Cdp } from './cdp.ts';
 import { RequestLog } from './requests.ts';
 
 const holder = 'requests';
-const events = ['Network.requestWillBeSent', 'Network.responseReceived', 'Network.loadingFinished', 'Network.loadingFailed', 'Page.frameNavigated'];
+const events = [
+  'Network.requestWillBeSent', 'Network.responseReceived', 'Network.loadingFinished', 'Network.loadingFailed', 'Page.frameNavigated',
+  'Network.webSocketCreated', 'Network.webSocketWillSendHandshakeRequest', 'Network.webSocketHandshakeResponseReceived',
+  'Network.webSocketFrameSent', 'Network.webSocketFrameReceived', 'Network.webSocketFrameError', 'Network.webSocketClosed',
+];
 
 interface Recording {
   log: RequestLog;

@@ -52,17 +52,42 @@ export async function stopTrace(wc: WebContents, file: string | undefined): Prom
     });
     await cdp.send('Tracing.end');
     await complete;
-  } finally {
+  } catch (error) {
     off();
     cdp.release(holder);
+    throw error;
   }
+  off();
   const pids = pagePids(wc);
-  const lines = [traceText(summarizeTrace(events, pids.size > 0 ? pids : undefined))];
+  const summary = summarizeTrace(events, pids.size > 0 ? pids : undefined);
+  let nodes: Map<number, string>;
+  try {
+    nodes = await describeNodes(cdp, (summary.interactions ?? []).slice(0, 5).map((i) => i.nodeId));
+  } finally {
+    cdp.release(holder);
+  }
+  const lines = [traceText(summary, nodes)];
   if (file) {
     fs.writeFileSync(file, JSON.stringify({ traceEvents: events }));
     lines.push(`${file} に書き出した（${(fs.statSync(file).size / 1024 / 1024).toFixed(1)}MB。DevTools の Performance に読み込める）`);
   }
   return lines.join('\n');
+}
+
+/** 主フレームのプロセスの要素だけ引ける（別のサイトの iframe の要素や、もう外れた要素は引けない）。 */
+async function describeNodes(cdp: Cdp, ids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  for (const id of new Set(ids)) {
+    if (!id) continue;
+    try {
+      const { node } = await cdp.send('DOM.describeNode', { backendNodeId: id });
+      const attributes = new Map<string, string>();
+      for (let i = 0; i + 1 < (node.attributes ?? []).length; i += 2) attributes.set(node.attributes[i], node.attributes[i + 1]);
+      const cls = attributes.get('class')?.trim().split(/\s+/)[0];
+      out.set(id, `${node.localName || node.nodeName}${attributes.get('id') ? `#${attributes.get('id')}` : ''}${cls ? `.${cls}` : ''}`);
+    } catch {}
+  }
+  return out;
 }
 
 function pagePids(wc: WebContents): Set<number> {

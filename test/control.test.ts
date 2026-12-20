@@ -5,9 +5,11 @@ import { helpFor, nearCommands } from '../src/main/control/help.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
 import { formatSnapshot, type AxNode, type FrameDump } from '../src/main/control/snapshot.ts';
-import { RequestLog, parseFilter, requestsHar, requestsJson, requestsText, responseHead } from '../src/main/control/requests.ts';
+import { RequestLog, parseFilter, requestsHar, requestsJson, requestsText, responseHead, socketFramesText } from '../src/main/control/requests.ts';
 import { diffLines } from '../src/main/control/snapshotDiff.ts';
-import { compareHeaps, heapComparisonText, summarizeHeap, summarizeTrace, traceText, type TraceEvent } from '../src/main/control/perfSummary.ts';
+import {
+  compareHeaps, coverageText, cssUsage, heapComparisonText, profileText, scriptUsage, summarizeHeap, summarizeProfile, summarizeTrace, traceText, type TraceEvent,
+} from '../src/main/control/perfSummary.ts';
 import { guessContentType, matchesPattern } from '../src/main/control/route.ts';
 import { parseStorage } from '../src/main/control/storage.ts';
 
@@ -457,4 +459,82 @@ test('trace の要約: LCP の要素と内訳、FCP より前に描画を止め�
   const text = traceText(s);
   assert.match(text, /LCP の要素: IMG http:\/\/a\/b\.png\n  内訳: 最初の 1 バイトまで 20ms、画像を読み始めるまで 10ms、画像の読み込み 60ms、描画まで 110ms/);
   assert.match(text, /描画を止めた通信: 1 個[^\n]*\n  30〜80ms  http:\/\/a\/a\.css/);
+});
+
+test('trace: 同じ interactionId の事象を一つの操作にまとめ、INP と内訳を出す', () => {
+  const timing = (type: string, interactionId: number, data: object, ts = 10_000) =>
+    ({ name: 'EventTiming', ph: 'b', ts, pid: 1, tid: 1, args: { data: { type, interactionId, frame: 'F', nodeId: 7, ...data } } }) as TraceEvent;
+  const events: TraceEvent[] = [
+    { name: 'thread_name', ph: 'M', ts: 0, pid: 1, tid: 1, args: { name: 'CrRendererMain' } },
+    { name: 'RunTask', ph: 'X', ts: 1000, dur: 10, pid: 1, tid: 1 },
+    timing('pointerover', 0, { timeStamp: 90, processingStart: 91, processingEnd: 92, duration: 16 }),
+    timing('pointerdown', 5, { timeStamp: 100, processingStart: 102, processingEnd: 103, duration: 184 }),
+    timing('click', 5, { timeStamp: 101, processingStart: 104, processingEnd: 254, duration: 184 }),
+    { name: 'EventTiming', ph: 'e', ts: 20_000, pid: 1, tid: 1 },
+    timing('keydown', 9, { timeStamp: 500, processingStart: 500, processingEnd: 502, duration: 32 }, 40_000),
+  ];
+  const s = summarizeTrace(events, new Set([1]));
+  assert.equal(s.interactions!.length, 2);
+  assert.deepEqual(s.interactions![0], { type: 'click', nodeId: 7, start: 9, duration: 184, inputDelay: 2, processing: 152, presentation: 31 });
+  const text = traceText(s, new Map([[7, 'button#go']]));
+  assert.match(text, /操作: 2 回。INP 184ms/);
+  assert.match(text, /click button#go {2}184ms（入力の待ち 2ms、処理 152ms、描画まで 31ms）/);
+});
+
+test('profiler: 標本から関数ごとの自分の時間と、呼んだ先も含む時間を数える', () => {
+  const frame = (functionName: string, url = 'http://a/app.js', lineNumber = 0) => ({ functionName, url, lineNumber, columnNumber: 4, scriptId: '1' });
+  const s = summarizeProfile({
+    nodes: [
+      { id: 1, callFrame: frame('(root)', ''), children: [2, 4] },
+      { id: 2, callFrame: frame('outer', 'http://a/app.js', 9), children: [3] },
+      { id: 3, callFrame: frame('inner', 'http://a/lib.js', 1) },
+      { id: 4, callFrame: frame('(idle)', '') },
+    ],
+    startTime: 0,
+    endTime: 10_000,
+    samples: [3, 3, 2, 4, 3],
+    timeDeltas: [0, 1000, 1000, 1000, 5000],
+  });
+  assert.equal(s.busy, 3);
+  assert.deepEqual(s.functions.map((f) => [f.name, f.where, f.self, f.total]), [
+    ['inner', 'http://a/lib.js:2:5', 2, 2],
+    ['outer', 'http://a/app.js:10:5', 1, 3],
+  ]);
+  assert.deepEqual(s.urls, [['http://a/lib.js', 2], ['http://a/app.js', 1]]);
+  assert.match(profileText(s), /JS を走らせていた時間 3ms/);
+});
+
+test('coverage: 入れ子の範囲は内側が勝ち、CSS はルールの範囲を数え、使っていない量の多い順に並べる', () => {
+  // 全体 100 字のうち、呼ばれなかった関数（20〜60）の中で呼ばれた部分（30〜40）がある。
+  const js = scriptUsage({ url: 'http://a/app.js', functions: [
+    { ranges: [{ startOffset: 0, endOffset: 100, count: 1 }] },
+    { ranges: [{ startOffset: 20, endOffset: 60, count: 0 }] },
+    { ranges: [{ startOffset: 30, endOffset: 40, count: 1 }] },
+  ] });
+  assert.deepEqual(js, { used: 70, total: 100 });
+  const css = cssUsage(
+    [{ styleSheetId: 's', startOffset: 0, endOffset: 30, used: true }, { styleSheetId: 's', startOffset: 30, endOffset: 200, used: false }],
+    new Map([['s', { url: 'http://a/app.css', length: 200 }]]),
+  );
+  assert.deepEqual(css, [{ kind: 'CSS', url: 'http://a/app.css', used: 30, total: 200 }]);
+  const text = coverageText([{ kind: 'JS', url: 'http://a/app.js', ...js }, ...css]);
+  assert.match(text, /JS: 全 0.1KB のうち使っていない 0.0KB（30%）/);
+  const order = text.split('\n').filter((l) => l.includes('http://'));
+  assert.match(order[0]!, /CSS .*85%.*app.css/);
+});
+
+test('requests: WebSocket の送り受けを記録し、response でフレームを読める', () => {
+  const log = new RequestLog();
+  log.receive('Network.webSocketCreated', { requestId: 'w', url: 'ws://a/socket' }, '');
+  log.receive('Network.webSocketWillSendHandshakeRequest', { requestId: 'w', timestamp: 1, wallTime: 1000, request: { headers: { Upgrade: 'websocket' } } }, '');
+  log.receive('Network.webSocketHandshakeResponseReceived', { requestId: 'w', timestamp: 1.01, response: { status: 101, statusText: 'Switching Protocols', headers: {} } }, '');
+  log.receive('Network.webSocketFrameSent', { requestId: 'w', timestamp: 1.1, response: { opcode: 1, mask: true, payloadData: 'hello' } }, '');
+  log.receive('Network.webSocketFrameReceived', { requestId: 'w', timestamp: 1.2, response: { opcode: 1, mask: false, payloadData: 'echo:hello' } }, '');
+  const entry = log.find(1)!;
+  assert.equal(entry.type, 'websocket');
+  assert.match(requestsText(log, parseFilter(undefined, undefined), 10), /101\s+websocket\s+ws:\/\/a\/socket/);
+  const frames = socketFramesText(entry, 50);
+  assert.match(frames, /\+100ms → 送った {2}hello/);
+  assert.match(frames, /\+200ms ← 受けた {2}echo:hello/);
+  assert.match(socketFramesText(entry, 1), /古い 1 個は省略/);
 });
