@@ -423,9 +423,10 @@ test('User-Agent、動きを減らす設定、位置、足す頭、タイムゾ�
   const [timezone, language] = evaluate(zone) as string[];
   hane('emulate', '--ua', 'HaneTest/1', '--reduced-motion', '--geo', '35.0,137.1', '--headers', '{"x-hane":"1"}', '--timezone', 'America/New_York', '--locale', 'fr-FR');
   assert.deepEqual(evaluate(zone), ['America/New_York', 'fr-FR']);
+  assert.equal(evaluate('return fetch("/headers").then((r) => r.json()).then((h) => h["accept-language"])'), 'fr-FR');
   // 真似ている最中に別の値へ替えられる。
-  hane('emulate', '--timezone', 'Europe/London');
-  assert.equal((evaluate(zone) as string[])[0], 'Europe/London');
+  hane('emulate', '--timezone', 'Europe/London', '--locale', 'de-DE');
+  assert.deepEqual(evaluate(zone), ['Europe/London', 'de-DE']);
   const read = `return (async () => [
     navigator.userAgent,
     matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -447,6 +448,14 @@ test('ページのスクリプトより先に走る JS を登録し、外せる'
   hane('reload');
   // 本文が読まれる前に走っている。
   assert.deepEqual(evaluate('return [window.__early, Date.now()]'), [true, 0]);
+  // 同じサイトの iframe にも効く。
+  const sameSite = `return new Promise((ok) => { const f = document.createElement('iframe'); f.src = '/smoke.html'; f.onload = () => ok(f.contentWindow.__early); document.body.append(f); })`;
+  assert.equal(evaluate(sameSite), true);
+  // 別のサイトの iframe には効かない。
+  hane('open', `${site}/cross.html`);
+  hane('wait', '--js', 'true', '--frame', '1');
+  assert.equal(evaluate('return window.__early ?? null', '--frame', '1'), null);
+  assert.equal(evaluate('return window.__early'), true);
   assert.match(hane('init-script', '--clear'), /1 個外した/);
   hane('reload');
   assert.equal(evaluate('return window.__early ?? null'), null);
