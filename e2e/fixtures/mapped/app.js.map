@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["src/app.ts"],
+  "sourcesContent": ["// The source of mapped/app.js (minified with a source map). Rebuild with:\n// npx esbuild e2e/fixtures/mapped/src/app.ts --bundle --minify --sourcemap --outfile=e2e/fixtures/mapped/app.js\nfunction explode(reason: string): never {\n  throw new Error(`mapped failure: ${reason}`);\n}\n\nfunction onBoom(): void {\n  explode('button');\n}\n\ndocument.getElementById('boom')!.addEventListener('click', onBoom);\n\n// Pushes the content down after the first paint, so the trace has a layout shift.\nsetTimeout(() => {\n  const banner = document.createElement('div');\n  banner.id = 'late-banner';\n  banner.style.height = '120px';\n  banner.textContent = 'late banner';\n  document.body.prepend(banner);\n}, 300);\n"],
+  "mappings": "mBAEA,SAASA,EAAQC,EAAuB,CACtC,MAAM,IAAI,MAAM,mBAAmBA,CAAM,EAAE,CAC7C,CAEA,SAASC,GAAe,CACtBF,EAAQ,QAAQ,CAClB,CAEA,SAAS,eAAe,MAAM,EAAG,iBAAiB,QAASE,CAAM,EAGjE,WAAW,IAAM,CACf,IAAMC,EAAS,SAAS,cAAc,KAAK,EAC3CA,EAAO,GAAK,cACZA,EAAO,MAAM,OAAS,QACtBA,EAAO,YAAc,cACrB,SAAS,KAAK,QAAQA,CAAM,CAC9B,EAAG,GAAG",
+  "names": ["explode", "reason", "onBoom", "banner"]
+}

@@ -710,6 +710,50 @@ test('trace に操作の INP、inspect にイベントリスナー、profiler �
   }
 });
 
+test('ソースマップで元の場所を添え、trace に文書の取得・ずれ・ホストごと、emulate の端末と回線、JPEG の screenshot、route --type、snapshot --diff --across', () => {
+  const port = new URL(site).port;
+  hane('open', `${site}/mapped.html`);
+  assert.match(hane('inspect', 'css=#boom', '--listeners'), /click {2}http:\/\/127\.0\.0\.1:\d+\/mapped\/app\.js:1:\d+ → src\/app\.ts:7:\d+/);
+  hane('logs', '--clear');
+  hane('click', 'css=#boom');
+  assert.match(hane('logs'), /at n \(http:[^)]*\/mapped\/app\.js:1:\d+ → src\/app\.ts:4:\d+\)/);
+
+  const trace = hane('trace', '--reload');
+  assert.match(trace, /文書の取得: 200 [^\n]*mapped\.html\n  内訳: [^\n]*サーバーの応答待ち [\d.]+ms/);
+  assert.match(trace, /レイアウトのずれ[^\n]*\n  \+[\d.]+ms  [\d.]+  ずれた要素: \S/);
+  assert.match(trace, new RegExp(`127\\.0\\.0\\.1:${port}（このページ）`));
+  assert.match(trace, new RegExp(`1 件 .* localhost:${port}`));
+
+  assert.match(hane('emulate', '--device', 'iphone', '--net', 'fast-4g'), /端末 iphone、大きさ 393x852（3 倍）（モバイル、タッチ）.*Fast 4G/);
+  assert.deepEqual(evaluate('[screen.width, devicePixelRatio, navigator.userAgent.includes("iPhone")]'), [393, 3, true]);
+  assert.match(fails('emulate', '--net', '5g'), /--net は/);
+  hane('emulate', '--reset');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-shot-'));
+  try {
+    const jpeg = path.join(dir, 'a.jpg');
+    assert.match(hane('screenshot', '--quality', '50', jpeg), /JPEG 品質 50/);
+    assert.deepEqual([...fs.readFileSync(jpeg).subarray(0, 2)], [0xff, 0xd8]);
+    assert.match(fails('screenshot', '--compare', path.join(dir, 'x.png'), path.join(dir, 'b.jpg')), /PNG で撮るときだけ/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  hane('route', '*', '--type', 'image', '--abort');
+  hane('reload');
+  assert.equal(evaluate('document.querySelector("img").naturalWidth'), 0);
+  // 画像だけを止め、スクリプトは走る。
+  hane('wait', '--selector', '#late-banner');
+  assert.match(hane('route'), /\*（image） {2}止める {2}当たった [1-9]/);
+  hane('unroute');
+
+  hane('snapshot');
+  hane('open', `${site}/second.html`);
+  const diff = hane('snapshot', '--diff', '--across');
+  assert.match(diff, /前の snapshot から 足された行 \d+、消えた行 [1-9]/);
+  assert.match(diff, /^-.*投げる/m);
+});
+
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
   const pid = (text: string) => text.match(/^pid (\d+)/m)?.[1];
   const before = pid(hane('ui'));

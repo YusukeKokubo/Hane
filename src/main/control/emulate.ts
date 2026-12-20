@@ -9,7 +9,11 @@ export interface Emulation {
   scheme?: 'dark' | 'light';
   size?: { width: number; height: number };
   mobile?: boolean;
-  network?: 'offline' | 'slow';
+  /** 画面の画素の倍率。0 は窓のまま。 */
+  scale?: number;
+  /** --device で選んだ端末の名前。 */
+  device?: string;
+  network?: Network;
   cpu?: number;
   userAgent?: string;
   geo?: { latitude: number; longitude: number };
@@ -23,6 +27,33 @@ export interface Emulation {
 
 const states = new WeakMap<WebContents, Emulation>();
 
+type Network = 'offline' | keyof typeof networks;
+
+/** 回線の真似。slow は前からある 400ms・400kbps、ほかは DevTools と同じ値（遅れは ms、速さはバイト毎秒）。 */
+const networks = {
+  slow: { latency: 400, download: 50_000, upload: 50_000, label: '遅い回線（400ms、400kbps）' },
+  'slow-3g': { latency: 2000, download: 50_000, upload: 50_000, label: 'Slow 3G（2000ms、400kbps）' },
+  'fast-3g': { latency: 562.5, download: 180_000, upload: 84_375, label: 'Fast 3G（563ms、1.44Mbps）' },
+  'slow-4g': { latency: 562.5, download: 180_000, upload: 84_375, label: 'Slow 4G（563ms、1.44Mbps）' },
+  'fast-4g': { latency: 165, download: 1_012_500, upload: 168_750, label: 'Fast 4G（165ms、8.1Mbps）' },
+};
+
+/** 端末の真似。大きさは CSS の画素。User-Agent の Chrome の版は Electron の Chromium に合わせる。 */
+const devices: Record<string, { width: number; height: number; scale: number; userAgent: () => string }> = {
+  iphone: {
+    width: 393, height: 852, scale: 3,
+    userAgent: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  },
+  android: {
+    width: 412, height: 915, scale: 2.625,
+    userAgent: () => `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Mobile Safari/537.36`,
+  },
+  ipad: {
+    width: 820, height: 1180, scale: 2,
+    userAgent: () => 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  },
+};
+
 /** 引数を読む。何も指していなければ undefined（今の様子を見るだけ）。 */
 export function parseEmulation(args: string[]): Emulation | 'reset' | undefined {
   if (takeFlag(args, '--reset')) return 'reset';
@@ -35,12 +66,25 @@ export function parseEmulation(args: string[]): Emulation | 'reset' | undefined 
     if (!match) throw new ControlError(`--size は 幅x高さ で指すこと: ${size}`);
     change.size = { width: Number(match[1]), height: Number(match[2]) };
   }
+  const device = takeOption(args, '--device');
+  if (device !== undefined) {
+    const d = devices[device];
+    if (!d) throw new ControlError(`--device は ${Object.keys(devices).join('・')} のどれか: ${device}`);
+    Object.assign(change, { device, size: change.size ?? { width: d.width, height: d.height }, scale: d.scale, mobile: true });
+    change.userAgent = d.userAgent();
+  }
   if (takeFlag(args, '--mobile')) change.mobile = true;
   if (takeFlag(args, '--offline')) change.network = 'offline';
   if (takeFlag(args, '--slow')) change.network = 'slow';
+  const net = takeOption(args, '--net');
+  if (net !== undefined) {
+    if (net !== 'offline' && !(net in networks && net !== 'slow')) throw new ControlError(`--net は slow-3g・fast-3g・slow-4g・fast-4g・offline のどれか: ${net}`);
+    change.network = net as Network;
+  }
   const cpu = takeOption(args, '--cpu');
   if (cpu !== undefined) change.cpu = integer(cpu, '--cpu');
   const ua = takeOption(args, '--ua');
+  // --device と一緒に指したら、こちらを使う。
   if (ua !== undefined) change.userAgent = ua;
   const geo = takeOption(args, '--geo');
   if (geo !== undefined) {
@@ -87,9 +131,10 @@ export function emulationText(wc: WebContents): string {
   if (!state) return '真似ていない';
   const parts = [
     state.scheme && `外観 ${state.scheme}`,
-    (state.size || state.mobile) && `大きさ ${state.size?.width ?? 390}x${state.size?.height ?? 844}${state.mobile ? '（モバイル、タッチ）' : ''}`,
+    state.device && `端末 ${state.device}`,
+    (state.size || state.mobile) && `大きさ ${state.size?.width ?? 390}x${state.size?.height ?? 844}${state.scale ? `（${state.scale} 倍）` : ''}${state.mobile ? '（モバイル、タッチ）' : ''}`,
     state.network === 'offline' && '回線なし',
-    state.network === 'slow' && '遅い回線（400ms、400kbps）',
+    state.network && state.network !== 'offline' && networks[state.network].label,
     state.cpu && `CPU 1/${state.cpu}`,
     state.userAgent && `User-Agent "${state.userAgent}"`,
     state.geo && `位置 ${state.geo.latitude},${state.geo.longitude}`,
@@ -141,16 +186,17 @@ export async function emulate(wc: WebContents, change: Emulation | 'reset'): Pro
   if (state.size || state.mobile) {
     const width = state.size?.width ?? 390;
     const height = state.size?.height ?? 844;
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: state.mobile ?? false });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: state.scale ?? 0, mobile: state.mobile ?? false });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: state.mobile ?? false });
   }
   if (state.network) {
+    const n = state.network === 'offline' ? undefined : networks[state.network];
     await cdp.send('Network.enable');
     await cdp.send('Network.emulateNetworkConditions', {
       offline: state.network === 'offline',
-      latency: state.network === 'slow' ? 400 : 0,
-      downloadThroughput: state.network === 'slow' ? 50_000 : -1,
-      uploadThroughput: state.network === 'slow' ? 50_000 : -1,
+      latency: n?.latency ?? 0,
+      downloadThroughput: n?.download ?? -1,
+      uploadThroughput: n?.upload ?? -1,
     });
   }
   if (state.cpu) await cdp.send('Emulation.setCPUThrottlingRate', { rate: state.cpu });

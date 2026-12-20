@@ -43,6 +43,49 @@ export interface TraceSummary {
   blocking?: { url: string; start: number; end: number }[];
   /** 押す・打つなどの操作（EventTiming の interactionId ごと）。長い順。 */
   interactions?: Interaction[];
+  /** 入力の直後でないレイアウトのずれ。大きい順に 5 つ。 */
+  shifts?: Shift[];
+  /** 主フレームの文書（HTML）の取得。 */
+  document?: DocumentRequest;
+  /** 通信とスクリプトの時間をホストごとにまとめたもの。転送量の多い順。 */
+  hosts?: HostUsage[];
+}
+
+export interface Shift {
+  /** 読み込みの始まりから（読み込みがなければ記録の始まりから）。 */
+  start: number;
+  score: number;
+  /** ずれた要素の backendNodeId。 */
+  nodeIds: number[];
+}
+
+export interface DocumentRequest {
+  url: string;
+  status?: number;
+  protocol?: string;
+  redirects: number;
+  /** リダイレクトにかかった時間（ms）。 */
+  redirectTime: number;
+  /** 転送した大きさと、伸ばした後の大きさ（バイト）。 */
+  transferred?: number;
+  size?: number;
+  /** content-encoding。なければ圧縮なし。 */
+  encoding?: string;
+  /** 各段の時間（ms）。使わなかった段（接続の使い回しなど）はない。 */
+  dns?: number;
+  connect?: number;
+  tls?: number;
+  /** 頼みを送り終えてから、応答の頭が届き始めるまで。 */
+  wait?: number;
+}
+
+export interface HostUsage {
+  host: string;
+  requests: number;
+  /** 転送した大きさ（バイト）。 */
+  bytes: number;
+  /** そのホストのスクリプトがメインスレッドで働いた時間（ms）。 */
+  script: number;
 }
 
 /** 操作から次の描画までの時間と、その内訳（ms）。INP はこのうち最も長いもの（操作が 50 回未満のとき）。 */
@@ -174,8 +217,101 @@ export function summarizeTrace(events: TraceEvent[], pids?: Set<number>): TraceS
       .sort((a, b) => b.end - a.end);
     const shifts = events.filter((e) => e.name === 'LayoutShift' && e.ts >= navigation.ts && !e.args?.data?.had_recent_input && (pages.size === 0 || pages.has(e.pid)));
     summary.cls = Math.round(shifts.reduce((sum, e) => sum + (e.args?.data?.weighted_score_delta ?? e.args?.data?.score ?? 0), 0) * 1000) / 1000;
+    const doc = documentOf(events, navigation);
+    if (doc) summary.document = doc;
   }
+  const origin = navigation?.ts ?? first;
+  const shifts = events
+    .filter((e) => e.name === 'LayoutShift' && !e.args?.data?.had_recent_input && e.ts >= origin && (pages.size === 0 || pages.has(e.pid)))
+    .map((e) => ({
+      start: ms(e.ts - origin),
+      score: Math.round((e.args.data.weighted_score_delta ?? e.args.data.score ?? 0) * 10000) / 10000,
+      nodeIds: (e.args.data.impacted_nodes ?? []).map((n: any) => Number(n.node_id)).filter(Boolean),
+    }))
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+  if (shifts.length > 0) summary.shifts = shifts;
+  const hosts = hostsOf(events, scripts);
+  if (hosts.length > 0) summary.hosts = hosts;
   return summary;
+}
+
+function hostOf(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    return /^(https?|wss?):$/.test(u.protocol) ? u.host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 通信の数と転送量、スクリプトの時間（URL ごとの時間をまとめる）をホストごとに。 */
+function hostsOf(events: TraceEvent[], scripts: ReadonlyMap<string, number>): HostUsage[] {
+  const requests = new Map<string, string>();
+  const bytes = new Map<string, number>();
+  const finished = new Map<string, number>();
+  for (const e of events) {
+    const data = e.args?.data;
+    if (!data?.requestId) continue;
+    if (e.name === 'ResourceSendRequest' && data.url) requests.set(data.requestId, data.url);
+    else if (e.name === 'ResourceReceivedData') bytes.set(data.requestId, (bytes.get(data.requestId) ?? 0) + (data.encodedDataLength ?? 0));
+    else if (e.name === 'ResourceFinish' && data.encodedDataLength > 0) finished.set(data.requestId, data.encodedDataLength);
+  }
+  const hosts = new Map<string, HostUsage>();
+  const usage = (host: string) => {
+    const h = hosts.get(host) ?? { host, requests: 0, bytes: 0, script: 0 };
+    hosts.set(host, h);
+    return h;
+  };
+  for (const [id, url] of requests) {
+    const host = hostOf(url);
+    if (!host) continue;
+    const h = usage(host);
+    h.requests++;
+    // ResourceFinish の転送量が応答の頭の分しかないことがある（HTTP/1.0 など）ので、受け取った分の合計と大きいほう。
+    h.bytes += Math.max(finished.get(id) ?? 0, bytes.get(id) ?? 0);
+  }
+  for (const [url, time] of scripts) {
+    const host = hostOf(url);
+    if (host) usage(host).script += time;
+  }
+  return [...hosts.values()]
+    .map((h) => ({ ...h, script: Math.round(h.script / 100) / 10 }))
+    .sort((a, b) => b.bytes - a.bytes || b.script - a.script)
+    .slice(0, 8);
+}
+
+/** 主フレームの文書の取得の内訳。requestId は navigationId と同じ。リダイレクトは同じ requestId の ResourceSendRequest が続く。 */
+function documentOf(events: TraceEvent[], navigation: TraceEvent): DocumentRequest | undefined {
+  const id = navigation.args?.data?.navigationId;
+  if (!id) return undefined;
+  const mine = events.filter((e) => e.args?.data?.requestId === id);
+  const sends = mine.filter((e) => e.name === 'ResourceSendRequest');
+  const response = mine.find((e) => e.name === 'ResourceReceiveResponse')?.args.data;
+  const last = sends.at(-1);
+  if (!last || !response) return undefined;
+  const round = (n: number) => Math.round(n * 10) / 10;
+  const span = (start: number, end: number) => (start >= 0 && end >= start ? round(end - start) : undefined);
+  const t = response.timing ?? {};
+  const header = (name: string) => (response.headers as { name: string; value: string }[] | undefined)?.find((h) => h.name.toLowerCase() === name)?.value;
+  const finish = mine.find((e) => e.name === 'ResourceFinish')?.args.data;
+  const received = mine.filter((e) => e.name === 'ResourceReceivedData').reduce((sum, e) => sum + (e.args.data.encodedDataLength ?? 0), 0);
+  const doc: DocumentRequest = {
+    url: String(last.args.data.url),
+    status: response.statusCode,
+    protocol: response.protocol,
+    redirects: sends.length - 1,
+    redirectTime: sends.length > 1 ? Math.round((last.ts - sends[0]!.ts) / 100) / 10 : 0,
+    transferred: Math.max(finish?.encodedDataLength ?? 0, received) || undefined,
+    size: finish?.decodedBodyLength,
+    encoding: header('content-encoding'),
+    dns: span(t.dnsStart, t.dnsEnd),
+    connect: span(t.connectStart, t.sslStart >= 0 ? t.sslStart : t.connectEnd),
+    tls: span(t.sslStart, t.sslEnd),
+    wait: span(t.sendEnd, t.receiveHeadersStart ?? t.receiveHeadersEnd),
+  };
+  return doc;
 }
 
 // EventTiming の時刻は文書の時刻（ms）。始まりの印（ph: b）だけが中身を持つ。
@@ -269,6 +405,25 @@ export function traceText(s: TraceSummary, nodes: ReadonlyMap<number, string> = 
     ].filter(Boolean).join('、');
     lines.push(`LCP の要素: ${what || '（不明）'}${phases ? `\n  内訳: ${phases}` : ''}`);
   }
+  if (s.document) {
+    const d = s.document;
+    const parts = [
+      d.redirects > 0 && `リダイレクト ${d.redirects} 回 ${d.redirectTime}ms`,
+      d.dns !== undefined && `DNS ${d.dns}ms`,
+      d.connect !== undefined && `接続 ${d.connect}ms`,
+      d.tls !== undefined && `TLS ${d.tls}ms`,
+      d.wait !== undefined && `サーバーの応答待ち ${d.wait}ms`,
+    ].filter(Boolean);
+    const size = d.transferred !== undefined ? `、転送 ${bytesText(d.transferred)}${d.size ? `（伸ばして ${bytesText(d.size)}）` : ''}、${d.encoding ? `圧縮 ${d.encoding}` : '圧縮なし'}` : '';
+    lines.push(`文書の取得: ${d.status ?? '?'} ${d.protocol ?? ''}${size}  ${clipUrl(d.url)}${parts.length > 0 ? `\n  内訳: ${parts.join('、')}` : ''}`);
+  }
+  if (s.shifts) {
+    lines.push('レイアウトのずれ（大きい順。入力の直後のものは数えない）:');
+    for (const shift of s.shifts) {
+      const moved = shift.nodeIds.map((id) => nodes.get(id)).filter(Boolean);
+      lines.push(`  +${shift.start}ms  ${shift.score}  ずれた要素: ${moved.length > 0 ? moved.join(', ') : '（引けなかった）'}`);
+    }
+  }
   if (s.blocking && s.blocking.length > 0) {
     lines.push(`FCP より前に描画を止めた通信: ${s.blocking.length} 個（遅く終わった順。読み込みの始まりからの時刻）`);
     for (const b of s.blocking.slice(0, 8)) lines.push(`  ${b.start}〜${b.end}ms  ${clipUrl(b.url)}`);
@@ -292,6 +447,11 @@ export function traceText(s: TraceSummary, nodes: ReadonlyMap<number, string> = 
   if (s.scripts.length > 0) {
     lines.push('スクリプトの時間（URL ごと）:');
     for (const [url, time] of s.scripts) lines.push(`  ${String(time).padStart(8)}ms  ${clipUrl(url)}`);
+  }
+  if (s.hosts) {
+    const own = s.document && hostOf(s.document.url);
+    lines.push('ホストごと（転送量の多い順。通信の数、転送量、スクリプトの時間）:');
+    for (const h of s.hosts) lines.push(`  ${String(h.requests).padStart(4)} 件  ${bytesText(h.bytes).padStart(9)}  ${String(h.script).padStart(7)}ms  ${h.host}${h.host === own ? '（このページ）' : ''}`);
   }
   return lines.join('\n');
 }
@@ -415,6 +575,10 @@ export function heapText(s: HeapSummary): string {
 
 function clipUrl(text: string): string {
   return text.length > 160 ? `${text.slice(0, 120)}…${text.slice(-30)}` : text;
+}
+
+function bytesText(bytes: number): string {
+  return bytes < 1024 ? `${bytes}B` : mb(bytes);
 }
 
 function mb(bytes: number): string {

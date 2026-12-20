@@ -6,6 +6,8 @@ const holder = 'route';
 
 export interface Route {
   pattern: string;
+  /** 当てる通信の種類（CDP の resourceType を小文字にしたもの。script、image、fetch など）。なければすべて。 */
+  types?: string[];
   reply?: { status: number; body: string; contentType: string };
   hits: number;
 }
@@ -64,7 +66,8 @@ export async function addRoute(wc: WebContents, route: Route): Promise<void> {
 }
 
 async function answer(cdp: Cdp, routes: Route[], params: any, session: string): Promise<void> {
-  const route = routes.find((r) => matchesPattern(r.pattern, params.request.url));
+  const type = String(params.resourceType ?? '').toLowerCase();
+  const route = routes.find((r) => matchesPattern(r.pattern, params.request.url) && (!r.types || r.types.includes(type)));
   const requestId = params.requestId;
   try {
     if (!route) return await cdp.send('Fetch.continueRequest', { requestId }, session);
@@ -106,7 +109,7 @@ export function routesText(wc: WebContents): string {
   const routes = live(wc)?.routes ?? [];
   if (routes.length === 0) return '（決まりはない）';
   return routes
-    .map((r) => `${r.pattern}  ${r.reply ? `${r.reply.status} で答える（${r.reply.contentType}、${Buffer.byteLength(r.reply.body)} バイト）` : '止める'}  当たった ${r.hits} 回`)
+    .map((r) => `${r.pattern}${r.types ? `（${r.types.join(',')}）` : ''}  ${r.reply ? `${r.reply.status} で答える（${r.reply.contentType}、${Buffer.byteLength(r.reply.body)} バイト）` : '止める'}  当たった ${r.hits} 回`)
     .join('\n');
 }
 

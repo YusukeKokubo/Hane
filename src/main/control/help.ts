@@ -18,10 +18,12 @@ export const pageHelp = `
                          地の文を添える。--role button や --name 保存 で絞ると、当てはまる行だけを出す（番号は絞らないときと同じ）。
                          --in form や --in '#main' は、主フレームでセレクタに当たる最初の要素の中（中の見出しと iframe も）だけを出す。
                          番号はページ全体の通しで、ページが移るか次の snapshot を取るまで使える
-  snapshot --diff [--limit N]
+  snapshot --diff [--across] [--limit N]
                          前に（絞らずに）取った snapshot と比べ、足された行（+ 今の番号つき）と消えた行（-）だけを出す。
                          押した後に何が出て何が消えたかを、一覧を読み直さずに知るのに使う。番号は振り直す。
-                         前の snapshot がないか、その後にページが移っていれば、全部を出す
+                         前の snapshot がないか、その後にページが移っていれば、全部を出す。
+                         --across はページが移っていても比べる（二つの URL を比べる。
+                         例: hanectl batch 'open a.example/x' snapshot 'open b.example/x' 'snapshot --diff --across'）
   inspect <番号> [--css] [--listeners] [--style <名前,…|all>] [--limit N]
                          要素のタグと属性、文字、値、箱の位置（ページの左上から CSS の画素）、表示範囲の中か、
                          覆われているか、disabled・checked・フォーカス、主な計算後のスタイル、outerHTML（既定 2000 字まで）。
@@ -51,8 +53,9 @@ export const pageHelp = `
   scroll [down|up|left|right|top|bottom|pagedown|pageup|<番号>] [画素] [--in <番号>]
                          ページをスクロールする。番号なら、その要素を画面の中へ。--in はその要素か、いちばん近い
                          スクロールできる祖先（一覧やダイアログの中など）を動かす。返事に動かした要素と、今の位置と一番端の位置
-  screenshot [--full] [--on <番号>] [--hidpi] [--annotate] [--compare <前の画像>] <保存先>
-                         見えている所を PNG で撮る。--full はページの下まで全部、--on はその要素だけ。
+  screenshot [--full] [--on <番号>] [--hidpi] [--annotate] [--compare <前の画像>] [--quality N] <保存先>
+                         見えている所を PNG で撮る。保存先が .jpg・.webp なら、その形式で撮る（--quality は 1〜100、既定 80。
+                         PNG より小さく、読み込ませる画像を軽くできる。--compare は PNG だけ）。--full はページの下まで全部、--on はその要素だけ。
                          CSS の画素で撮るので、画像の中の位置をそのまま click x,y に渡せる。
                          --hidpi は端末の画素（Retina で 2 倍）で細かく撮る。返事に撮れた大きさと画素の単位が出る。
                          --annotate は見えている要素を枠で囲み、直前の snapshot の番号を描く（取っていなければ取る。
@@ -139,15 +142,19 @@ cookie と保存データ（選んでいるページのもの）
                          横に払って戻る・進むの確かめに使う（慣性の分は送らない）
 
 真似る・差し替える（している間は CDP を付けたまま。タブを閉じるか --reset・unroute・init-script --clear で戻る）
-  emulate [--dark|--light] [--size <幅>x<高さ>] [--mobile] [--offline|--slow] [--cpu <倍>]
+  emulate [--dark|--light] [--device iphone|android|ipad] [--size <幅>x<高さ>] [--mobile]
+          [--offline|--slow|--net slow-3g|fast-3g|slow-4g|fast-4g] [--cpu <倍>]
           [--ua <文字列>] [--geo <緯度>,<経度>] [--headers <JSON>] [--reduced-motion]
           [--timezone <IANA の名前>] [--locale <言語タグ>] [--reset]
-                         外観、画面の大きさ（--mobile はタッチも）、回線（--slow は 400ms・400kbps）、
+                         外観、端末（--device は大きさ・画素の倍率・タッチ・User-Agent をまとめて。--size・--ua を併せて
+                         指せばそちらを使う）、画面の大きさ（--mobile はタッチも）、回線（--slow は 400ms・400kbps、
+                         --net は DevTools の同じ名前の設定と同じ値）、
                          CPU の遅さ、User-Agent、位置、通信に足す頭（{"名前":"値"}）、動きを減らす設定、
                          タイムゾーン（例: America/New_York。Date と Intl に効く）、言語（例: en-US。Intl、navigator.language、Accept-Language に効く）を真似る。
                          重ねて指せる。何も指さなければ今の様子。位置を読ませるには permission で geolocation を許しておく
-  route [<パターン> (--abort | [--status N] [--body <文字列> | --file <ファイル>] [--content-type <型>])]
-                         パターンに当たる通信を止める（--abort。ERR_BLOCKED_BY_CLIENT になる）か、決めた中身で答える
+  route [<パターン> [--type <種類,…>] (--abort | [--status N] [--body <文字列> | --file <ファイル>] [--content-type <型>])]
+                         --type は通信の種類（script、image、stylesheet、font、fetch、xhr、document など。requests の種類の欄と同じ）で絞る。
+                         例: route '*' --type image,font --abort。パターンに当たる通信を止める（--abort。ERR_BLOCKED_BY_CLIENT になる）か、決めた中身で答える
                          （--status の既定は 200、型は中身から推す）。パターンは * を含めば glob、なければ URL の部分一致。
                          別のサイトの iframe の通信にも効く。決まりがある間は、すべての通信が本体を通る。
                          何も指さなければ今の決まりと当たった回数
@@ -157,7 +164,8 @@ cookie と保存データ（選んでいるページのもの）
                          window.onerror で例外を拾うなど）。重ねて登録でき、何も指さなければ一覧。主フレームと同じサイトの
                          iframe に効き、別のサイトの iframe には効かない。--clear で全部外す
 
-記録
+記録（logs・inspect・profiler・trace・logpoint の返事に出るスクリプトの場所 URL:行:列 には、ソースマップが
+見つかれば「 → src/app.ts:12:5」のように元のファイルと行を書き添える。logpoint に渡すのは → の前の場所）
   logs [--limit N] [--clear]
                          console 出力、未処理の例外、読み込み失敗（時系列）。例外には呼び出し元（at …）を 12 段まで添える
                          （Error でないものを throw したときは添えられない）。
@@ -180,7 +188,10 @@ cookie と保存データ（選んでいるページのもの）
                          パフォーマンスを記録しながら読み直し、読み終えて 1 秒で止めて要約する（FCP・LCP・CLS、
                          LCP の要素とその内訳（最初の 1 バイトまで・画像を読み始めるまで・画像の読み込み・描画まで）、
                          FCP より前に描画を止めた CSS とスクリプト、
-                         ページのメインスレッドが種類ごとに働いた時間、50ms を超えたタスクとその中身、スクリプトの URL ごとの時間）。
+                         文書（HTML）の取得の内訳（リダイレクト・DNS・接続・TLS・サーバーの応答待ち、転送量と圧縮）、
+                         レイアウトのずれ（CLS）の大きいものとずれた要素、
+                         ページのメインスレッドが種類ごとに働いた時間、50ms を超えたタスクとその中身、スクリプトの URL ごとの時間、
+                         ホストごとの通信の数・転送量・スクリプトの時間（よそのサイトの重さを見る）。
                          --save で DevTools の Performance に読み込める JSON を書き出す
   trace start | trace stop [--save <保存先>]
                          記録を始める・止めて要約する（その間にページを触って重さを測る）。触った操作（押す・打つ）があれば、

@@ -31,6 +31,7 @@ import { startScreenRecording, stopScreenRecording } from './record.ts';
 import { instance } from '../instance.ts';
 import { loadState, saveState } from './state.ts';
 import { startCoverage, startProfiler, stopCoverage, stopProfiler } from './profiling.ts';
+import { withOriginalPlaces } from './sourceMap.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -45,6 +46,8 @@ const pageNames = new Set([
 ]);
 /** ページに通信を起こしうる操作。 */
 const actionNames = new Set(['click', 'check', 'uncheck', 'choose', 'drag', 'fill', 'press', 'type', 'upload', 'mouse', 'key']);
+/** 返事にスクリプトの場所（URL:行:列）が出る命令。ソースマップで元の場所を書き添える。 */
+const placeNames = new Set(['logs', 'inspect', 'profiler', 'trace', 'logpoint']);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
 /** 受け持つ命令なら返事（Promise）を、そうでなければ undefined を返す。 */
@@ -119,6 +122,7 @@ async function pageExecute(context: PageCommandContext, name: string, args: stri
   } finally {
     network?.release();
   }
+  if (placeNames.has(name)) reply = await withOriginalPlaces(reply, page.webContents.session);
   return reply + openedTabs(w, before) + (name === 'wait' ? '' : startedDownloads(w.downloads, downloadsBefore));
 }
 
@@ -185,6 +189,7 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
       const body = takeOption(args, '--body');
       const file = takeOption(args, '--file');
       const contentType = takeOption(args, '--content-type');
+      const types = takeOption(args, '--type')?.toLowerCase().split(',').map((t) => t.trim()).filter(Boolean);
       const pattern = requireRoutePattern(args[0]);
       if (args.length > 1) throw new ControlError(`route に余分な引数がある: ${args[1]}`);
       if (abort && (status !== undefined || body !== undefined || file !== undefined)) throw new ControlError('--abort と、答える中身（--status・--body・--file）は一緒に使えない。');
@@ -194,6 +199,7 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
       const content = file !== undefined ? fs.readFileSync(file, 'utf8') : (body ?? '');
       await addRoute(page.webContents, {
         pattern,
+        ...(types && types.length > 0 ? { types } : {}),
         reply: abort ? undefined : { status: status === undefined ? 200 : integer(status, '--status'), body: content, contentType: contentType ?? guessContentType(content) },
         hits: 0,
       });
@@ -292,11 +298,13 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       const filter = { role: takeOption(args, '--role'), name: takeOption(args, '--name'), within: within === undefined ? undefined : await nodeBySelector(cdp, within) };
       const filtering = filter.role !== undefined || filter.name !== undefined || within !== undefined;
       const diff = takeFlag(args, '--diff');
+      const across = takeFlag(args, '--across');
+      if (across && !diff) throw new ControlError('--across は --diff と一緒に使う。');
       if (diff && filtering) throw new ControlError('--diff は --role・--name・--in と一緒には使えない。');
       const previous = diff ? await previousLines(cdp) : undefined;
       // 絞るときは、後ろのほうの要素も探せるよう上限をかけない。
       const result = await takeSnapshot(cdp, options.limit ?? (filtering ? Number.MAX_SAFE_INTEGER : 300), filtering ? filter : undefined);
-      if (diff && previous?.samePage) {
+      if (diff && previous && (previous.samePage || across)) {
         const changes = diffLines(previous.lines, result.lines);
         const added = changes.filter((l) => l.startsWith('+')).length;
         const head = changes.length === 0 ? '（前の snapshot から変わっていない。番号はそのまま使える）' : `（前の snapshot から 足された行 ${added}、消えた行 ${changes.length - added}。番号は振り直した）`;
@@ -706,32 +714,56 @@ async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<s
   const on = takeOption(args, '--on');
   const annotate = takeFlag(args, '--annotate');
   const baseline = takeOption(args, '--compare');
+  const qualityText = takeOption(args, '--quality');
   const file = args[0];
   if (!file) throw new ControlError('保存先がない。例: screenshot /tmp/a.png、screenshot --full /tmp/a.png、screenshot --on 3 /tmp/a.png');
   if (args.length > 1) throw new ControlError(`screenshot に余分な引数がある: ${args[1]}`);
   if (annotate && (full || on !== undefined)) throw new ControlError('--annotate は見えている所を撮るときだけ使える（--full・--on とは一緒に使えない）。');
   if (baseline !== undefined && path.resolve(baseline) === path.resolve(file)) throw new ControlError('--compare の画像と保存先は別のファイルにすること。');
+  const format = imageFormat(file);
+  if (format !== 'png' && baseline !== undefined) throw new ControlError('--compare は PNG で撮るときだけ使える（保存先を .png にすること）。');
+  if (format === 'png' && qualityText !== undefined) throw new ControlError('--quality は JPEG と WebP（保存先が .jpg・.webp）のときだけ使える。');
+  const quality = qualityText === undefined ? 80 : integer(qualityText, '--quality');
+  if (quality < 1 || quality > 100) throw new ControlError(`--quality は 1 から 100: ${qualityText}`);
   requireShown(surface);
-  const shoot = () => capture(cdp, { full, hidpi, on });
-  let png: Buffer;
-  let ratio: number;
+  const shoot = () => capture(cdp, { full, hidpi, on, format, quality });
+  let shot: Shot;
   let extra = '';
   if (annotate) {
-    const shot = await withLabels(cdp, shoot);
-    ({ png, ratio } = shot.result);
-    extra += `\n見えている要素 ${shot.count} 個に snapshot の番号を描いた${shot.note}`;
+    const labeled = await withLabels(cdp, shoot);
+    shot = labeled.result;
+    extra += `\n見えている要素 ${labeled.count} 個に snapshot の番号を描いた${labeled.note}`;
   } else {
-    ({ png, ratio } = await shoot());
+    shot = await shoot();
   }
-  fs.writeFileSync(file, png);
-  if (baseline !== undefined) extra += `\n${compareText(baseline, png, file)}`;
-  // PNG の IHDR から、実際に撮れた大きさを読む。
-  const size = `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
+  fs.writeFileSync(file, shot.png);
+  if (baseline !== undefined) extra += `\n${compareText(baseline, shot.png, file)}`;
+  const { ratio } = shot;
+  const kind = format === 'png' ? '' : `、${format.toUpperCase()} 品質 ${quality}、${(shot.png.length / 1024).toFixed(0)}KB`;
   const unit = hidpi && ratio !== 1 ? `端末の画素。CSS の画素の ${ratio} 倍なので、位置を click x,y に渡すときは ${ratio} で割る` : on !== undefined || full ? 'CSS の画素' : 'CSS の画素。画像の中の位置をそのまま click x,y に渡せる';
-  return `${file}（${size}、${unit}）${extra}`;
+  return `${file}（${shot.width}x${shot.height}${kind}、${unit}）${extra}`;
 }
 
-export async function capture(cdp: Cdp, { full = false, hidpi = false, on }: { full?: boolean; hidpi?: boolean; on?: string }): Promise<{ png: Buffer; ratio: number }> {
+type ImageFormat = 'png' | 'jpeg' | 'webp';
+
+/** 保存先の拡張子で形式を決める。知らない拡張子は PNG。 */
+function imageFormat(file: string): ImageFormat {
+  const ext = path.extname(file).toLowerCase();
+  return ext === '.jpg' || ext === '.jpeg' ? 'jpeg' : ext === '.webp' ? 'webp' : 'png';
+}
+
+interface Shot {
+  /** 撮った画像（形式は format のもの。名前は PNG のころのまま）。 */
+  png: Buffer;
+  ratio: number;
+  width: number;
+  height: number;
+}
+
+export async function capture(
+  cdp: Cdp,
+  { full = false, hidpi = false, on, format = 'png', quality }: { full?: boolean; hidpi?: boolean; on?: string; format?: ImageFormat; quality?: number },
+): Promise<Shot> {
   const { result } = await cdp.send('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true });
   const ratio = Number(result.value) || 1;
   // 既定は CSS の画素で撮り、画像の中の位置をそのまま click x,y に渡せるようにする。
@@ -748,8 +780,17 @@ export async function capture(cdp: Cdp, { full = false, hidpi = false, on }: { f
   } else if (full) {
     clip = { x: 0, y: 0, width: metrics.cssContentSize.width, height: metrics.cssContentSize.height };
   }
-  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale }, captureBeyondViewport: full });
-  return { png: Buffer.from(data, 'base64'), ratio };
+  const { data } = await cdp.send('Page.captureScreenshot', {
+    format,
+    ...(format === 'png' ? {} : { quality: quality ?? 80 }),
+    clip: { ...clip, scale },
+    captureBeyondViewport: full,
+  });
+  const png = Buffer.from(data, 'base64');
+  // PNG なら IHDR から実際に撮れた大きさを読む。ほかの形式は撮った範囲から求める。
+  const pixels = hidpi ? ratio : 1;
+  const [width, height] = format === 'png' ? [png.readUInt32BE(16), png.readUInt32BE(20)] : [Math.round(clip.width * pixels), Math.round(clip.height * pixels)];
+  return { png, ratio, width, height };
 }
 
 // MARK: eval と wait

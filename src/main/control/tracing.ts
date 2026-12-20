@@ -62,7 +62,7 @@ export async function stopTrace(wc: WebContents, file: string | undefined): Prom
   const summary = summarizeTrace(events, pids.size > 0 ? pids : undefined);
   let nodes: Map<number, string>;
   try {
-    nodes = await describeNodes(cdp, (summary.interactions ?? []).slice(0, 5).map((i) => i.nodeId));
+    nodes = await describeNodes(cdp, [...(summary.interactions ?? []).slice(0, 5).map((i) => i.nodeId), ...(summary.shifts ?? []).flatMap((s) => s.nodeIds)]);
   } finally {
     cdp.release(holder);
   }

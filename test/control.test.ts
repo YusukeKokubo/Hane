@@ -461,6 +461,43 @@ test('trace の要約: LCP の要素と内訳、FCP より前に描画を止め�
   assert.match(text, /描画を止めた通信: 1 個[^\n]*\n  30〜80ms  http:\/\/a\/a\.css/);
 });
 
+test('trace: 文書の取得の内訳、レイアウトのずれ、ホストごとの通信とスクリプトの時間', () => {
+  const nav = 1_000_000;
+  const req = (name: string, ts: number, data: object) => ({ name, ph: 'I', ts, pid: 1, tid: 1, args: { data } }) as TraceEvent;
+  const events: TraceEvent[] = [
+    { name: 'thread_name', ph: 'M', ts: 0, pid: 1, tid: 1, args: { name: 'CrRendererMain' } },
+    { name: 'navigationStart', ph: 'R', ts: nav, pid: 1, tid: 1, args: { frame: 'F', data: { isLoadingMainFrame: true, documentLoaderURL: 'https://a.example/', navigationId: 'N' } } },
+    // http://a.example/ から https://a.example/ へ 1 回リダイレクトした。
+    req('ResourceSendRequest', nav, { requestId: 'N', url: 'http://a.example/' }),
+    req('ResourceSendRequest', nav + 15_000, { requestId: 'N', url: 'https://a.example/' }),
+    req('ResourceReceiveResponse', nav + 60_000, {
+      requestId: 'N', statusCode: 200, protocol: 'h2', headers: [{ name: 'Content-Encoding', value: 'br' }],
+      timing: { requestTime: 1, dnsStart: 1, dnsEnd: 5, connectStart: 5, connectEnd: 30, sslStart: 12, sslEnd: 30, sendStart: 31, sendEnd: 32, receiveHeadersStart: 52.5, receiveHeadersEnd: 53 },
+    }),
+    req('ResourceReceivedData', nav + 61_000, { requestId: 'N', encodedDataLength: 3000 }),
+    req('ResourceFinish', nav + 62_000, { requestId: 'N', encodedDataLength: 3300, decodedBodyLength: 12_000 }),
+    req('ResourceSendRequest', nav + 70_000, { requestId: 'ad', url: 'https://ads.example/x.js' }),
+    req('ResourceFinish', nav + 90_000, { requestId: 'ad', encodedDataLength: 50_000 }),
+    { name: 'FunctionCall', ph: 'X', ts: nav + 100_000, dur: 30_000, pid: 1, tid: 1, args: { data: { url: 'https://ads.example/x.js' } } },
+    { name: 'LayoutShift', ph: 'I', ts: nav + 300_000, pid: 1, tid: 1, args: { data: { weighted_score_delta: 0.12, impacted_nodes: [{ node_id: 8 }] } } },
+    { name: 'LayoutShift', ph: 'I', ts: nav + 400_000, pid: 1, tid: 1, args: { data: { weighted_score_delta: 0.3, had_recent_input: true, impacted_nodes: [{ node_id: 9 }] } } },
+  ];
+  const s = summarizeTrace(events, new Set([1]));
+  assert.deepEqual(s.document, {
+    url: 'https://a.example/', status: 200, protocol: 'h2', redirects: 1, redirectTime: 15, transferred: 3300, size: 12_000, encoding: 'br',
+    dns: 4, connect: 7, tls: 18, wait: 20.5,
+  });
+  assert.deepEqual(s.shifts, [{ start: 300, score: 0.12, nodeIds: [8] }]);
+  assert.deepEqual(s.hosts, [
+    { host: 'ads.example', requests: 1, bytes: 50_000, script: 30 },
+    { host: 'a.example', requests: 1, bytes: 3300, script: 0 },
+  ]);
+  const text = traceText(s, new Map([[8, 'div#banner']]));
+  assert.match(text, /文書の取得: 200 h2、転送 3\.2KB（伸ばして 11\.7KB）、圧縮 br  https:\/\/a\.example\/\n  内訳: リダイレクト 1 回 15ms、DNS 4ms、接続 7ms、TLS 18ms、サーバーの応答待ち 20\.5ms/);
+  assert.match(text, /\+300ms  0\.12  ずれた要素: div#banner/);
+  assert.match(text, /1 件 +48\.8KB +30ms  ads\.example\n +1 件 +3\.2KB +0ms  a\.example（このページ）/);
+});
+
 test('trace: 同じ interactionId の事象を一つの操作にまとめ、INP と内訳を出す', () => {
   const timing = (type: string, interactionId: number, data: object, ts = 10_000) =>
     ({ name: 'EventTiming', ph: 'b', ts, pid: 1, tid: 1, args: { data: { type, interactionId, frame: 'F', nodeId: 7, ...data } } }) as TraceEvent;
