@@ -2,7 +2,7 @@ import type { WebContents } from 'electron';
 import fs from 'node:fs';
 import { ControlError } from './args.ts';
 import { Cdp } from './cdp.ts';
-import { heapText, summarizeHeap, summarizeTrace, traceText, type TraceEvent } from './perfSummary.ts';
+import { compareHeaps, heapComparisonText, heapText, summarizeHeap, summarizeTrace, traceText, type TraceEvent } from './perfSummary.ts';
 
 const holder = 'trace';
 
@@ -71,7 +71,9 @@ function pagePids(wc: WebContents): Set<number> {
   return pids;
 }
 
-export async function heapSnapshot(wc: WebContents, file: string): Promise<string> {
+/** compare は前に同じページで書き出したスナップショット。あれば要約の代わりに、間に増えたものを出す。 */
+export async function heapSnapshot(wc: WebContents, file: string, compare?: string): Promise<string> {
+  if (compare !== undefined) readableSnapshot(compare);
   const cdp = await Cdp.open(wc, 'heap');
   const fd = fs.openSync(file, 'w');
   const off = cdp.on('HeapProfiler.addHeapSnapshotChunk', ({ chunk }, session) => {
@@ -89,7 +91,14 @@ export async function heapSnapshot(wc: WebContents, file: string): Promise<strin
   const size = fs.statSync(file).size;
   const head = `${file} に書き出した（${(size / 1024 / 1024).toFixed(1)}MB。DevTools の Memory に読み込める。主フレームのプロセスの分だけで、別のサイトの iframe は入らない）`;
   if (size > summaryLimit) return `${head}\n大きいので要約は省いた（${summaryLimit / 1024 / 1024}MB まで）`;
-  return `${head}\n${heapText(summarizeHeap(JSON.parse(fs.readFileSync(file, 'utf8'))))}`;
+  const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (compare === undefined) return `${head}\n${heapText(summarizeHeap(after))}`;
+  return `${head}\n${compare} と比べた\n${heapComparisonText(compareHeaps(JSON.parse(fs.readFileSync(compare, 'utf8')), after))}`;
+}
+
+function readableSnapshot(file: string): void {
+  if (!fs.existsSync(file)) throw new ControlError(`比べるスナップショットがない: ${file}`);
+  if (fs.statSync(file).size > summaryLimit) throw new ControlError(`比べるスナップショットが大きすぎる（${summaryLimit / 1024 / 1024}MB まで）: ${file}`);
 }
 
 const summaryLimit = 150 * 1024 * 1024;

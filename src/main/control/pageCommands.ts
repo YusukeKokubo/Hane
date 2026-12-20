@@ -14,7 +14,7 @@ import { heapSnapshot, startTrace, stopTrace } from './tracing.ts';
 import { addRoute, guessContentType, matchesPattern, removeRoutes, requireRoutePattern, routesText } from './route.ts';
 import { cookiesCommand, parseStorage, storageArgs, storageScript, storageText } from './storage.ts';
 import * as input from './input.ts';
-import { parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
+import { parseHeldKey, parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
 import { emulate, emulationText, parseEmulation } from './emulate.ts';
 import { recordingOf, responseBody, startRecording, stopRecording } from './network.ts';
 import { parseFilter, requestsHar, requestsJson, requestsText, responseHead } from './requests.ts';
@@ -25,6 +25,10 @@ import { idleQuiet, watchNetwork, type NetworkWatch } from './idle.ts';
 import { issuesText, readIssues } from './issues.ts';
 import { compareText, withLabels } from './shots.ts';
 import { addInitScript, clearInitScripts, initScriptsText } from './initScripts.ts';
+import { addLogpoint, clearLogpoints, logpointsText } from './logpoints.ts';
+import { audit, auditText } from './a11y.ts';
+import { startScreenRecording, stopScreenRecording } from './record.ts';
+import { instance } from '../instance.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -35,9 +39,10 @@ export interface PageCommandContext {
 const pageNames = new Set([
   'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
   'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage', 'init-script',
+  'logpoint', 'a11y', 'record', 'mouse', 'key',
 ]);
 /** ページに通信を起こしうる操作。 */
-const actionNames = new Set(['click', 'choose', 'drag', 'fill', 'press', 'type', 'upload']);
+const actionNames = new Set(['click', 'choose', 'drag', 'fill', 'press', 'type', 'upload', 'mouse', 'key']);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
 /** 受け持つ命令なら返事（Promise）を、そうでなければ undefined を返す。 */
@@ -158,9 +163,10 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
     case 'trace':
       return trace(page, surface, args);
     case 'heap': {
+      const compare = takeOption(args, '--compare');
       const file = args[0];
-      if (!file) throw new ControlError('保存先がない。例: heap /tmp/a.heapsnapshot');
-      return `${surface.line()}\n${await heapSnapshot(page.webContents, file)}`;
+      if (!file) throw new ControlError('保存先がない。例: heap /tmp/a.heapsnapshot、heap /tmp/b.heapsnapshot --compare /tmp/a.heapsnapshot');
+      return `${surface.line()}\n${await heapSnapshot(page.webContents, file, compare)}`;
     }
     case 'route': {
       if (args.length === 0) return `${surface.line()}\n${routesText(page.webContents)}`;
@@ -192,6 +198,27 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
       const note = args.length > 0 ? '\n（次の読み込みから効く。今のページに効かせるなら reload。タブを閉じるか init-script --clear まで続く）' : '';
       return `${surface.line()}\n${initScriptsText(page.webContents)}${note}`;
     }
+    case 'logpoint': {
+      if (instance === 'default') throw new ControlError('logpoint は開発用の実体（HANE_INSTANCE が default 以外）だけで使える（普段使いの実体は console を記録しない）。');
+      if (options.clear) {
+        const removed = await clearLogpoints(page.webContents);
+        return `${surface.line()}\n${removed} 個外した`;
+      }
+      if (args.length === 1) throw new ControlError("出す式がない。例: logpoint app.js:42 'user.id, items.length'");
+      const added = args.length > 0 ? `${await addLogpoint(page.webContents, args[0]!, args.slice(1).join(' '))}\n` : '';
+      return `${surface.line()}\n${added}${logpointsText(page.webContents)}`;
+    }
+    case 'record': {
+      const width = takeOption(args, '--max-width');
+      const [how, dir] = args;
+      if (how === 'start') {
+        if (!dir || args.length > 2) throw new ControlError('保存先のフォルダを一つ指すこと。例: record start /tmp/rec');
+        requireShown(surface);
+        return `${surface.line()}\n${await startScreenRecording(page.webContents, dir, width === undefined ? 1280 : integer(width, '--max-width'))}`;
+      }
+      if (how === 'stop') return `${surface.line()}\n${await stopScreenRecording(page.webContents)}`;
+      throw new ControlError('使い方: record start <保存先のフォルダ> [--max-width 画素] | record stop');
+    }
     case 'unroute': {
       const removed = await removeRoutes(page.webContents, args[0]);
       if (args[0] !== undefined && removed === 0) throw new ControlError(`${args[0]} の決まりはない。\n${routesText(page.webContents)}`);
@@ -209,7 +236,7 @@ async function popupExecute(name: string, args: string[], options: PageOptions):
     const names = popups.map((p) => p.name).join('、');
     throw new ControlError(`${options.tab} の小窓はない（閉じられた）。${names ? `今ある小窓: ${names}` : '今は小窓がない'}`);
   }
-  if (['logs', 'requests', 'response', 'emulate', 'dialog', 'trace', 'heap', 'route', 'unroute', 'init-script'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
+  if (['logs', 'requests', 'response', 'emulate', 'dialog', 'trace', 'heap', 'route', 'unroute', 'init-script', 'logpoint', 'record'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
   const wc = popup.window.webContents;
   const surface: Surface = {
     wc,
@@ -293,6 +320,33 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     }
     case 'choose':
       return choose(cdp, surface, args);
+    case 'a11y': {
+      const within = takeOption(args, '--in');
+      const tags = takeOption(args, '--tags');
+      const frame = await frameByLabel(cdp, takeOption(args, '--frame'));
+      if (args.length > 0) throw new ControlError(`a11y に余分な引数がある: ${args.join(' ')}`);
+      const report = await audit(cdp, frame, { within, tags: tags?.split(',').map((t) => t.trim()).filter(Boolean) ?? [], perRule: options.limit ?? 5 });
+      return `${surface.line()}${frame.label ? `\nframe ${frame.label} — ${frame.url}` : ''}\n${auditText(report)}`;
+    }
+    case 'mouse': {
+      const action = args[0];
+      if (action !== 'move' && action !== 'down' && action !== 'up') throw new ControlError('使い方: mouse move <番号|x,y> | mouse down [<番号|x,y>] [--right] | mouse up [<番号|x,y>] [--right]');
+      const right = takeFlag(args, '--right');
+      if (action === 'move' && !args[1]) throw new ControlError('動かす先がない。例: mouse move 3、mouse move 200,150');
+      if (args.length > 2) throw new ControlError(`mouse に余分な引数がある: ${args.slice(2).join(' ')}`);
+      requireShown(surface);
+      const located = args[1] === undefined ? undefined : await locate(cdp, wc, args[1]);
+      await input.mouse(wc, cdp, action, located?.point, right ? 'right' : 'left');
+      const where = located ? ` at ${located.target} ${at(located)}` : '';
+      return `mouse ${action}${right ? ' right' : ''}${where}\n${input.heldText(wc)}\n${await surface.after()}`;
+    }
+    case 'key': {
+      const [action, spec] = args;
+      if ((action !== 'down' && action !== 'up') || !spec || args.length > 2) throw new ControlError('使い方: key down <キー> | key up <キー>（例: key down shift、key down space）');
+      requireShown(surface);
+      await input.holdKey(wc, cdp, action, parseHeldKey(spec));
+      return `key ${action} ${spec}\n${input.heldText(wc)}\n${await surface.after()}`;
+    }
     case 'cookies':
       return `${surface.line()}\n${await cookiesCommand(wc, args)}`;
     case 'storage': {

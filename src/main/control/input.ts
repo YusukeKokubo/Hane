@@ -80,6 +80,73 @@ export async function wheel(wc: WebContents, x: number, y: number, dx: number, d
   await sleep(300);
 }
 
+/** mouse down・key down で押したままのボタンと修飾キー。ページ（webContents）ごと。 */
+interface Held {
+  at: Point;
+  buttons: number;
+  modifiers: Set<Modifier>;
+}
+
+const helds = new WeakMap<WebContents, Held>();
+
+function heldOf(wc: WebContents): Held {
+  let held = helds.get(wc);
+  if (!held) helds.set(wc, (held = { at: { x: 0, y: 0 }, buttons: 0, modifiers: new Set() }));
+  return held;
+}
+
+const buttonBits = { left: 1, right: 2 } as const;
+
+/** 押したままの様子（mouse と key の返事に添える）。 */
+export function heldText(wc: WebContents): string {
+  const held = heldOf(wc);
+  const parts = [
+    ...(['left', 'right'] as const).filter((b) => held.buttons & buttonBits[b]).map((b) => `マウスの${b === 'left' ? '左' : '右'}ボタン`),
+    ...[...held.modifiers].map((m) => ({ shift: 'shift', control: 'ctrl', alt: 'opt', meta: 'cmd' })[m]),
+  ];
+  return parts.length === 0 ? '押したままのものはない' : `押したまま: ${parts.join('、')}`;
+}
+
+/** ボタンを押したまま動かせるよう、押している間のボタンを mouseMoved にも付ける。to が省かれれば今の位置で。 */
+export async function mouse(wc: WebContents, cdp: Cdp, action: 'move' | 'down' | 'up', to: Point | undefined, button: 'left' | 'right'): Promise<void> {
+  const held = heldOf(wc);
+  const modifiers = [...held.modifiers].reduce((bits, m) => bits | modifierBits[m], 0);
+  if (to) {
+    held.at = to;
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: to.x, y: to.y, buttons: held.buttons, modifiers, button: held.buttons ? (held.buttons & 1 ? 'left' : 'right') : 'none' });
+  }
+  if (action === 'down') held.buttons |= buttonBits[button];
+  if (action === 'up') held.buttons &= ~buttonBits[button];
+  if (action !== 'move') {
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: action === 'down' ? 'mousePressed' : 'mouseReleased',
+      x: held.at.x,
+      y: held.at.y,
+      button,
+      buttons: held.buttons,
+      clickCount: 1,
+      modifiers,
+    });
+  }
+  await sleep(30);
+}
+
+/** キーを押す・離す。修飾キーは離すまで、続く mouse の命令と key の命令に効く。 */
+export async function holdKey(wc: WebContents, cdp: Cdp, action: 'down' | 'up', key: PageKey & { modifier?: Modifier }): Promise<void> {
+  const held = heldOf(wc);
+  if (key.modifier && action === 'down') held.modifiers.add(key.modifier);
+  const modifiers = [...held.modifiers, ...key.modifiers].reduce((bits, m) => bits | modifierBits[m], 0);
+  if (key.modifier && action === 'up') held.modifiers.delete(key.modifier);
+  const common = { key: key.key, code: key.code, windowsVirtualKeyCode: key.windowsVirtualKeyCode, modifiers };
+  wc.focus();
+  if (action === 'down') {
+    await cdp.send('Input.dispatchKeyEvent', { ...common, type: key.text === undefined ? 'rawKeyDown' : 'keyDown', text: key.text, unmodifiedText: key.text, commands: key.commands });
+  } else {
+    await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' });
+  }
+  await sleep(30);
+}
+
 async function sendKey(cdp: Cdp, key: PageKey): Promise<void> {
   const modifiers = key.modifiers.reduce((bits, m) => bits | modifierBits[m], 0);
   const common = { key: key.key, code: key.code, windowsVirtualKeyCode: key.windowsVirtualKeyCode, modifiers };

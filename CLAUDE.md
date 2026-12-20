@@ -152,11 +152,15 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
     - `route.ts`: 通信を止める・差し替える（Fetch ドメイン。決まりがある間だけ attach する）
     - `initScripts.ts`: `init-script`。ページのスクリプトより先に走らせる JS（登録がある間だけ attach する）
     - `storage.ts`: cookie（Electron のセッションの API）と localStorage・sessionStorage
-    - `tracing.ts` と `perfSummary.ts`: パフォーマンスのトレースと JS ヒープのスナップショット、その要約（要約は純粋な部分）
+    - `tracing.ts` と `perfSummary.ts`: パフォーマンスのトレースと JS ヒープのスナップショット、その要約と比較（要約と比較は純粋な部分。比較はオブジェクトの id ではなく型ごとの数と大きさで行い、プロセスが替わった後のものとも比べられる）
     - `downloads.ts`: `downloads` と `wait --download`
     - `idle.ts`: `wait --idle` のための通信の見張り。click などの命令の初めから数え、通信が途切れたら外す
     - `issues.ts`: DevTools の Issues（`logs` の後ろに出す。`Audits.enable` でそれまでに溜まったものを読む）
     - `shots.ts`: `screenshot --annotate` と `--compare`（比べるのは `src/shared/imageDiff.ts`）
+    - `logpoints.ts`: `logpoint`。行の条件式の中で console.log を呼び、止めずに値を出す（付けている間は Debugger を有効にしたまま attach する）
+    - `a11y.ts`: `a11y`。axe-core（build.mjs が `dist/axe.min.js` に写す）を isolated world に入れて走らせる。自分でルールを書くより確実なので依存に加えた
+    - `record.ts`: `record`。`Page.startScreencast` の絵を書き出し、ffmpeg があれば動画と一覧の画像を作る
+    - `trust.ts`: `credentials` と `cert-errors`。HTTP の認証の答えと、証明書の誤りを見逃すホスト（プロセスが動いている間だけ覚える）
     - `emulate.ts`、`stats.ts`
 - `src/preload`
   - `ui.ts`: UI に `window.hane` だけを公開する

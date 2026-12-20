@@ -7,7 +7,7 @@ import { PageLog } from '../src/main/control/log.ts';
 import { formatSnapshot, type AxNode, type FrameDump } from '../src/main/control/snapshot.ts';
 import { RequestLog, parseFilter, requestsHar, requestsJson, requestsText, responseHead } from '../src/main/control/requests.ts';
 import { diffLines } from '../src/main/control/snapshotDiff.ts';
-import { summarizeHeap, summarizeTrace, traceText, type TraceEvent } from '../src/main/control/perfSummary.ts';
+import { compareHeaps, heapComparisonText, summarizeHeap, summarizeTrace, traceText, type TraceEvent } from '../src/main/control/perfSummary.ts';
 import { guessContentType, matchesPattern } from '../src/main/control/route.ts';
 import { parseStorage } from '../src/main/control/storage.ts';
 
@@ -374,6 +374,22 @@ test('heap の要約: オブジェクトは作った関数の名前で、ほか�
   assert.equal(s.total, 580);
   assert.equal(s.detached, 1);
   assert.deepEqual(s.top, [['Detached', 1, 400], ['Foo', 2, 150], ['(string)', 1, 30]]);
+});
+
+test('heap の比較: まとまりごとに数と大きさの差を出し、増えたものだけを大きさの差の順に並べる', () => {
+  const meta = { node_fields: ['type', 'name', 'id', 'self_size'], node_types: [['hidden', 'array', 'string', 'object', 'native']] };
+  const before = { snapshot: { meta }, strings: ['Foo', 'Bar'], nodes: [3, 0, 1, 100, 3, 1, 3, 500] };
+  const after = {
+    snapshot: { meta },
+    strings: ['Foo', 'Bar', 'Detached HTMLDivElement'],
+    nodes: [3, 0, 1, 100, 3, 0, 5, 100, 3, 0, 7, 100, 3, 1, 3, 200, 4, 2, 9, 50],
+  };
+  const c = compareHeaps(before, after);
+  assert.deepEqual(c.before, { nodes: 2, total: 600, detached: 0 });
+  assert.deepEqual(c.after, { nodes: 5, total: 550, detached: 1 });
+  assert.deepEqual(c.grown.map((g) => [g.name, g.countBefore, g.count, g.size - g.sizeBefore]), [['Foo', 1, 3, 200], ['Detached', 0, 1, 50]]);
+  assert.match(heapComparisonText(c), /\+0\.2KB        1 → 3 個  Foo/);
+  assert.match(heapComparisonText(c), /Detached）: 0 → 1 個/);
 });
 
 test('route: * を含めば glob、なければ部分一致', () => {

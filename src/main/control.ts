@@ -9,6 +9,7 @@ import { adblockText } from './adblock/index.ts';
 import { controlSocket, headless, instance, reveal } from './instance.ts';
 import { batchCommands, hoistTab, tabIndex, tabRef } from './control/args.ts';
 import { openPopups } from './popups.ts';
+import { certErrorsCommand, credentialsCommand, watchTrust } from './control/trust.ts';
 import { pageCommand, untilDialog } from './control/pageCommands.ts';
 import { helpFor, nearCommands, pageHelp } from './control/help.ts';
 import type { Page } from './page.ts';
@@ -29,6 +30,7 @@ export interface ControlContext {
 type Reply = string | Promise<string>;
 
 export function startControlServer(context: ControlContext): void {
+  watchTrust(instance !== 'default');
   fs.rmSync(controlSocket, { force: true });
   const server = net.createServer((socket) => {
     let buffer = '';
@@ -95,6 +97,14 @@ const help = `命令:
   batch <命令>…            一つの引数を一行の命令として、順に走らせて返事を並べる（各行の頭に $ 命令）。--stdin なら一行に一つ
                            （空行と # の行は飛ばす。頭の hanectl は省ける）。失敗したらそこで止め、それまでの返事ごと失敗として返す。
                            例: hanectl batch 'open example.com' 'click text=More' 'wait --idle' 'snapshot --diff'
+  credentials [<サイト> <ユーザー名> <パスワード> | --clear]
+                           HTTP の認証（Basic など）を求められたら、決めたユーザー名とパスワードで答える（サイトは host、
+                           host:port、URL。番号まで書いたほうを先に使う）。覚えるのは終えるまでで、ファイルには書かない。
+                           何も指さなければ一覧と、最近求められた認証。決めていなければ認証は取り消され、401 のページが出る
+  cert-errors [ignore [<ホスト>…] | check]
+                           自己署名などの証明書の誤りを見逃して読み込む（ホストを省くとすべて）。check で見逃すのをやめる
+                           （一度見逃したホストは、Chromium が終えるまで覚えている）。何も指さなければ今の様子と最近の誤り。
+                           開発用の実体だけ
   clipboard [read [--html]] | clipboard write <文字列>
                            OS のクリップボード（持ち主のものと共有）を読む・書く。ページの「コピー」を押した結果を読んだり、
                            書いてから press cmd+v で貼ったりする
@@ -116,6 +126,8 @@ function run(context: ControlContext, args: string[]): Reply {
   }
   if (name === 'batch') return batch(context, rest);
   if (name === 'clipboard') return clipboardCommand(rest);
+  if (name === 'credentials') return credentialsCommand(rest);
+  if (name === 'cert-errors') return certErrorsCommand(rest, instance !== 'default');
   const w = context.front();
   if (!w) throw new Error('窓がない');
   const paged = pageCommand({ w, uiText: () => uiText(w, context.buildTime) }, name, rest);

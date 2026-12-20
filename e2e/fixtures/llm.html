@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>LLM の道具</title>
+<main>
+  <h1>LLM の道具</h1>
+  <button id="bump">足す</button>
+  <p id="total">0</p>
+  <section id="bad">
+    <img src="/icon.svg" width="16" height="16">
+    <button id="nameless"></button>
+  </section>
+  <div id="pad" style="width: 200px; height: 100px; background: #ddd"></div>
+  <p id="events"></p>
+</main>
+<script src="/js/llm.js"></script>
+<script>
+  const events = [];
+  const note = (text) => {
+    events.push(text);
+    document.getElementById('events').textContent = events.join(' ');
+  };
+  const pad = document.getElementById('pad');
+  pad.addEventListener('mousedown', (e) => note(`down:${e.button}:${e.shiftKey ? 'shift' : ''}`));
+  pad.addEventListener('mousemove', (e) => { if (e.buttons) note(`move:${e.buttons}`); });
+  pad.addEventListener('mouseup', (e) => note(`up:${e.button}`));
+  addEventListener('keydown', (e) => note(`keydown:${e.key}${e.repeat ? ':repeat' : ''}`));
+  addEventListener('keyup', (e) => note(`keyup:${e.key}`));
+</script>

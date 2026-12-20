@@ -47,13 +47,15 @@ function numberOf(snapshot: string, name: string): string {
 }
 
 let site = '';
+let secureSite = '';
 let server: Worker;
 
 before(async () => {
   // hanectl を同期で待つ間も返事ができるよう、ページを配るサーバーは別のスレッドに立てる。
   server = new Worker(new URL('./server.ts', import.meta.url));
-  const [port] = (await once(server, 'message')) as [number];
+  const [{ port, securePort }] = (await once(server, 'message')) as [{ port: number; securePort: number }];
   site = `http://127.0.0.1:${port}`;
+  secureSite = `https://127.0.0.1:${securePort}`;
   // 前の回の実体と控えを片付けて、まっさらから始める。
   hane('quit');
   await new Promise((r) => setTimeout(r, 500));
@@ -550,6 +552,90 @@ test('番号の代わりに css=・text=・role= で要素を指し、batch で�
   } finally {
     execFileSync('pbcopy', { input: before });
   }
+});
+
+test('logpoint は止めずに式の値を logs に出し、読み直しても残る。a11y は違反を、heap --compare は増えたものを出す', () => {
+  hane('open', `${site}/llm.html`);
+  assert.match(hane('logpoint', 'llm.js:3', 'n, total'), /llm\.js:3 に付けた（1 か所）/);
+  assert.match(hane('logpoint', 'llm.js:4', 'nope.x'), /付けた/);
+  hane('click', 'text=足す');
+  let logs = hane('logs', '--limit', '5');
+  assert.match(logs, /\[logpoint llm\.js:3\] 2 0/);
+  assert.match(logs, /\[logpoint llm\.js:4\] 式が例外を投げた: ReferenceError/);
+  hane('reload');
+  hane('click', 'text=足す');
+  logs = hane('logs', '--limit', '5');
+  assert.equal(logs.match(/\[logpoint llm\.js:3\] 2 0/g)?.length, 2, logs);
+  assert.match(hane('logpoint', 'nothing.js:1', 'x'), /当たる行がない/);
+  assert.match(hane('logpoint', '--clear'), /3 個外した/);
+  assert.match(hane('logpoint'), /付けていない/);
+
+  const a11y = hane('a11y');
+  assert.match(a11y, /\[critical\] button-name: .*（1 個）/);
+  assert.match(a11y, /#nameless {2}<button id="nameless"><\/button>/);
+  assert.match(a11y, /\[critical\] image-alt/);
+  assert.match(hane('a11y', '--in', '#pad'), /違反はない/);
+  // axe はページの window に残らない。
+  assert.equal(evaluate('typeof window.axe'), 'undefined');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-heap-'));
+  try {
+    hane('heap', path.join(dir, 'a.heapsnapshot'));
+    hane('eval', 'class Kept {}; window.kept = Array.from({ length: 3000 }, () => new Kept()); 1');
+    const compared = hane('heap', path.join(dir, 'b.heapsnapshot'), '--compare', path.join(dir, 'a.heapsnapshot'));
+    assert.match(compared, /0 → 3000 個 {2}Kept/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('mouse と key は押す・離すを別々に送り、押したままの修飾キーをマウスに添える。record は画面の変わり目を絵に書く', () => {
+  hane('open', `${site}/llm.html`);
+  assert.match(hane('key', 'down', 'shift'), /押したまま: shift/);
+  assert.match(hane('mouse', 'down', 'css=#pad'), /押したまま: マウスの左ボタン、shift/);
+  hane('mouse', 'move', '60,200');
+  assert.match(hane('mouse', 'up'), /押したまま: shift\n/);
+  assert.match(hane('key', 'up', 'shift'), /押したままのものはない/);
+  hane('key', 'down', 'a');
+  hane('key', 'up', 'a');
+  assert.equal(evaluate('document.getElementById("events").textContent'), 'keydown:Shift down:0:shift move:1 up:0 keyup:Shift keydown:a keyup:a');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-record-'));
+  try {
+    hane('record', 'start', dir);
+    assert.match(fails('record', 'start', dir), /もう記録している/);
+    hane('click', 'text=足す');
+    hane('click', 'text=足す');
+    const stopped = hane('record', 'stop');
+    const frames = fs.readdirSync(dir).filter((f) => /^frame-\d+\.jpg$/.test(f));
+    assert.ok(frames.length >= 2, stopped);
+    assert.match(stopped, new RegExp(`${frames.length} 枚`));
+    if (/一覧の画像/.test(stopped)) assert.ok(fs.existsSync(path.join(dir, 'sheet.jpg')) && fs.existsSync(path.join(dir, 'record.mp4')));
+    else assert.match(stopped, /ffmpeg が見つからない/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('credentials で HTTP の認証に答え、cert-errors で自己署名の証明書を見逃す', () => {
+  hane('open', `${site}/basic`);
+  assert.match(hane('tab'), /認証が要る/);
+  const port = new URL(site).port;
+  // 番号まで書いたほうを、ホストだけのものより先に使う。
+  hane('credentials', '127.0.0.1', 'hane', 'wrong');
+  hane('credentials', `127.0.0.1:${port}`, 'hane', 'secret');
+  assert.match(hane('reload'), /認証できた/);
+  hane('credentials', '--clear');
+  hane('credentials', '127.0.0.1', 'hane', 'wrong');
+  assert.match(hane('reload'), /認証が要る/);
+  assert.match(hane('credentials'), /hane で答えたが断られた/);
+  hane('credentials', '--clear');
+
+  assert.match(fails('open', `${secureSite}/smoke.html`), /ERR_CERT_AUTHORITY_INVALID/);
+  assert.match(hane('cert-errors'), /ERR_CERT_AUTHORITY_INVALID {2}https:\/\/127\.0\.0\.1/);
+  hane('cert-errors', 'ignore', '127.0.0.1');
+  assert.match(hane('open', `${secureSite}/smoke.html`), /Smoke/);
+  hane('cert-errors', 'check');
 });
 
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {

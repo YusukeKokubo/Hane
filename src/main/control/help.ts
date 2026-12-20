@@ -2,10 +2,10 @@
 export const pageHelp = `
 どの命令にも --tab <番号|名札> が付けられる（tabs の番号か、行の終わりの @… の名札。省くと選んでいるタブ）。
 番号は並びが変わるとずれるので、自分で開いたタブは名札で指すと取り違えない。眠っているタブには使えない。
-ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・heap・route・init-script は使えない）。
+ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・heap・route・init-script・logpoint・record は使えない）。
 どの命令も --stdin を付けると、標準入力の中身を最後の引数にする（長い JavaScript や文章を、シェルの引用なしで渡せる）。
 例: hanectl eval --stdin < a.js、hanectl fill 3 --stdin < 本文.txt
-本物の入力（click・hover・drag・press・type・wheel）と screenshot は、窓に出ているタブにだけ効く。
+本物の入力（click・hover・drag・press・type・wheel・mouse・key）と screenshot・record は、窓に出ているタブにだけ効く。
 
 ページを読む
   snapshot [--limit N] [--role <役割>] [--name <部分一致>] [--in <CSSセレクタ>]
@@ -53,6 +53,14 @@ export const pageHelp = `
                          --annotate は見えている要素を枠で囲み、直前の snapshot の番号を描く（取っていなければ取る。
                          撮る間だけページに層を足す）。--compare は前に撮った画像と画素で比べ、違う画素の数と範囲を返し、
                          違う所を赤く塗った画像を <保存先>.diff.png に書く
+  record start <保存先のフォルダ> [--max-width 画素] | record stop
+                         画面が変わるたびの絵を frame-00001.jpg から JPEG で書き出す（既定の幅 1280。1500 枚まで）。
+                         止めると、ffmpeg があれば動画（record.mp4）と、間を空けて選んだ 12 枚を並べた一覧の画像（sheet.jpg）も作る。
+                         操作の途中の見た目（アニメーションや一瞬出る表示）を後から確かめるのに使う
+  a11y [--in <CSSセレクタ>] [--tags <タグ,…>] [--frame <フレーム>] [--limit N]
+                         axe-core でアクセシビリティの違反を調べ、重い順にルールと要素（CSS セレクタ、HTML、直し方）を出す。
+                         --in はその要素の中だけ、--tags は wcag2a,wcag2aa,best-practice などのタグのルールだけ。
+                         --limit はルールごとに出す要素の数（既定 5）。iframe の中は調べないので、--frame で指して別に走らせる
 
 cookie と保存データ（選んでいるページのもの）
   cookies [list|set <名前> <値> [--domain d] [--path p] [--http-only] [--secure] [--same-site lax|strict|none] [--expires <秒後>]|delete <名前>|clear]
@@ -100,6 +108,12 @@ cookie と保存データ（選んでいるページのもの）
   type [--on <番号>] <文字列>
                          英数字と記号、空白、改行を一文字ずつ本物のキーとして打つ。
                          キーで打てない字（日本語など）は続く分をまとめて入れる
+  mouse move <番号|x,y> | mouse down [<番号|x,y>] [--right] | mouse up [<番号|x,y>] [--right]
+                         マウスを動かす・押す・離すを別々に送る（長押し、押したまま何度かに分けて動かす、など）。
+                         押している間の move はボタンを押したまま動く。位置を省くと、前の位置のまま押す・離す
+  key down <キー> | key up <キー>
+                         キーを押したまま・離す（キーの書き方は press と同じ。shift・cmd・opt・ctrl も指せる）。
+                         押したままの修飾キーは、離すまで続く mouse と key に効く（click には効かないので click --with を使う）
   wheel <横> <縦> [--count N] [--at <番号|x,y>]
                          トラックパッドの wheel を 16ms おきに N 回（既定 10）送る。量は WheelEvent の
                          deltaX・deltaY の向き（負の横は右へ払う＝戻る）。--at の既定は 100,100。
@@ -149,8 +163,16 @@ cookie と保存データ（選んでいるページのもの）
                          --save で DevTools の Performance に読み込める JSON を書き出す
   trace start | trace stop [--save <保存先>]
                          記録を始める・止めて要約する（その間にページを触って重さを測る）
-  heap <保存先>           主フレームのプロセスの JS ヒープのスナップショットを書き出し（DevTools の Memory に読み込める）、
-                         型ごとの数と大きさ、文書から外れた DOM の数を要約する
+  heap <保存先> [--compare <前の保存先>]
+                         主フレームのプロセスの JS ヒープのスナップショットを書き出し（DevTools の Memory に読み込める）、
+                         型ごとの数と大きさ、文書から外れた DOM の数を要約する。--compare は前に撮ったものと、
+                         型ごとの数と大きさで比べ、増えたものを出す（操作を何度か繰り返して、減らずに増えるものを探す）
+  logpoint [<URL の部分>:<行>[:<列>] <式>] [--clear]
+                         スクリプトのその行を通るたびに、ページを止めずに式の値を logs に出す（DevTools のログポイント）。
+                         行と列は 1 から数える（圧縮したスクリプトは列も指す）。式は , で区切ると並べて出し、その行の変数も読める。
+                         式が例外を投げると、その誤りを出す。読み直しても残り、まだ読み込まれていないスクリプトにも効く。
+                         付けたときにつながっている別のサイトの iframe にも効く。何も指さなければ一覧。--clear で全部外す。
+                         開発用の実体だけ。例: logpoint app.js:42 'user.id, items.length'
   cdp [--frame <フレーム>] <メソッド> [引数の JSON]
                          Chrome DevTools Protocol をそのまま送り、返事を JSON で返す。--frame はそのフレームを
                          描くプロセスの session へ（同じサイトの iframe なら主フレームと同じ session）。例: cdp Runtime.evaluate '{"expression":"location.href"}'

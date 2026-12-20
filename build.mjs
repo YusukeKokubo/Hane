@@ -49,6 +49,8 @@ await Promise.all([
 ]);
 fs.copyFileSync('src/ui/ui.html', 'dist/ui.html');
 fs.copyFileSync('src/settings/settings.html', 'dist/settings.html');
+// hanectl の a11y がページに入れる。使うときだけ読む。
+fs.copyFileSync('node_modules/axe-core/axe.min.js', 'dist/axe.min.js');
 // hanectl ui の「作った時刻」。main.cjs は中身が変わらないと書き直されないので、別に残す。
 fs.writeFileSync('dist/build-info.json', JSON.stringify({ time: new Date().toISOString() }));
 // ui-sdk の土台の層は、画面のどの指定より先に宣言する決まり。

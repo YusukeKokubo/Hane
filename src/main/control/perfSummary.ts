@@ -242,7 +242,8 @@ export interface HeapSummary {
   detached: number;
 }
 
-export function summarizeHeap(snapshot: any, limit = 15): HeapSummary {
+/** スナップショットの nodes を一つずつ読む。group は、作った関数の名前（オブジェクト）か型でまとめた名前。 */
+function eachHeapNode(snapshot: any, visit: (group: string, size: number, detached: boolean) => void): number {
   const meta = snapshot.snapshot.meta;
   const fields: string[] = meta.node_fields;
   const types: string[] = meta.node_types[0];
@@ -252,27 +253,95 @@ export function summarizeHeap(snapshot: any, limit = 15): HeapSummary {
   const typeAt = fields.indexOf('type');
   const nameAt = fields.indexOf('name');
   const sizeAt = fields.indexOf('self_size');
-  const groups = new Map<string, [number, number]>();
-  let total = 0;
-  let detached = 0;
   for (let i = 0; i < nodes.length; i += width) {
     const type = types[nodes[i + typeAt]!]!;
     const name = strings[nodes[i + nameAt]!] ?? '';
-    const size = nodes[i + sizeAt]!;
+    const detached = name.startsWith('Detached ');
+    const group = type === 'object' || type === 'native' ? (detached ? 'Detached' : name.slice(0, 80)) || `(${type})` : `(${type})`;
+    visit(group, nodes[i + sizeAt]!, detached);
+  }
+  return nodes.length / width;
+}
+
+export function summarizeHeap(snapshot: any, limit = 15): HeapSummary {
+  const { nodes, total, detached, groups } = groupTotals(snapshot);
+  return {
+    nodes,
+    total,
+    top: [...groups].sort((a, b) => b[1][1] - a[1][1]).slice(0, limit).map(([k, [n, size]]) => [k, n, size]),
+    detached,
+  };
+}
+
+/** 一つのまとまりの、前と後の数と大きさ。 */
+export interface HeapGroupChange {
+  name: string;
+  count: number;
+  size: number;
+  countBefore: number;
+  sizeBefore: number;
+}
+
+export interface HeapComparison {
+  before: { nodes: number; total: number; detached: number };
+  after: { nodes: number; total: number; detached: number };
+  /** 大きさが増えた順。 */
+  grown: HeapGroupChange[];
+}
+
+function groupTotals(snapshot: any): { nodes: number; total: number; detached: number; groups: Map<string, [number, number]> } {
+  const groups = new Map<string, [number, number]>();
+  let total = 0;
+  let detached = 0;
+  const nodes = eachHeapNode(snapshot, (key, size, isDetached) => {
     total += size;
-    if (name.startsWith('Detached ')) detached++;
-    const key = type === 'object' || type === 'native' ? (name.startsWith('Detached ') ? 'Detached' : name.slice(0, 80)) || `(${type})` : `(${type})`;
+    if (isDetached) detached++;
     const group = groups.get(key) ?? [0, 0];
     group[0]++;
     group[1] += size;
     groups.set(key, group);
+  });
+  return { nodes, total, detached, groups };
+}
+
+/**
+ * 二つのスナップショットを、要約と同じまとまりごとの数と大きさで比べる。オブジェクトの id では突き合わせないので、
+ * 読み直してプロセスが替わった後に撮ったものとも比べられる。
+ */
+export function compareHeaps(before: any, after: any, limit = 15): HeapComparison {
+  const b = groupTotals(before);
+  const a = groupTotals(after);
+  const grown: HeapGroupChange[] = [];
+  for (const [name, [count, size]] of a.groups) {
+    const [countBefore, sizeBefore] = b.groups.get(name) ?? [0, 0];
+    if (size > sizeBefore || count > countBefore) grown.push({ name, count, size, countBefore, sizeBefore });
   }
+  grown.sort((x, y) => y.size - y.sizeBefore - (x.size - x.sizeBefore) || y.count - y.countBefore - (x.count - x.countBefore));
   return {
-    nodes: nodes.length / width,
-    total,
-    top: [...groups].sort((a, b) => b[1][1] - a[1][1]).slice(0, limit).map(([k, [count, size]]) => [k, count, size]),
-    detached,
+    before: { nodes: b.nodes, total: b.total, detached: b.detached },
+    after: { nodes: a.nodes, total: a.total, detached: a.detached },
+    grown: grown.slice(0, limit),
   };
+}
+
+function signed(bytes: number): string {
+  return `${bytes < 0 ? '-' : '+'}${mb(Math.abs(bytes))}`;
+}
+
+export function heapComparisonText(c: HeapComparison): string {
+  const lines = [
+    `オブジェクト ${c.before.nodes} → ${c.after.nodes} 個（${c.after.nodes - c.before.nodes >= 0 ? '+' : ''}${c.after.nodes - c.before.nodes}）、` +
+      `自分の大きさの合計 ${mb(c.before.total)} → ${mb(c.after.total)}（${signed(c.after.total - c.before.total)}）`,
+  ];
+  if (c.after.detached !== c.before.detached || c.after.detached > 0) {
+    lines.push(`文書から外れた DOM（Detached）: ${c.before.detached} → ${c.after.detached} 個。外したのに JS が持ち続けている要素`);
+  }
+  if (c.grown.length === 0) lines.push('増えたまとまりはない');
+  else {
+    lines.push('増えた順（自分の大きさの差、数の前 → 後）:');
+    for (const g of c.grown) lines.push(`  ${signed(g.size - g.sizeBefore).padStart(10)}  ${String(g.countBefore).padStart(7)} → ${g.count} 個  ${g.name}`);
+  }
+  return lines.join('\n');
 }
 
 export function heapText(s: HeapSummary): string {

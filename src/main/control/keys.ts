@@ -160,3 +160,21 @@ function typedKey(character: string): PageKey | undefined {
   if (character.length !== 1 || character.charCodeAt(0) > 126 || character.charCodeAt(0) < 33) return undefined;
   return parsePageKey(character);
 }
+
+const modifierKeys: Record<Modifier, { key: string; code: string; vk: number }> = {
+  shift: { key: 'Shift', code: 'ShiftLeft', vk: 16 },
+  control: { key: 'Control', code: 'ControlLeft', vk: 17 },
+  alt: { key: 'Alt', code: 'AltLeft', vk: 18 },
+  meta: { key: 'Meta', code: 'MetaLeft', vk: 91 },
+};
+
+/** `key down` と `key up` のキー。修飾キーそのもの（shift、cmd、opt、ctrl）なら modifier を付ける。 */
+export function parseHeldKey(spec: string): PageKey & { modifier?: Modifier } {
+  const lower = spec.toLowerCase();
+  if (['shift', 'cmd', 'ctrl', 'opt', 'alt'].includes(lower)) {
+    const [modifier] = parseModifiers([lower]) as [Modifier];
+    const k = modifierKeys[modifier];
+    return { key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, modifiers: [], modifier };
+  }
+  return parsePageKey(spec);
+}

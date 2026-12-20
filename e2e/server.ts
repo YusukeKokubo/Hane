@@ -1,6 +1,9 @@
 // e2e のページを配るサーバー。127.0.0.1 と localhost を別のサイトとして使うので、同じ番号で両方に立てる。
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
+import https from 'node:https';
+import os from 'node:os';
 import path from 'node:path';
 import { parentPort } from 'node:worker_threads';
 
@@ -15,6 +18,18 @@ function serve(request: http.IncomingMessage, response: http.ServerResponse): vo
     // 別のサイト（localhost）の iframe を持つページ。プロセスが分かれる。
     response.writeHead(200, { 'content-type': types['.html'] });
     response.end(`<!doctype html><meta charset="utf-8"><title>別サイトの枠</title><iframe title="外" src="http://localhost:${port}/frame.html" width="300" height="120"></iframe>`);
+    return;
+  }
+  if (pathname === '/basic') {
+    // Basic 認証のページ。hane / secret で通す。
+    const expected = `Basic ${Buffer.from('hane:secret').toString('base64')}`;
+    if (request.headers.authorization !== expected) {
+      response.writeHead(401, { 'www-authenticate': 'Basic realm="e2e"', 'content-type': types['.html'] });
+      response.end('<!doctype html><title>認証が要る</title>401');
+      return;
+    }
+    response.writeHead(200, { 'content-type': types['.html'] });
+    response.end('<!doctype html><title>認証できた</title>ok');
     return;
   }
   if (pathname === '/headers') {
@@ -57,4 +72,10 @@ const servers = [http.createServer(serve), http.createServer(serve)];
 await new Promise<void>((resolve) => servers[0]!.listen(0, '127.0.0.1', resolve));
 port = (servers[0]!.address() as { port: number }).port;
 await new Promise<void>((resolve) => servers[1]!.listen(port, '::1', resolve));
-parentPort!.postMessage(port);
+// 自己署名の証明書の https。証明書の誤りを見逃す確かめに使う。
+const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-cert-'));
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', path.join(certDir, 'key.pem'), '-out', path.join(certDir, 'cert.pem')], { stdio: 'ignore' });
+const secure = https.createServer({ key: fs.readFileSync(path.join(certDir, 'key.pem')), cert: fs.readFileSync(path.join(certDir, 'cert.pem')) }, serve);
+fs.rmSync(certDir, { recursive: true, force: true });
+await new Promise<void>((resolve) => secure.listen(0, '127.0.0.1', resolve));
+parentPort!.postMessage({ port, securePort: (secure.address() as { port: number }).port });
