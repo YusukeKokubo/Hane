@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron';
+import type { Cookie, WebContents } from 'electron';
 import { ControlError, takeFlag, takeOption } from './args.ts';
 
 function clip(s: string, n: number): string {
@@ -209,4 +209,28 @@ export function cacheText(name: string | undefined, result: any): string {
   const rows = (result.entries as [string, string, number, string][]).map(([m, u, st, t]) => `${m} ${u}  ${st}${t ? `  ${t}` : ''}`);
   const rest = result.count > rows.length ? `\n… 全 ${result.count} 件のうち先頭 ${rows.length} 件（--limit で増やせる）` : '';
   return `${rows.length === 0 ? '（空）' : rows.join('\n')}${rest}`;
+}
+
+/** cookies.get の形から cookies.set の形へ。ドメインを付けると domain cookie になるので、host だけの cookie には付けない。 */
+export function cookieDetails(c: Cookie): Electron.CookiesSetDetails {
+  const host = (c.domain ?? '').replace(/^\./, '');
+  return {
+    url: `${c.secure ? 'https' : 'http'}://${host}${c.path ?? '/'}`,
+    name: c.name,
+    value: c.value,
+    domain: c.hostOnly ? undefined : c.domain,
+    path: c.path,
+    secure: c.secure,
+    httpOnly: c.httpOnly,
+    expirationDate: c.session ? undefined : c.expirationDate,
+    sameSite: c.sameSite === 'unspecified' ? undefined : c.sameSite,
+  };
+}
+
+/** そのドメインと、サブドメインの cookie。Electron の cookies.get の domain は、サブドメインだけに送る cookie を返さないので、自分で絞る。 */
+export function siteCookies(cookies: Cookie[], domain: string): Cookie[] {
+  return cookies.filter((c) => {
+    const host = (c.domain ?? '').replace(/^\./, '');
+    return host === domain || host.endsWith(`.${domain}`);
+  });
 }

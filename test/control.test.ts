@@ -11,7 +11,7 @@ import {
   compareHeaps, coverageText, cssUsage, heapComparisonText, profileText, scriptUsage, summarizeHeap, summarizeProfile, summarizeTrace, traceText, type TraceEvent,
 } from '../src/main/control/perfSummary.ts';
 import { guessContentType, matchesPattern } from '../src/main/control/route.ts';
-import { parseStorage } from '../src/main/control/storage.ts';
+import { cookieDetails, parseStorage, siteCookies } from '../src/main/control/storage.ts';
 
 test('引数: オプションを取り除いて値を返す', () => {
   const args = ['--text', 'あ', 'x', '--gone'];
@@ -537,4 +537,23 @@ test('requests: WebSocket の送り受けを記録し、response でフレーム
   assert.match(frames, /\+100ms → 送った {2}hello/);
   assert.match(frames, /\+200ms ← 受けた {2}echo:hello/);
   assert.match(socketFramesText(entry, 1), /古い 1 個は省略/);
+});
+
+test('state: 保存した cookie を、host だけのものとサブドメインにも送るものに分けて書き戻す', () => {
+  const base = { value: 'v', path: '/', secure: true, httpOnly: true, session: false, expirationDate: 2_000_000_000, sameSite: 'lax' as const };
+  const shared = cookieDetails({ ...base, name: 'sid', domain: '.example.com', hostOnly: false });
+  assert.equal(shared.url, 'https://example.com/');
+  assert.equal(shared.domain, '.example.com');
+  assert.equal(shared.expirationDate, 2_000_000_000);
+  const host = cookieDetails({ ...base, name: 'csrf', domain: 'accounts.example.com', hostOnly: true, secure: false, session: true, sameSite: 'unspecified' });
+  assert.equal(host.url, 'http://accounts.example.com/');
+  assert.equal(host.domain, undefined);
+  assert.equal(host.expirationDate, undefined);
+  assert.equal(host.sameSite, undefined);
+});
+
+test('state: サイトの cookie は、サブドメインだけに送るものも集め、よそのサイトのものは集めない', () => {
+  const cookie = (name: string, domain: string) => ({ name, domain, value: '', hostOnly: !domain.startsWith('.'), path: '/', secure: true, httpOnly: false, session: true, sameSite: 'lax' as const });
+  const all = [cookie('a', '.example.com'), cookie('b', 'accounts.example.com'), cookie('c', 'example.com'), cookie('d', 'notexample.com'), cookie('e', '.other.jp')];
+  assert.deepEqual(siteCookies(all, 'example.com').map((c) => c.name), ['a', 'b', 'c']);
 });

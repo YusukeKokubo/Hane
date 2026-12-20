@@ -4,6 +4,7 @@ import type { Cookie, WebContents } from 'electron';
 import fs from 'node:fs';
 import { getDomain } from 'tldts-experimental';
 import { ControlError } from './args.ts';
+import { cookieDetails, siteCookies } from './storage.ts';
 import { instance } from '../instance.ts';
 
 interface SavedState {
@@ -26,7 +27,7 @@ export async function saveState(wc: WebContents, file: string): Promise<string> 
   const url = pageUrl(wc);
   // ログインは accounts.example.com のような別のサブドメインの cookie を使うことが多いので、登録できるドメインごと集める。
   const domain = getDomain(url.hostname) ?? url.hostname;
-  const cookies = await wc.session.cookies.get({ domain });
+  const cookies = siteCookies(await wc.session.cookies.get({}), domain);
   const localStorage = (await wc.mainFrame.executeJavaScript(
     'Array.from({ length: localStorage.length }, (_, i) => [localStorage.key(i), localStorage.getItem(localStorage.key(i))])',
   )) as [string, string][];
@@ -72,20 +73,4 @@ function pageOrigin(wc: WebContents): string {
   } catch {
     return '';
   }
-}
-
-/** cookies.get の形から cookies.set の形へ。ドメインを付けると domain cookie になるので、host だけの cookie には付けない。 */
-export function cookieDetails(c: Cookie): Electron.CookiesSetDetails {
-  const host = (c.domain ?? '').replace(/^\./, '');
-  return {
-    url: `${c.secure ? 'https' : 'http'}://${host}${c.path ?? '/'}`,
-    name: c.name,
-    value: c.value,
-    domain: c.hostOnly ? undefined : c.domain,
-    path: c.path,
-    secure: c.secure,
-    httpOnly: c.httpOnly,
-    expirationDate: c.session ? undefined : c.expirationDate,
-    sameSite: c.sameSite === 'unspecified' ? undefined : c.sameSite,
-  };
 }

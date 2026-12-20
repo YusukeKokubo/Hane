@@ -169,7 +169,8 @@ cookie と保存データ（選んでいるページのもの）
                          記録した通信を、始まった順に番号つきで（新しいほう N 件。既定 200）。状態の欄は
                          HTTP の状態か、失敗の名前（広告ブロックで止めたものは ERR_BLOCKED_BY_CLIENT）。
                          別のサイトの iframe の通信も入り、[f1] のように出る。--failed は失敗と 400 以上だけ。
-                         --stop で記録を止める（記録は残る）。記録の間は、ブラウザの知らせ（CSP の違反など）も logs に入る
+                         --stop で記録を止める（記録は残る）。記録の間は、ブラウザの知らせ（CSP の違反など）も logs に入る。
+                         WebSocket は種類が websocket の行で出る（--type websocket で絞れる。送り受けしたフレームは response <番号>）
   requests --har <保存先> [--failed] [--url <部分一致>] [--type <種類,…>]
                          記録を HAR で書き出す（応答の中身は入れない）
   response <番号> [--save <保存先>] [--limit N]
