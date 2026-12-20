@@ -69,10 +69,22 @@ async function currentEntry(cdp: Cdp): Promise<number> {
   return history.entries[history.currentIndex]?.id ?? -1;
 }
 
+/** 絞らずに取った直前の snapshot の行（snapshot --diff で突き合わせる）。 */
+const linesOf = new WeakMap<WebContents, { lines: string[]; entry: number }>();
+
 export async function takeSnapshot(cdp: Cdp, limit: number, filter?: SnapshotFilter): Promise<SnapshotResult> {
   const result = formatSnapshot(await loadFrames(cdp), limit, filter);
-  refsOf.set(cdp.wc, { refs: result.refs, entry: await currentEntry(cdp) });
+  const entry = await currentEntry(cdp);
+  refsOf.set(cdp.wc, { refs: result.refs, entry });
+  if (!filter) linesOf.set(cdp.wc, { lines: [...result.lines], entry });
   return result;
+}
+
+/** 前に絞らずに取った snapshot の行と、それが今と同じページのものか。 */
+export async function previousLines(cdp: Cdp): Promise<{ lines: string[]; samePage: boolean } | undefined> {
+  const taken = linesOf.get(cdp.wc);
+  if (!taken) return undefined;
+  return { lines: taken.lines, samePage: taken.entry === (await currentEntry(cdp)) };
 }
 
 /** 番号を振り直さずに、操作できる要素の数だけを数える。 */
@@ -181,7 +193,7 @@ function center(quad: number[]): Point {
 }
 
 /** 別のサイトの iframe の中身の左上（ページの左上から）。外側から順に足す。 */
-async function chainOffset(cdp: Cdp, chain: string[]): Promise<Point> {
+export async function chainOffset(cdp: Cdp, chain: string[]): Promise<Point> {
   const offset = { x: 0, y: 0 };
   for (let i = 0; i < chain.length; i++) {
     const parent = sessionOf(cdp, chain.slice(0, i));
@@ -243,7 +255,7 @@ export async function locateRef(cdp: Cdp, ref: Ref, number: number): Promise<Loc
   return { point, target, box };
 }
 
-async function hitAt(cdp: Cdp, session: string, at: Point): Promise<Handle | undefined> {
+export async function hitAt(cdp: Cdp, session: string, at: Point): Promise<Handle | undefined> {
   try {
     const { backendNodeId } = await cdp.send('DOM.getNodeForLocation', { x: Math.round(at.x), y: Math.round(at.y), ignorePointerEventsNone: false }, session);
     const { object } = await cdp.send('DOM.resolveNode', { backendNodeId }, session);

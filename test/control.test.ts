@@ -5,7 +5,11 @@ import { helpFor, nearCommands } from '../src/main/control/help.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
 import { formatSnapshot, type AxNode, type FrameDump } from '../src/main/control/snapshot.ts';
-import { RequestLog, parseFilter, requestsJson, requestsText, responseHead } from '../src/main/control/requests.ts';
+import { RequestLog, parseFilter, requestsHar, requestsJson, requestsText, responseHead } from '../src/main/control/requests.ts';
+import { diffLines } from '../src/main/control/snapshotDiff.ts';
+import { summarizeHeap, summarizeTrace, traceText, type TraceEvent } from '../src/main/control/perfSummary.ts';
+import { guessContentType, matchesPattern } from '../src/main/control/route.ts';
+import { parseStorage } from '../src/main/control/storage.ts';
 
 test('引数: オプションを取り除いて値を返す', () => {
   const args = ['--text', 'あ', 'x', '--gone'];
@@ -223,4 +227,83 @@ test('requests: iframe の文書は、親の session の頼みを子の session 
   log.receive('Network.loadingFinished', { requestId: 'L1', timestamp: 1.5, encodedDataLength: 10 }, 's1');
   assert.equal(log.find(1)!.session, 's1');
   assert.match(requestsText(log, parseFilter(undefined, undefined), 10), /#1 +\+0ms +500ms +10B +200 /);
+});
+
+test('snapshot --diff: 番号がずれても、足された行と消えた行だけを出す', () => {
+  const before = ['# 見出し', '[1] button "開く"', '[2] link "次へ" -> /next', '[3-5] gridcell ""（名前なしが 3 個）'];
+  const after = ['# 見出し', '[1] button "閉じる"', '[2] dialog "設定"', '[3] link "次へ" -> /next', '[4-7] gridcell ""（名前なしが 4 個）'];
+  assert.deepEqual(diffLines(before, after), ['+ [1] button "閉じる"', '+ [2] dialog "設定"', '- button "開く"']);
+  assert.deepEqual(diffLines(before, before), []);
+  // iframe の中の行は字下げを外して出す。
+  assert.deepEqual(diffLines(['frame 1', '  [1] button "a"'], ['frame 1', '  [1] button "b"']), ['+ [1] button "b"', '- button "a"']);
+});
+
+test('trace の要約: ページのメインスレッドだけを数え、自分の時間を種類に分け、長いタスクの中身を出す', () => {
+  const page = 10;
+  const other = 20;
+  const events: TraceEvent[] = [
+    { name: 'thread_name', ph: 'M', ts: 0, pid: page, tid: 1, args: { name: 'CrRendererMain' } },
+    { name: 'thread_name', ph: 'M', ts: 0, pid: other, tid: 1, args: { name: 'CrRendererMain' } },
+    { name: 'navigationStart', ph: 'R', ts: 1000, pid: page, tid: 1, args: { frame: 'F', data: { isLoadingMainFrame: true, documentLoaderURL: 'http://a/' } } },
+    { name: 'RunTask', ph: 'X', ts: 2000, dur: 80_000, pid: page, tid: 1 },
+    { name: 'EventDispatch', ph: 'X', ts: 2000, dur: 60_000, pid: page, tid: 1 },
+    { name: 'FunctionCall', ph: 'X', ts: 3000, dur: 50_000, pid: page, tid: 1, args: { data: { functionName: 'heavy', url: 'http://a/app.js', lineNumber: 3 } } },
+    { name: 'Layout', ph: 'X', ts: 62_000, dur: 10_000, pid: page, tid: 1 },
+    { name: 'RunTask', ph: 'X', ts: 2000, dur: 500_000, pid: other, tid: 1 },
+    { name: 'firstContentfulPaint', ph: 'R', ts: 101_000, pid: page, tid: 1, args: { frame: 'F' } },
+    { name: 'largestContentfulPaint::Candidate', ph: 'R', ts: 151_000, pid: page, tid: 1, args: { frame: 'F', data: { size: 900 } } },
+    { name: 'LayoutShift', ph: 'I', ts: 160_000, pid: page, tid: 1, args: { data: { weighted_score_delta: 0.05, had_recent_input: false } } },
+  ];
+  const s = summarizeTrace(events, new Set([page]));
+  assert.equal(s.longTaskCount, 1);
+  assert.equal(s.longTasks[0]!.duration, 80);
+  assert.equal(s.longTasks[0]!.top, 'FunctionCall heavy http://a/app.js:3');
+  assert.deepEqual(Object.fromEntries(s.busy), { スクリプト: 60, その他: 10, レイアウト: 10 });
+  assert.deepEqual(s.scripts, [['http://a/app.js', 50]]);
+  assert.equal(s.fcp, 100);
+  assert.deepEqual(s.lcp, { time: 150, size: 900 });
+  assert.equal(s.cls, 0.05);
+  assert.match(traceText(s), /50ms を超えるタスク: 1 個\n  \+1ms  80ms  いちばん長い中身: FunctionCall heavy/);
+});
+
+test('heap の要約: オブジェクトは作った関数の名前で、ほかは型でまとめ、外れた DOM を数える', () => {
+  const snapshot = {
+    snapshot: { meta: { node_fields: ['type', 'name', 'id', 'self_size'], node_types: [['hidden', 'array', 'string', 'object', 'native']] } },
+    strings: ['Foo', 'abc', 'Detached HTMLDivElement', 'Foo'],
+    nodes: [3, 0, 1, 100, 3, 3, 2, 50, 2, 1, 3, 30, 4, 2, 4, 400],
+  };
+  const s = summarizeHeap(snapshot);
+  assert.equal(s.nodes, 4);
+  assert.equal(s.total, 580);
+  assert.equal(s.detached, 1);
+  assert.deepEqual(s.top, [['Detached', 1, 400], ['Foo', 2, 150], ['(string)', 1, 30]]);
+});
+
+test('route: * を含めば glob、なければ部分一致', () => {
+  assert.equal(matchesPattern('/api/', 'http://a/API/user'), true);
+  assert.equal(matchesPattern('*.png', 'http://a/x.png'), true);
+  assert.equal(matchesPattern('*.png', 'http://a/x.png?v=1'), false);
+  assert.equal(matchesPattern('http://a/*/x', 'http://a/b/c/x'), true);
+  assert.equal(guessContentType(' {"a":1}'), 'application/json');
+});
+
+test('requests --har: HAR 1.2 の形で、問い合わせの文字列と転送先も入る', () => {
+  const log = new RequestLog();
+  log.receive('Network.requestWillBeSent', { requestId: '1', frameId: 'F', type: 'Document', timestamp: 10, wallTime: 1_700_000_000, request: { method: 'GET', url: 'http://a/?q=1', headers: { accept: '*/*' } } }, '');
+  log.receive('Network.requestWillBeSent', { requestId: '1', frameId: 'F', type: 'Document', timestamp: 10.1, request: { method: 'GET', url: 'http://a/next', headers: {} }, redirectResponse: { status: 302, statusText: 'Found', headers: { Location: '/next' }, mimeType: 'text/html' } }, '');
+  const har = requestsHar(log, parseFilter(undefined, undefined)) as any;
+  assert.equal(har.log.version, '1.2');
+  assert.equal(har.log.entries.length, 2);
+  assert.deepEqual(har.log.entries[0].request.queryString, [{ name: 'q', value: '1' }]);
+  assert.equal(har.log.entries[0].response.status, 302);
+  assert.equal(har.log.entries[0].response.redirectURL, '/next');
+  assert.equal(har.log.entries[0].startedDateTime, new Date(1_700_000_000_000).toISOString());
+  assert.equal(har.log.entries[1].startedDateTime, new Date(1_700_000_000_100).toISOString());
+});
+
+test('storage: 引数を読み、足りなければ断る', () => {
+  assert.deepEqual(parseStorage(['local']), { kind: 'local', op: 'list', key: undefined, value: '' });
+  assert.deepEqual(parseStorage(['session', 'set', 'k', 'a', 'b']), { kind: 'session', op: 'set', key: 'k', value: 'a b' });
+  assert.throws(() => parseStorage(['cookie']), ControlError);
+  assert.throws(() => parseStorage(['local', 'get']), ControlError);
 });

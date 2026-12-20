@@ -2,7 +2,7 @@
 export const pageHelp = `
 どの命令にも --tab <番号|名札> が付けられる（tabs の番号か、行の終わりの @… の名札。省くと選んでいるタブ）。
 番号は並びが変わるとずれるので、自分で開いたタブは名札で指すと取り違えない。眠っているタブには使えない。
-ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog は使えない）。
+ページが開いた小窓は --tab popup-1 のように tabs に出る名前で指す（logs・requests・response・emulate・dialog・trace・heap・route は使えない）。
 どの命令も --stdin を付けると、標準入力の中身を最後の引数にする（長い JavaScript や文章を、シェルの引用なしで渡せる）。
 例: hanectl eval --stdin < a.js、hanectl fill 3 --stdin < 本文.txt
 本物の入力（click・hover・drag・press・type・wheel）と screenshot は、窓に出ているタブにだけ効く。
@@ -17,6 +17,15 @@ export const pageHelp = `
                          同じ役割と名前の要素が並ぶ所は、[3] button "削除" （行: りんご）のように、いちばん近い行や項目の
                          地の文を添える。--role button や --name 保存 で絞ると、当てはまる行だけを出す（番号は絞らないときと同じ）。
                          番号はページ全体の通しで、ページが移るか次の snapshot を取るまで使える
+  snapshot --diff [--limit N]
+                         前に（絞らずに）取った snapshot と比べ、足された行（+ 今の番号つき）と消えた行（-）だけを出す。
+                         押した後に何が出て何が消えたかを、一覧を読み直さずに知るのに使う。番号は振り直す。
+                         前の snapshot がないか、その後にページが移っていれば、全部を出す
+  inspect <番号> [--css] [--style <名前,…|all>] [--limit N]
+                         要素のタグと属性、文字、値、箱の位置（ページの左上から CSS の画素）、表示範囲の中か、
+                         覆われているか、disabled・checked・フォーカス、主な計算後のスタイル、outerHTML（既定 2000 字まで）。
+                         --style color,display で出すスタイルを選ぶ（all で全部）。--css は当たっている CSS のルールを、
+                         勝つほうから、ファイルと行つきで（ブラウザの既定のルールは数だけ）
   text [--limit N] [--frame <フレーム>] [--grep <語>]
                          本文のテキスト。--frame 1.2 のように snapshot のフレームを指すと、その中の本文。
                          --grep は、その語を含む行だけを行番号つきで（大文字と小文字は区別しない）
@@ -33,6 +42,12 @@ export const pageHelp = `
                          見えている所を PNG で撮る。--full はページの下まで全部、--on はその要素だけ。
                          CSS の画素で撮るので、画像の中の位置をそのまま click x,y に渡せる。
                          --hidpi は端末の画素（Retina で 2 倍）で細かく撮る。返事に撮れた大きさと画素の単位が出る
+
+cookie と保存データ（選んでいるページのもの）
+  cookies [list|set <名前> <値> [--domain d] [--path p] [--http-only] [--secure] [--same-site lax|strict|none] [--expires <秒後>]|delete <名前>|clear]
+                         ページに送られる cookie を一覧する（値は 60 字まで）・足す・消す。HttpOnly も読み書きできる
+  storage local|session [get <鍵>|set <鍵> <値>|delete <鍵>|clear]
+                         主フレームの localStorage・sessionStorage を一覧する（値は 200 字まで）・読む・書く・消す
 
 ページを操作する（番号は直前の snapshot のもの）
   click [--double] [--right] [--with <修飾>] <番号|x,y>
@@ -70,10 +85,18 @@ export const pageHelp = `
                          deltaX・deltaY の向き（負の横は右へ払う＝戻る）。--at の既定は 100,100。
                          横に払って戻る・進むの確かめに使う（慣性の分は送らない）
 
-真似る（真似ている間は CDP を付けたまま。タブを閉じるか --reset で戻る）
-  emulate [--dark|--light] [--size <幅>x<高さ>] [--mobile] [--offline|--slow] [--cpu <倍>] [--reset]
+真似る・差し替える（している間は CDP を付けたまま。タブを閉じるか --reset・unroute で戻る）
+  emulate [--dark|--light] [--size <幅>x<高さ>] [--mobile] [--offline|--slow] [--cpu <倍>]
+          [--ua <文字列>] [--geo <緯度>,<経度>] [--headers <JSON>] [--reduced-motion] [--reset]
                          外観、画面の大きさ（--mobile はタッチも）、回線（--slow は 400ms・400kbps）、
-                         CPU の遅さを真似る。重ねて指せる。何も指さなければ今の様子
+                         CPU の遅さ、User-Agent、位置、通信に足す頭（{"名前":"値"}）、動きを減らす設定を真似る。
+                         重ねて指せる。何も指さなければ今の様子。位置を読ませるには permission で geolocation を許しておく
+  route [<パターン> (--abort | [--status N] [--body <文字列> | --file <ファイル>] [--content-type <型>])]
+                         パターンに当たる通信を止める（--abort。ERR_BLOCKED_BY_CLIENT になる）か、決めた中身で答える
+                         （--status の既定は 200、型は中身から推す）。パターンは * を含めば glob、なければ URL の部分一致。
+                         別のサイトの iframe の通信にも効く。決まりがある間は、すべての通信が本体を通る。
+                         何も指さなければ今の決まりと当たった回数
+  unroute [<パターン>]     決まりを外す（省くと全部）
 
 記録
   logs [--limit N] [--clear]
@@ -86,8 +109,18 @@ export const pageHelp = `
                          HTTP の状態か、失敗の名前（広告ブロックで止めたものは ERR_BLOCKED_BY_CLIENT）。
                          別のサイトの iframe の通信も入り、[f1] のように出る。--failed は失敗と 400 以上だけ。
                          --stop で記録を止める（記録は残る）。記録の間は、ブラウザの知らせ（CSP の違反など）も logs に入る
+  requests --har <保存先> [--failed] [--url <部分一致>] [--type <種類,…>]
+                         記録を HAR で書き出す（応答の中身は入れない）
   response <番号> [--save <保存先>] [--limit N]
                          その通信の頼みと応答の頭、中身（記録中だけ）。--save で中身をそのまま書き出す
+  trace --reload [--save <保存先>]
+                         パフォーマンスを記録しながら読み直し、読み終えて 1 秒で止めて要約する（FCP・LCP・CLS、
+                         ページのメインスレッドが種類ごとに働いた時間、50ms を超えたタスクとその中身、スクリプトの URL ごとの時間）。
+                         --save で DevTools の Performance に読み込める JSON を書き出す
+  trace start | trace stop [--save <保存先>]
+                         記録を始める・止めて要約する（その間にページを触って重さを測る）
+  heap <保存先>           主フレームのプロセスの JS ヒープのスナップショットを書き出し（DevTools の Memory に読み込める）、
+                         型ごとの数と大きさ、文書から外れた DOM の数を要約する
   cdp [--frame <フレーム>] <メソッド> [引数の JSON]
                          Chrome DevTools Protocol をそのまま送り、返事を JSON で返す。--frame はそのフレームを
                          描くプロセスの session へ（同じサイトの iframe なら主フレームと同じ session）。例: cdp Runtime.evaluate '{"expression":"location.href"}'

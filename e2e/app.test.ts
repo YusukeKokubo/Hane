@@ -366,6 +366,71 @@ test('裏で CPU を食い続けるページを帯と stats に出し、一覧�
   hane('close');
 });
 
+test('押した後の変化を snapshot --diff で読み、要素の中身と当たっている CSS を inspect で読める', () => {
+  hane('open', `${site}/devtools.html`);
+  const snapshot = hane('snapshot');
+  assert.match(hane('snapshot', '--diff'), /変わっていない/);
+  hane('click', numberOf(snapshot, '足す'));
+  const diff = hane('snapshot', '--diff');
+  assert.match(diff, /足された行 1、消えた行 0/);
+  assert.match(diff, /^\+ \[\d+\] button "足された"$/m);
+  const info = hane('inspect', numberOf(hane('snapshot'), '読む'), '--css');
+  assert.match(info, /<button>/);
+  assert.match(info, /属性: id="go" class="big" style="margin: 2px"/);
+  assert.match(info, /状態: 箱 \d+,\d+ \d+x\d+、表示範囲の中/);
+  assert.match(info, /^  color: rgb\(255, 0, 0\)$/m);
+  assert.match(info, /style 属性\n    margin: 2px;\n  #go\.big  （http:\/\/127\.0\.0\.1:\d+\/devtools\.html:\d+）\n    font-size: 20px;\n  \.big  /);
+});
+
+test('通信を差し替え・止め、記録を HAR で書き出し、cookie と storage を読み書きできる', () => {
+  hane('open', `${site}/devtools.html`);
+  hane('route', '/data.json', '--body', '{"v":1}');
+  const go = numberOf(hane('snapshot'), '読む');
+  hane('requests', '--start');
+  hane('click', go);
+  hane('wait', '--text', '200:{"v":1}');
+  hane('route', '/data.json', '--abort');
+  hane('click', go);
+  hane('wait', '--text', 'failed');
+  assert.match(hane('route'), /\/data\.json  止める  当たった 1 回/);
+  hane('unroute');
+  assert.match(hane('route'), /決まりはない/);
+  const har = path.join(dataDir(instance), 'e2e.har');
+  assert.match(hane('requests', '--har', har, '--url', 'data.json'), /2 件を HAR で書き出した/);
+  const entries = JSON.parse(fs.readFileSync(har, 'utf8')).log.entries;
+  assert.deepEqual(entries.map((e: any) => e.response.status), [200, 0]);
+  hane('requests', '--stop');
+
+  hane('cookies', 'set', 'who', 'hane', '--http-only');
+  assert.match(hane('cookies'), /^who=hane  127\.0\.0\.1\/  HttpOnly/m);
+  assert.equal(evaluate('document.cookie'), '');
+  hane('cookies', 'delete', 'who');
+  assert.match(hane('cookies'), /cookie はない/);
+  hane('storage', 'local', 'set', 'k', 'v 1');
+  assert.equal(evaluate('localStorage.getItem("k")'), 'v 1');
+  assert.match(hane('storage', 'local'), /^k = v 1$/m);
+  assert.match(hane('storage', 'local', 'clear'), /1 個消した/);
+});
+
+test('User-Agent と動きを減らす設定を真似て、元に戻せる', () => {
+  hane('emulate', '--ua', 'HaneTest/1', '--reduced-motion');
+  assert.deepEqual(evaluate('[navigator.userAgent, matchMedia("(prefers-reduced-motion: reduce)").matches]'), ['HaneTest/1', true]);
+  hane('emulate', '--reset');
+  assert.deepEqual(evaluate('[navigator.userAgent === "HaneTest/1", matchMedia("(prefers-reduced-motion: reduce)").matches]'), [false, false]);
+});
+
+test('読み直しながらパフォーマンスを記録して要約し、JS ヒープを書き出せる', () => {
+  hane('open', `${site}/devtools.html`);
+  const file = path.join(dataDir(instance), 'e2e-trace.json');
+  const trace = hane('trace', '--reload', '--save', file);
+  assert.match(trace, /読み込み: FCP \d/);
+  assert.match(trace, /50ms を超えるタスク: [1-9]/);
+  assert.match(trace, /devtools\.html/);
+  assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents.length > 100);
+  const heap = path.join(dataDir(instance), 'e2e.heapsnapshot');
+  assert.match(hane('heap', heap), /オブジェクト \d+ 個、自分の大きさの合計/);
+});
+
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
   const pid = (text: string) => text.match(/^pid (\d+)/m)?.[1];
   const before = pid(hane('ui'));

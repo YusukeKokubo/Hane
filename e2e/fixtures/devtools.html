@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>調べる道具</title>
+<style>
+  .big { color: rgb(255, 0, 0); padding: 4px; }
+  #go.big { font-size: 20px; }
+</style>
+<button id="go" class="big" style="margin: 2px">読む</button>
+<button id="add">足す</button>
+<p id="out"></p>
+<script>
+  // 読み込みで 80ms 塞ぐ（trace の長いタスクに出る）。
+  const until = performance.now() + 80;
+  while (performance.now() < until) {}
+  document.getElementById('go').onclick = async () => {
+    const out = document.getElementById('out');
+    try {
+      const r = await fetch('/data.json', { cache: 'no-store' });
+      out.textContent = `${r.status}:${await r.text()}`;
+    } catch {
+      out.textContent = 'failed';
+    }
+  };
+  document.getElementById('add').onclick = () => {
+    const b = document.createElement('button');
+    b.textContent = '足された';
+    document.body.append(b);
+  };
+</script>

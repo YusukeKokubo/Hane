@@ -7,12 +7,17 @@ import type { HaneWindow } from '../window.ts';
 import type { Page, PageDialog } from '../page.ts';
 import { ControlError, integer, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
 import { withCdp, type Cdp } from './cdp.ts';
-import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, refOf, resolve, runIn, sessionOf, takeSnapshot, type Handle, type Located } from './dom.ts';
+import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, previousLines, refOf, resolve, runIn, sessionOf, takeSnapshot, type Handle, type Located } from './dom.ts';
+import { diffLines } from './snapshotDiff.ts';
+import { inspect } from './inspect.ts';
+import { heapSnapshot, startTrace, stopTrace } from './tracing.ts';
+import { addRoute, guessContentType, removeRoutes, requireRoutePattern, routesText } from './route.ts';
+import { cookiesCommand, parseStorage, storageArgs, storageScript, storageText } from './storage.ts';
 import * as input from './input.ts';
 import { parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
 import { emulate, emulationText, parseEmulation } from './emulate.ts';
 import { recordingOf, responseBody, startRecording, stopRecording } from './network.ts';
-import { parseFilter, requestsJson, requestsText, responseHead } from './requests.ts';
+import { parseFilter, requestsHar, requestsJson, requestsText, responseHead } from './requests.ts';
 import * as scripts from './scripts.ts';
 import { openPopups } from '../popups.ts';
 
@@ -23,8 +28,8 @@ export interface PageCommandContext {
 }
 
 const pageNames = new Set([
-  'snapshot', 'text', 'choose', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
-  'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog',
+  'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
+  'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage',
 ]);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
@@ -128,6 +133,39 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
       if (change) await emulate(page.webContents, change);
       return `${surface.line()}\n${emulationText(page.webContents)}`;
     }
+    case 'trace':
+      return trace(page, surface, args);
+    case 'heap': {
+      const file = args[0];
+      if (!file) throw new ControlError('保存先がない。例: heap /tmp/a.heapsnapshot');
+      return `${surface.line()}\n${await heapSnapshot(page.webContents, file)}`;
+    }
+    case 'route': {
+      if (args.length === 0) return `${surface.line()}\n${routesText(page.webContents)}`;
+      const abort = takeFlag(args, '--abort');
+      const status = takeOption(args, '--status');
+      const body = takeOption(args, '--body');
+      const file = takeOption(args, '--file');
+      const contentType = takeOption(args, '--content-type');
+      const pattern = requireRoutePattern(args[0]);
+      if (args.length > 1) throw new ControlError(`route に余分な引数がある: ${args[1]}`);
+      if (abort && (status !== undefined || body !== undefined || file !== undefined)) throw new ControlError('--abort と、答える中身（--status・--body・--file）は一緒に使えない。');
+      if (!abort && status === undefined && body === undefined && file === undefined) throw new ControlError('止めるなら --abort、答えるなら --status・--body・--file のどれかを付けること。');
+      if (body !== undefined && file !== undefined) throw new ControlError('--body と --file はどちらか一つ。');
+      if (file !== undefined && !fs.existsSync(file)) throw new ControlError(`ファイルがない: ${file}`);
+      const content = file !== undefined ? fs.readFileSync(file, 'utf8') : (body ?? '');
+      await addRoute(page.webContents, {
+        pattern,
+        reply: abort ? undefined : { status: status === undefined ? 200 : integer(status, '--status'), body: content, contentType: contentType ?? guessContentType(content) },
+        hits: 0,
+      });
+      return `${surface.line()}\n${routesText(page.webContents)}\n（決まりはタブを閉じるか unroute まで続き、読み直しても効く）`;
+    }
+    case 'unroute': {
+      const removed = await removeRoutes(page.webContents, args[0]);
+      if (args[0] !== undefined && removed === 0) throw new ControlError(`${args[0]} の決まりはない。\n${routesText(page.webContents)}`);
+      return `${surface.line()}\n${removed} 個外した\n${routesText(page.webContents)}`;
+    }
   }
   return withCdp(page.webContents, (cdp) => common(cdp, surface, name, args, options));
 }
@@ -140,7 +178,7 @@ async function popupExecute(name: string, args: string[], options: PageOptions):
     const names = popups.map((p) => p.name).join('、');
     throw new ControlError(`${options.tab} の小窓はない（閉じられた）。${names ? `今ある小窓: ${names}` : '今は小窓がない'}`);
   }
-  if (['logs', 'requests', 'response', 'emulate', 'dialog'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
+  if (['logs', 'requests', 'response', 'emulate', 'dialog', 'trace', 'heap', 'route', 'unroute'].includes(name)) throw new ControlError(`${name} は小窓には使えない。`);
   const wc = popup.window.webContents;
   const surface: Surface = {
     wc,
@@ -177,9 +215,19 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     case 'snapshot': {
       const filter = { role: takeOption(args, '--role'), name: takeOption(args, '--name') };
       const filtering = filter.role !== undefined || filter.name !== undefined;
+      const diff = takeFlag(args, '--diff');
+      if (diff && filtering) throw new ControlError('--diff は --role・--name と一緒には使えない。');
+      const previous = diff ? await previousLines(cdp) : undefined;
       // 絞るときは、後ろのほうの要素も探せるよう上限をかけない。
       const result = await takeSnapshot(cdp, options.limit ?? (filtering ? Number.MAX_SAFE_INTEGER : 300), filtering ? filter : undefined);
+      if (diff && previous?.samePage) {
+        const changes = diffLines(previous.lines, result.lines);
+        const added = changes.filter((l) => l.startsWith('+')).length;
+        const head = changes.length === 0 ? '（前の snapshot から変わっていない。番号はそのまま使える）' : `（前の snapshot から 足された行 ${added}、消えた行 ${changes.length - added}。番号は振り直した）`;
+        return `${surface.line()}\n${head}${changes.length > 0 ? `\n${changes.join('\n')}` : ''}`;
+      }
       const lines = result.lines;
+      if (diff) lines.unshift(previous ? '（前の snapshot の後にページが移ったので、全部を出す）' : '（前の snapshot がないので、全部を出す）');
       if (filtering && result.skipped > 0) {
         // --limit で打ち切った後ろは、当てはまるかを見ていない。「ない」と言い切ると取り違える。
         const head = result.shown === 0 ? `先頭の ${result.refs.length} 個には当てはまる要素はない。` : '';
@@ -214,6 +262,24 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     }
     case 'choose':
       return choose(cdp, surface, args);
+    case 'cookies':
+      return `${surface.line()}\n${await cookiesCommand(wc, args)}`;
+    case 'storage': {
+      const request = parseStorage(args);
+      const result = await runIn(cdp, await frameByLabel(cdp, undefined), storageScript, storageArgs(request));
+      return `${surface.line()}\n${storageText(request, result)}`;
+    }
+    case 'inspect': {
+      const css = takeFlag(args, '--css');
+      const style = takeOption(args, '--style');
+      const number = integer(args[0], '要素の番号');
+      const body = await inspect(cdp, await refOf(cdp, number), number, {
+        css,
+        styles: style?.split(',').map((s) => s.trim()).filter(Boolean),
+        htmlLimit: options.limit ?? 2000,
+      });
+      return `${surface.line()}\n${body}`;
+    }
     case 'eval': {
       const frame = await frameByLabel(cdp, takeOption(args, '--frame'));
       if (args.length === 0) throw new ControlError('JavaScriptがない。例: eval "document.title"');
@@ -623,11 +689,42 @@ async function checkWait(
   return { met, detail: (conditions.gone ? '消えるのを待っている: ' : '') + results.map((r) => r.label).join('; ') };
 }
 
+// MARK: trace
+
+async function trace(page: Page, surface: Surface, args: string[]): Promise<string> {
+  const wc = page.webContents;
+  const save = takeOption(args, '--save');
+  const reload = takeFlag(args, '--reload');
+  const how = args[0];
+  if (reload) {
+    if (how !== undefined) throw new ControlError('--reload は start・stop と一緒に使わない。');
+    await startTrace(wc);
+    page.log.failure = undefined;
+    wc.reload();
+    try {
+      await settled(surface);
+      // LCP の候補や遅れて走るスクリプトも拾えるよう、読み込みの後に少し待つ。
+      await sleep(1000);
+    } catch (error) {
+      await stopTrace(wc, undefined).catch(() => {});
+      throw error;
+    }
+    return `${surface.line()}\n${await stopTrace(wc, save)}`;
+  }
+  if (how === 'start') {
+    await startTrace(wc);
+    return `${surface.line()}\n記録を始めた。ページを触ってから trace stop [--save <保存先>] で止める`;
+  }
+  if (how === 'stop') return `${surface.line()}\n${await stopTrace(wc, save)}`;
+  throw new ControlError('trace start、trace stop [--save <保存先>]、trace --reload [--save <保存先>] のどれか。');
+}
+
 // MARK: requests
 
 async function requests(page: Page, surface: Surface, number: number, args: string[], options: PageOptions): Promise<string> {
   const wc = page.webContents;
   const json = takeFlag(args, '--json');
+  const har = takeOption(args, '--har');
   const filter = parseFilter(takeOption(args, '--url'), takeOption(args, '--type'), takeFlag(args, '--failed'));
   const start = takeFlag(args, '--start');
   const reload = takeFlag(args, '--reload');
@@ -648,6 +745,12 @@ async function requests(page: Page, surface: Surface, number: number, args: stri
   if (stop) await stopRecording(wc);
   const recording = recordingOf(wc);
   if (!recording) throw new ControlError('まだ記録していない。requests --reload（読み直して記録）か requests --start（今から記録）を使うこと。');
+  if (har !== undefined) {
+    const data = requestsHar(recording.log, filter);
+    fs.writeFileSync(har, JSON.stringify(data, null, 1));
+    const count = data.log.entries.length;
+    return `${surface.line()}\n${har} に ${count} 件を HAR で書き出した（応答の中身は入れていない。response <番号> --save で取る）`;
+  }
   const limit = options.limit ?? 200;
   if (json) return requestsJson(recording.log, number, filter, limit);
   const state = recording.active ? '記録中（requests --stop で止める。response <番号> で中身）' : '記録は止めてある';

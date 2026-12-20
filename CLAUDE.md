@@ -14,7 +14,6 @@ Hane は個人用の Web ブラウザで、macOS 上で Electron（Chromium）�
 - メモリと CPU の消費を小さく保つ。常駐するタイマーを追加しない（例外は、無駄な CPU 消費を測る `src/main/waste.ts` の 1 本だけ。ユーザーが計測結果を見て決めた）。速度や負荷の改善案は、計測してから出す（`docs/measuring.md`）。`scripts/bench.sh` は毎回実行するものではない。変更が bench の手順（ページを開く、移動する、タブを追加して閉じる）で通る処理の負荷を変えそうなときだけ、変更の前後で実行する。迷ったら実行しない。
 - テストはネットワークにアクセスしない。
 - 依存パッケージを増やす前に一度検討する。追加するのは、自分で書くより明らかに小さく確実になるときだけ。
-- コメントと UI の文言は日本語で書く。コメントには「なぜそうしたか」だけを書く。コミットメッセージも日本語で書く。
 - UI の文言は、macOS や一般的なブラウザと同じ言い回しにする（例: 「窓」ではなく「ウインドウ」、「組」ではなく「グループ」、「読み込み直す」ではなく「再読み込み」）。
 
 ## コマンド
@@ -146,7 +145,12 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
     - `dom.ts`: ツリーの読み込み、番号から要素を引く処理、位置の計算
     - `pageCommands.ts`: コマンドの実装
     - `input.ts`: マウスとキーボードは CDP の Input を使う。`sendInputEvent` は別プロセスの iframe に届かず、`webContents.insertText` はその iframe をクラッシュさせたため
-    - `network.ts` と `requests.ts`: 通信の記録
+    - `snapshotDiff.ts`: `snapshot --diff` の突き合わせ。番号を外した行で比べる純粋な部分
+    - `inspect.ts`: 要素の中身と、当たっている CSS のルール（CSS ドメイン）
+    - `network.ts` と `requests.ts`: 通信の記録と HAR の書き出し
+    - `route.ts`: 通信を止める・差し替える（Fetch ドメイン。決まりがある間だけ attach する）
+    - `storage.ts`: cookie（Electron のセッションの API）と localStorage・sessionStorage
+    - `tracing.ts` と `perfSummary.ts`: パフォーマンスのトレースと JS ヒープのスナップショット、その要約（要約は純粋な部分）
     - `emulate.ts`、`stats.ts`
 - `src/preload`
   - `ui.ts`: UI に `window.hane` だけを公開する

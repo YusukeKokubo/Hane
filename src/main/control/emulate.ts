@@ -11,6 +11,10 @@ export interface Emulation {
   mobile?: boolean;
   network?: 'offline' | 'slow';
   cpu?: number;
+  userAgent?: string;
+  geo?: { latitude: number; longitude: number };
+  headers?: Record<string, string>;
+  reducedMotion?: boolean;
 }
 
 const states = new WeakMap<WebContents, Emulation>();
@@ -32,6 +36,26 @@ export function parseEmulation(args: string[]): Emulation | 'reset' | undefined 
   if (takeFlag(args, '--slow')) change.network = 'slow';
   const cpu = takeOption(args, '--cpu');
   if (cpu !== undefined) change.cpu = integer(cpu, '--cpu');
+  const ua = takeOption(args, '--ua');
+  if (ua !== undefined) change.userAgent = ua;
+  const geo = takeOption(args, '--geo');
+  if (geo !== undefined) {
+    const [latitude, longitude] = geo.split(',').map(Number);
+    if (latitude === undefined || longitude === undefined || Number.isNaN(latitude) || Number.isNaN(longitude)) throw new ControlError(`--geo は 緯度,経度 で指すこと: ${geo}`);
+    change.geo = { latitude, longitude };
+  }
+  const headers = takeOption(args, '--headers');
+  if (headers !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(headers);
+    } catch {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.values(parsed).some((v) => typeof v !== 'string')) {
+      throw new ControlError(`--headers は {"名前":"値"} の JSON で指すこと: ${headers}`);
+    }
+    change.headers = parsed as Record<string, string>;
+  }
+  if (takeFlag(args, '--reduced-motion')) change.reducedMotion = true;
   if (args[0]) throw new ControlError(`emulate に余分な引数がある: ${args[0]}`);
   return Object.keys(change).length > 0 ? change : undefined;
 }
@@ -45,6 +69,10 @@ export function emulationText(wc: WebContents): string {
     state.network === 'offline' && '回線なし',
     state.network === 'slow' && '遅い回線（400ms、400kbps）',
     state.cpu && `CPU 1/${state.cpu}`,
+    state.userAgent && `User-Agent "${state.userAgent}"`,
+    state.geo && `位置 ${state.geo.latitude},${state.geo.longitude}`,
+    state.headers && `足す頭 ${Object.keys(state.headers).join('、')}`,
+    state.reducedMotion && '動きを減らす',
   ].filter(Boolean);
   return `真似ている: ${parts.join('、')}（emulate --reset で戻す）`;
 }
@@ -56,6 +84,9 @@ export async function emulate(wc: WebContents, change: Emulation | 'reset'): Pro
     // 外せば Chromium が真似を全部解くが、通信の記録が付けたままにしていることがあるので、名指しでも解く。
     await Promise.all([
       cdp.send('Emulation.setEmulatedMedia', { features: [] }),
+      cdp.send('Emulation.setUserAgentOverride', { userAgent: wc.getUserAgent() }),
+      cdp.send('Emulation.clearGeolocationOverride'),
+      cdp.send('Network.setExtraHTTPHeaders', { headers: {} }),
       cdp.send('Emulation.clearDeviceMetricsOverride'),
       cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }),
       cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }),
@@ -67,7 +98,17 @@ export async function emulate(wc: WebContents, change: Emulation | 'reset'): Pro
   const state = { ...states.get(wc), ...change };
   const cdp = await Cdp.open(wc, holder);
   states.set(wc, state);
-  if (state.scheme) await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: state.scheme }] });
+  const features = [
+    ...(state.scheme ? [{ name: 'prefers-color-scheme', value: state.scheme }] : []),
+    ...(state.reducedMotion ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : []),
+  ];
+  if (features.length > 0) await cdp.send('Emulation.setEmulatedMedia', { features });
+  if (state.userAgent) await cdp.send('Emulation.setUserAgentOverride', { userAgent: state.userAgent });
+  if (state.geo) await cdp.send('Emulation.setGeolocationOverride', { ...state.geo, accuracy: 50 });
+  if (state.headers) {
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setExtraHTTPHeaders', { headers: state.headers });
+  }
   if (state.size || state.mobile) {
     const width = state.size?.width ?? 390;
     const height = state.size?.height ?? 844;

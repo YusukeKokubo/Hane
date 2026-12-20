@@ -12,6 +12,8 @@ export interface RequestEntry {
   url: string;
   /** 知らせの時刻（秒。単調）。 */
   started: number;
+  /** 始まった時刻（秒。壁時計）。HAR に要る。 */
+  wallTime?: number;
   ended?: number;
   status?: number;
   statusText?: string;
@@ -55,6 +57,7 @@ export class RequestLog {
           method: params.request.method,
           url: params.request.url,
           started: params.timestamp,
+          wallTime: params.wallTime,
           requestHeaders: params.request.headers ?? {},
           postData: params.request.postData,
         };
@@ -219,6 +222,61 @@ export function requestsJson(log: RequestLog, tab: number, filter: RequestFilter
     null,
     2,
   );
+}
+
+/** HAR 1.2 の形。中身（応答の本文）は入れない。DevTools の Network に読み込める。 */
+export function requestsHar(log: RequestLog, filter: RequestFilter): { log: { entries: object[] } & Record<string, unknown> } {
+  const { shown } = select(log, filter, Number.MAX_SAFE_INTEGER);
+  const headers = (h: Record<string, string> | undefined) => Object.entries(h ?? {}).map(([name, value]) => ({ name, value }));
+  const base = log.entries[0];
+  return {
+    log: {
+      version: '1.2',
+      creator: { name: 'Hane', version: '1' },
+      pages: [],
+      entries: shown.map((e) => {
+        // 壁時計の時刻は頼みごとに来るとは限らないので、無いものは最初の一件から単調な時刻で数える。
+        const wall = e.wallTime ?? (base?.wallTime !== undefined ? base.wallTime + (e.started - base.started) : e.started);
+        const time = e.ended === undefined ? -1 : Math.round((e.ended - e.started) * 1000 * 10) / 10;
+        let queryString: { name: string; value: string }[] = [];
+        try {
+          queryString = [...new URL(e.url).searchParams].map(([name, value]) => ({ name, value }));
+        } catch {}
+        const contentType = Object.entries(e.requestHeaders).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
+        const location = Object.entries(e.responseHeaders ?? {}).find(([k]) => k.toLowerCase() === 'location')?.[1] ?? '';
+        return {
+          startedDateTime: new Date(wall * 1000).toISOString(),
+          time,
+          request: {
+            method: e.method,
+            url: e.url,
+            httpVersion: e.protocol ?? '',
+            headers: headers(e.requestHeaders),
+            queryString,
+            cookies: [],
+            headersSize: -1,
+            bodySize: e.postData === undefined ? 0 : Buffer.byteLength(e.postData),
+            ...(e.postData === undefined ? {} : { postData: { mimeType: contentType, text: e.postData } }),
+          },
+          response: {
+            status: e.status ?? 0,
+            statusText: e.statusText ?? '',
+            httpVersion: e.protocol ?? '',
+            headers: headers(e.responseHeaders),
+            cookies: [],
+            content: { size: -1, mimeType: e.mime ?? 'x-unknown' },
+            redirectURL: location,
+            headersSize: -1,
+            bodySize: e.transferred ?? -1,
+            ...(e.error ? { _error: e.error } : {}),
+          },
+          cache: {},
+          timings: { send: 0, wait: Math.max(time, 0), receive: 0 },
+          _resourceType: e.type,
+        };
+      }),
+    },
+  };
 }
 
 /** response の頭の部分（頼みと応答の頭）。 */
