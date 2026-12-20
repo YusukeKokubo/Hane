@@ -714,6 +714,8 @@ test('ソースマップで元の場所を添え、trace に文書の取得・�
   const port = new URL(site).port;
   hane('open', `${site}/mapped.html`);
   assert.match(hane('inspect', 'css=#boom', '--listeners'), /click {2}http:\/\/127\.0\.0\.1:\d+\/mapped\/app\.js:1:\d+ → src\/app\.ts:7:\d+/);
+  // マップを data: URL で埋め込んだスクリプト（Vite の開発サーバーが配る形）。
+  assert.match(hane('inspect', 'css=#quiet', '--listeners'), /click {2}http:\/\/127\.0\.0\.1:\d+\/mapped\/inline\.js:1:\d+ → src\/inline\.ts:3:\d+/);
   hane('logs', '--clear');
   hane('click', 'css=#boom');
   assert.match(hane('logs'), /at n \(http:[^)]*\/mapped\/app\.js:1:\d+ → src\/app\.ts:4:\d+\)/);
