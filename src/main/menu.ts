@@ -1,7 +1,8 @@
 // メニューとキーボードショートカット。押されたら前面の窓へ頼む。
-import { Menu, type MenuItemConstructorOptions } from 'electron';
+import { Menu, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import { hiddenCount, unhideSite } from './adblock/index.ts';
 import type { KeyNav } from './keynav/index.ts';
+import { confirmClearSiteData, copyMarkdown, printPage, saveFullImageAs, savePDFAs } from './pageActions.ts';
 import type { HaneWindow } from './window.ts';
 
 export interface MenuContext {
@@ -22,6 +23,12 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
     const w = front();
     if (w) action(w);
   };
+  // 選んでいるタブのページで行う。まっさらなタブや眠っているタブでは何もしない。
+  const onPage = (action: (w: HaneWindow, wc: WebContents) => unknown) =>
+    on((w) => {
+      const wc = w.selectedPage()?.webContents;
+      if (wc) void action(w, wc);
+    });
   const pageURL = () => front()?.selectedPage()?.webContents.getURL() ?? '';
   const tabNumbers: MenuItemConstructorOptions[] = Array.from({ length: 9 }, (_, i) => ({
     label: i === 8 ? '最後のタブ' : `バーの ${i + 1} 番目`,
@@ -67,6 +74,12 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
         { label: '1Password で入れる場所を教える…', accelerator: 'Alt+CmdOrCtrl+\\', click: on((w) => w.teachPassword()) },
         { id: ids.forgetPlaces, label: 'このサイトで教えた入れる場所を忘れる', click: on((w) => w.forgetPasswordPlaces()) },
         { label: 'このサイトの権限の答えを忘れる', click: on((w) => w.forgetPermissions()) },
+        { label: 'このサイトの cookie とデータを消す…', click: onPage((w, wc) => confirmClearSiteData(w.window, wc)) },
+        { type: 'separator' },
+        { label: '印刷…', accelerator: 'CmdOrCtrl+P', click: onPage((_, wc) => printPage(wc)) },
+        { label: 'PDF として書き出す…', accelerator: 'Alt+CmdOrCtrl+P', click: onPage((w, wc) => savePDFAs(w.window, wc)) },
+        { label: 'ページ全体を画像で保存…', click: onPage((w, wc) => saveFullImageAs(w.window, wc)) },
+        { label: '本文を Markdown でコピー', accelerator: 'Shift+CmdOrCtrl+C', click: onPage((w, wc) => copyMarkdown(w.window, wc)) },
         { type: 'separator' },
         { label: 'タブを閉じる', accelerator: 'CmdOrCtrl+W', click: on((w) => w.closeTab()) },
         { label: 'ウインドウを閉じる', accelerator: 'Shift+CmdOrCtrl+W', click: on((w) => w.window.close()) },

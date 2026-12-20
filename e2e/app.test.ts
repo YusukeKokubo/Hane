@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import { once } from 'node:events';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -293,6 +294,26 @@ test('通信を記録して読める', () => {
   assert.match(requests, /200\s+document\s+.*ads\.html/);
   assert.match(requests, /ERR_BLOCKED_BY_CLIENT.*flyad\.js/);
   hane('requests', '--stop');
+});
+
+test('本文を Markdown で読み、PDF に書き出せる', () => {
+  hane('open', `${site}/article.html`);
+  const markdown = hane('read');
+  assert.match(markdown, /^# 記事の試し\n\n<http:\/\/127\.0\.0\.1:\d+\/article\.html>/);
+  assert.match(markdown, /# 本文の見出し/);
+  assert.match(markdown, /これは\*\*本文\*\*で、\[次のページ\]\(http:\/\/127\.0\.0\.1:\d+\/second\.html\)へ/);
+  assert.match(markdown, /- 一つ目\n- 二つ目/);
+  assert.doesNotMatch(markdown, /ホーム|フッター|隠れた/);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-')), 'a.pdf');
+  hane('pdf', file);
+  assert.equal(fs.readFileSync(file).subarray(0, 5).toString(), '%PDF-');
+});
+
+test('サイトの cookie と保存データを消して読み直す', () => {
+  hane('open', `${site}/article.html`);
+  evaluate('document.cookie = "who=hane; path=/"; localStorage.setItem("keep", "yes"); sessionStorage.setItem("tab", "yes"); true');
+  assert.match(hane('clear-site-data'), /cookie 1 個/);
+  assert.deepEqual(evaluate('[document.cookie, localStorage.getItem("keep"), sessionStorage.getItem("tab")]'), ['', null, null]);
 });
 
 test('開いたページが履歴に残り、アドレスバーの候補に出る', () => {

@@ -14,6 +14,7 @@ import { helpFor, nearCommands, pageHelp } from './control/help.ts';
 import type { Page } from './page.ts';
 import { statsText } from './control/stats.ts';
 import { openSettings, settingsContents } from './settings.ts';
+import { clearSiteData, readMarkdown, writePDF } from './pageActions.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
 import type { KeyNav } from './keynav/index.ts';
 import type { HaneWindow } from './window.ts';
@@ -67,6 +68,9 @@ const help = `命令:
   group <名前>             組を切り替える（「グループなし」で組に入っていないタブ）
   group-new <名前>         組を作って切り替える
   menu <項目名>            メニューの項目を押す（例: menu 新しいタブ）
+  read                     選んでいるタブの本文を Markdown で（題名とアドレスが頭に付く。ナビやフッターは落とす）
+  pdf <保存先>             選んでいるタブを PDF に書き出す（印刷と同じ組み方。背景も入れる）
+  clear-site-data          選んでいるタブのページに送られる cookie と、その origin の保存データを聞かずに消して読み直す
   window-screenshot <保存先>  窓全体（窓まわり＋ページ）を CSS の画素の PNG で撮る
   stats                    プロセスごとのメモリと CPU（30 秒ならし）、それぞれが描いているページ（別のサイトの iframe も）と
                            その JS ヒープ・DOM の数、見ていないのに CPU を食っているページ
@@ -189,6 +193,16 @@ function run(context: ControlContext, args: string[]): Reply {
       if (!item) throw new Error(`メニューに「${arg}」がない`);
       item.click();
       return new Promise((resolve) => setTimeout(() => resolve(tabText(w)), 100));
+    }
+    case 'read':
+      return readMarkdown(requirePage(w).webContents);
+    case 'pdf': {
+      if (!arg) throw new Error('保存先がない。例: pdf /tmp/a.pdf');
+      return writePDF(requirePage(w).webContents, arg).then(() => `${arg}（${fs.statSync(arg).size} バイト）`);
+    }
+    case 'clear-site-data': {
+      const page = requirePage(w);
+      return clearSiteData(page.webContents).then(({ origin, cookies }) => loaded(w, page).then((tab) => `${origin} の cookie ${cookies} 個と保存データを消した\n${tab}`));
     }
     case 'window-screenshot':
       return windowScreenshot(w).then((png) => `${save(arg, png)}（${png.readUInt32BE(16)}x${png.readUInt32BE(20)}、CSS の画素。画像の中の位置をそのまま ui-click x,y に渡せる）`);
