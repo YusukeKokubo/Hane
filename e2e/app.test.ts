@@ -14,7 +14,9 @@ const root = path.resolve(import.meta.dirname, '..');
 const instance = process.env.HANE_E2E_INSTANCE || 'e2e';
 assert.notEqual(instance, 'default', '普段使いの実体では回さない');
 // 無駄遣いは 0.3 秒おきに測って 0.9 秒でならす（待たずに確かめるため）。
-const env: NodeJS.ProcessEnv = { ...process.env, HANE_INSTANCE: instance, HANE_HEADLESS: '1', HANE_WASTE_INTERVAL_MS: '300' };
+// ダウンロードは ~/Downloads を汚さないよう、使い捨ての場所へ。
+const downloadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-downloads-'));
+const env: NodeJS.ProcessEnv = { ...process.env, HANE_INSTANCE: instance, HANE_HEADLESS: '1', HANE_WASTE_INTERVAL_MS: '300', HANE_DOWNLOADS_DIR: downloadsDir };
 
 /** hanectl を一つ走らせて返事を返す。失敗は返事の文面ごと投げる。 */
 function hane(...args: string[]): string {
@@ -62,6 +64,7 @@ after(() => {
   try {
     hane('quit');
   } catch {}
+  fs.rmSync(downloadsDir, { recursive: true, force: true });
   void server.terminate();
 });
 
@@ -444,6 +447,43 @@ test('読み直しながらパフォーマンスを記録して要約し、JS �
   assert.match(fails('trace', 'stop'), /記録していない/);
   const heap = path.join(dataDir(instance), 'e2e.heapsnapshot');
   assert.match(hane('heap', heap), /オブジェクト \d+ 個、自分の大きさの合計/);
+});
+
+test('範囲を絞った snapshot、まとめた入力、ダウンロードと移動と通信を待つ wait、Issues、番号つきの撮影と比較', () => {
+  hane('open', `${site}/agent.html`);
+  const scoped = hane('snapshot', '--in', '#signup');
+  assert.match(scoped, /## 登録/);
+  assert.doesNotMatch(scoped, /外のボタン/);
+  hane('fill', `${numberOf(scoped, '名前')}=山田 太郎`, `${numberOf(scoped, '住所')}=東京`);
+  assert.deepEqual(evaluate('[document.getElementById("name").value, document.getElementById("address").value]'), ['山田 太郎', '東京']);
+
+  const snapshot = hane('snapshot');
+  assert.match(hane('click', numberOf(snapshot, 'ファイルを落とす')), /ダウンロードが始まった: hane-e2e\.txt/);
+  const saved = path.join(downloadsDir, 'hane-e2e.txt');
+  assert.match(hane('wait', '--download'), new RegExp(`完了 .*${saved.replace(/[.\\]/g, '\\$&')}`));
+  assert.equal(fs.readFileSync(saved, 'utf8'), 'downloaded by hane e2e\n');
+  assert.match(hane('downloads'), /hane-e2e\.txt/);
+
+  // 押してから 800ms かかる通信も、押した間に数え始めているので取りこぼさない。
+  hane('click', numberOf(snapshot, '遅い通信'));
+  assert.match(hane('wait', '--idle'), /通信: 500ms 途切れている/);
+  assert.equal(evaluate('document.getElementById("got").textContent'), 'slow');
+
+  const logs = hane('logs');
+  assert.match(logs, /DevTools の Issues/);
+  assert.match(logs, /\[ContentSecurityPolicy\] blockedURL=http:\/\/localhost:1\/blocked\.png/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hane-e2e-'));
+  assert.match(hane('screenshot', '--annotate', path.join(dir, 'a.png')), /見えている要素 \d+ 個に snapshot の番号を描いた/);
+  hane('screenshot', path.join(dir, 'plain.png'));
+  assert.match(hane('screenshot', '--compare', path.join(dir, 'plain.png'), path.join(dir, 'same.png')), /違う画素はない/);
+  assert.match(hane('screenshot', '--compare', path.join(dir, 'a.png'), path.join(dir, 'b.png')), /違う画素 \d+ 個/);
+  assert.ok(fs.existsSync(path.join(dir, 'b.diff.png')));
+
+  hane('click', numberOf(snapshot, 'あとで移る'));
+  assert.match(hane('wait', '--url', '*#done'), /条件が成り立った/);
+  assert.match(hane('reload', '--hard'), /エージェント/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {

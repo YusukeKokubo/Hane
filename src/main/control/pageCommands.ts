@@ -5,13 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HaneWindow } from '../window.ts';
 import type { Page, PageDialog } from '../page.ts';
-import { ControlError, integer, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
+import { ControlError, fillPairs, integer, tabIndex, tabRef, takeFlag, takeOption, takePageOptions, type PageOptions } from './args.ts';
 import { withCdp, type Cdp } from './cdp.ts';
 import { callOn, countInteractive, frameByLabel, locatePoint, locateRef, previousLines, refOf, resolve, runIn, sessionOf, takeSnapshot, type Handle, type Located } from './dom.ts';
 import { diffLines } from './snapshotDiff.ts';
 import { inspect } from './inspect.ts';
 import { heapSnapshot, startTrace, stopTrace } from './tracing.ts';
-import { addRoute, guessContentType, removeRoutes, requireRoutePattern, routesText } from './route.ts';
+import { addRoute, guessContentType, matchesPattern, removeRoutes, requireRoutePattern, routesText } from './route.ts';
 import { cookiesCommand, parseStorage, storageArgs, storageScript, storageText } from './storage.ts';
 import * as input from './input.ts';
 import { parseModifiers, parsePageKey, typedStrokes } from './keys.ts';
@@ -20,6 +20,10 @@ import { recordingOf, responseBody, startRecording, stopRecording } from './netw
 import { parseFilter, requestsHar, requestsJson, requestsText, responseHead } from './requests.ts';
 import * as scripts from './scripts.ts';
 import { openPopups } from '../popups.ts';
+import { startedDownloads, waitDownload } from './downloads.ts';
+import { idleQuiet, watchNetwork, type NetworkWatch } from './idle.ts';
+import { issuesText, readIssues } from './issues.ts';
+import { compareText, withLabels } from './shots.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -31,6 +35,8 @@ const pageNames = new Set([
   'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
   'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage',
 ]);
+/** ページに通信を起こしうる操作。 */
+const actionNames = new Set(['click', 'choose', 'drag', 'fill', 'press', 'type', 'upload']);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
 
 /** 受け持つ命令なら返事（Promise）を、そうでなければ undefined を返す。 */
@@ -91,12 +97,21 @@ async function pageExecute(context: PageCommandContext, name: string, args: stri
   if (options.tab?.startsWith('popup-')) return popupExecute(name, args, options);
   const { page, number, id } = target(w, options);
   const before = new Set(w.store.visibleTabs().map((t) => t.id));
+  const downloadsBefore = w.downloads.nextId();
   const line = () => {
     const wc = page.webContents;
     return `${w.selectedPage() === page ? '*' : ' '}${number}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}  ${tabRef(id)}`;
   };
-  const reply = await untilDialog(page, pageRun(w, page, number, line, name, args, options), line);
-  return reply + openedTabs(w, before);
+  // 押した後に wait --idle を打たれても、押した間に始まった通信を数えられるよう、先に数え始める。
+  // ダイアログが出ている間はページが止まっていて、Network.enable の返事も来ない。
+  const network = actionNames.has(name) && !page.dialog ? await watchNetwork(page.webContents) : undefined;
+  let reply: string;
+  try {
+    reply = await untilDialog(page, pageRun(w, page, number, line, name, args, options), line);
+  } finally {
+    network?.release();
+  }
+  return reply + openedTabs(w, before) + (name === 'wait' ? '' : startedDownloads(w.downloads, downloadsBefore));
 }
 
 async function pageRun(w: HaneWindow, page: Page, number: number, line: () => string, name: string, args: string[], options: PageOptions): Promise<string> {
@@ -118,9 +133,15 @@ async function pageRun(w: HaneWindow, page: Page, number: number, line: () => st
     return `${how === 'accept' ? 'accepted' : 'dismissed'} ${kind} "${message}"\n${await surface.after()}`;
   }
   if (page.dialog) throw new ControlError(`${dialogText(page.dialog)}\n${surface.line()}`);
+  if (name === 'wait' && takeFlag(args, '--download')) {
+    const timeout = waitTimeout(takeOption(args, '--timeout'), 30);
+    if (args[0]) throw new ControlError(`--download はほかの条件と一緒に使えない: ${args[0]}`);
+    return `${surface.line()}\n${await waitDownload(w.downloads, timeout)}`;
+  }
   switch (name) {
     case 'logs': {
-      const out = `${surface.line()}\n${page.log.format(options.limit ?? 50)}`;
+      const issues = issuesText(await withCdp(page.webContents, readIssues));
+      const out = `${surface.line()}\n${page.log.format(options.limit ?? 50)}${issues ? `\n\nDevTools の Issues（今の文書のもの）:\n${issues}` : ''}`;
       if (options.clear) page.log.clear();
       return out;
     }
@@ -213,10 +234,11 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
   const wc = surface.wc;
   switch (name) {
     case 'snapshot': {
-      const filter = { role: takeOption(args, '--role'), name: takeOption(args, '--name') };
-      const filtering = filter.role !== undefined || filter.name !== undefined;
+      const within = takeOption(args, '--in');
+      const filter = { role: takeOption(args, '--role'), name: takeOption(args, '--name'), within: within === undefined ? undefined : await nodeBySelector(cdp, within) };
+      const filtering = filter.role !== undefined || filter.name !== undefined || within !== undefined;
       const diff = takeFlag(args, '--diff');
-      if (diff && filtering) throw new ControlError('--diff は --role・--name と一緒には使えない。');
+      if (diff && filtering) throw new ControlError('--diff は --role・--name・--in と一緒には使えない。');
       const previous = diff ? await previousLines(cdp) : undefined;
       // 絞るときは、後ろのほうの要素も探せるよう上限をかけない。
       const result = await takeSnapshot(cdp, options.limit ?? (filtering ? Number.MAX_SAFE_INTEGER : 300), filtering ? filter : undefined);
@@ -306,12 +328,16 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       return `dragged ${from.target} at ${at(from)} to ${to.target} at ${at(to)}\n${how}\n${await surface.after()}`;
     }
     case 'fill': {
-      if (args.length < 2) throw new ControlError('入力する文字列がない。例: fill 3 "hello"');
-      const number = integer(args[0], '要素の番号');
-      const element = await resolve(cdp, await refOf(cdp, number), number);
-      const error = await callOn(cdp, element, scripts.fill, [args.slice(1).join(' ')]);
-      if (error) throw new ControlError(`番号 ${number}: ${error}`);
-      return surface.after();
+      const pairs = fillPairs(args);
+      if (!pairs && args.length < 2) throw new ControlError('入力する文字列がない。例: fill 3 "hello"、fill 3=山田 5=東京');
+      // 入れ終えた欄を知らせられるよう、先に全部の番号を引いてから入れる。
+      const fields = pairs ?? [{ number: integer(args[0], '要素の番号'), value: args.slice(1).join(' ') }];
+      const elements = await Promise.all(fields.map(async ({ number }) => resolve(cdp, await refOf(cdp, number), number)));
+      for (const [i, { number, value }] of fields.entries()) {
+        const error = await callOn(cdp, elements[i]!, scripts.fill, [value]);
+        if (error) throw new ControlError(`番号 ${number}: ${error}${i > 0 ? `（${fields.slice(0, i).map((f) => f.number).join('、')} は入れ終えた）` : ''}`);
+      }
+      return pairs ? `filled ${fields.length} fields\n${await surface.after()}` : surface.after();
     }
     case 'upload': {
       const number = integer(args[0], '要素の番号');
@@ -373,6 +399,16 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
     }
   }
   throw new ControlError(`知らない命令: ${name}`);
+}
+
+/** 主フレームで CSS セレクタに当たる最初の要素の backendNodeId。 */
+async function nodeBySelector(cdp: Cdp, selector: string): Promise<number> {
+  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+  if (exceptionDetails) throw new ControlError(`セレクタを読めない: ${selector}`);
+  if (result.subtype === 'null') throw new ControlError(`${selector} に当たる要素は主フレームにない。`);
+  const { node } = await cdp.send('DOM.describeNode', { objectId: result.objectId });
+  await cdp.send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => {});
+  return node.backendNodeId;
 }
 
 // MARK: 相手のタブ
@@ -544,15 +580,31 @@ async function screenshot(cdp: Cdp, surface: Surface, args: string[]): Promise<s
   const full = takeFlag(args, '--full');
   const hidpi = takeFlag(args, '--hidpi');
   const on = takeOption(args, '--on');
+  const annotate = takeFlag(args, '--annotate');
+  const baseline = takeOption(args, '--compare');
   const file = args[0];
   if (!file) throw new ControlError('保存先がない。例: screenshot /tmp/a.png、screenshot --full /tmp/a.png、screenshot --on 3 /tmp/a.png');
+  if (args.length > 1) throw new ControlError(`screenshot に余分な引数がある: ${args[1]}`);
+  if (annotate && (full || on !== undefined)) throw new ControlError('--annotate は見えている所を撮るときだけ使える（--full・--on とは一緒に使えない）。');
+  if (baseline !== undefined && path.resolve(baseline) === path.resolve(file)) throw new ControlError('--compare の画像と保存先は別のファイルにすること。');
   requireShown(surface);
-  const { png, ratio } = await capture(cdp, { full, hidpi, on: on === undefined ? undefined : integer(on, '--on の要素の番号') });
+  const shoot = () => capture(cdp, { full, hidpi, on: on === undefined ? undefined : integer(on, '--on の要素の番号') });
+  let png: Buffer;
+  let ratio: number;
+  let extra = '';
+  if (annotate) {
+    const shot = await withLabels(cdp, shoot);
+    ({ png, ratio } = shot.result);
+    extra += `\n見えている要素 ${shot.count} 個に snapshot の番号を描いた${shot.note}`;
+  } else {
+    ({ png, ratio } = await shoot());
+  }
   fs.writeFileSync(file, png);
+  if (baseline !== undefined) extra += `\n${compareText(baseline, png, file)}`;
   // PNG の IHDR から、実際に撮れた大きさを読む。
   const size = `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
   const unit = hidpi && ratio !== 1 ? `端末の画素。CSS の画素の ${ratio} 倍なので、位置を click x,y に渡すときは ${ratio} で割る` : on !== undefined || full ? 'CSS の画素' : 'CSS の画素。画像の中の位置をそのまま click x,y に渡せる';
-  return `${file}（${size}、${unit}）`;
+  return `${file}（${size}、${unit}）${extra}`;
 }
 
 export async function capture(cdp: Cdp, { full = false, hidpi = false, on }: { full?: boolean; hidpi?: boolean; on?: number }): Promise<{ png: Buffer; ratio: number }> {
@@ -597,21 +649,38 @@ function parsesAsFunctionBody(body: string): boolean {
   }
 }
 
+function waitTimeout(text: string | undefined, fallback: number): number {
+  const timeout = text === undefined ? fallback : Number(text);
+  if (!(timeout >= 0.1 && timeout <= waitTimeoutLimit)) throw new ControlError(`--timeout は 0.1〜${waitTimeoutLimit} 秒の数で指定すること: ${text}`);
+  return timeout;
+}
+
 async function waitCommand(cdp: Cdp, surface: Surface, args: string[]): Promise<string> {
   const text = takeOption(args, '--text');
   const selector = takeOption(args, '--selector');
   const js = takeOption(args, '--js');
+  const url = takeOption(args, '--url');
+  const idle = takeFlag(args, '--idle');
   const gone = takeFlag(args, '--gone');
-  const timeoutText = takeOption(args, '--timeout');
-  const timeout = timeoutText === undefined ? 10 : Number(timeoutText);
-  if (!(timeout >= 0.1 && timeout <= waitTimeoutLimit)) throw new ControlError(`--timeout は 0.1〜${waitTimeoutLimit} 秒の数で指定すること: ${timeoutText}`);
+  const timeout = waitTimeout(takeOption(args, '--timeout'), 10);
   const label = takeOption(args, '--frame');
   if (args[0]) throw new ControlError(`wait に余分な引数がある: ${args[0]}`);
-  if (text === undefined && selector === undefined && js === undefined) {
-    if (gone || label) throw new ControlError('--gone と --frame には、--text、--selector、--js のどれかが要る。');
+  const inPage = text !== undefined || selector !== undefined || js !== undefined;
+  if (label && !inPage) throw new ControlError('--frame には、--text、--selector、--js のどれかが要る。');
+  if (gone && idle) throw new ControlError('--gone と --idle は一緒に使えない。');
+  if (!inPage && url === undefined && !idle) {
+    if (gone) throw new ControlError('--gone には、--text、--selector、--js、--url のどれかが要る。');
     return surface.after();
   }
+  const network = idle ? await watchNetwork(cdp.wc) : undefined;
+  try {
+    return await waitLoop(cdp, surface, { text, selector, js, url, gone }, label, timeout, network);
+  } finally {
+    network?.release();
+  }
+}
 
+async function waitLoop(cdp: Cdp, surface: Surface, conditions: WaitConditions, label: string | undefined, timeout: number, network: NetworkWatch | undefined): Promise<string> {
   const wc = surface.wc;
   const page = surface.page;
   const started = Date.now();
@@ -619,16 +688,18 @@ async function waitCommand(cdp: Cdp, surface: Surface, args: string[]): Promise<
   let last = '（まだ確かめられていない）';
   // 常駐の見張りを足さないよう、尋ねるのはこの命令の間だけ。読み込み中は終わるまで待ち、移った先で確かめ続ける。
   // 中の枠（広告や通話の iframe）はいつまでも読み込み中のことがあり、主フレームの load もそれを待つので、
-  // 読み込みの終わりは待たない。移る先の最初の応答を待っている間だけは、移る前の文書で成り立ったのを取り違えないよう、成り立ったとしない。
+  // 読み込みの終わりは待たない（--idle だけは待つ）。移る先の最初の応答を待っている間だけは、移る前の文書で成り立ったのを取り違えないよう、成り立ったとしない。
   for (;;) {
     if (!wc.isLoading() && page?.log.failure) throw new ControlError(`読み込みに失敗: ${page.log.failure}\n${surface.line()}`);
     const report = await Promise.race([
-      checkWait(cdp, { text, selector, js, gone }, label),
+      checkWait(cdp, conditions, label),
       sleep(Math.max(100, deadline - Date.now())).then(() => undefined),
     ]);
     if (report) {
-      last = report.detail;
-      if (report.met && !wc.isWaitingForResponse()) {
+      const quiet = network && !wc.isLoading() && network.quietFor() >= idleQuiet;
+      const idleDetail = !network ? '' : quiet ? `通信: ${idleQuiet}ms 途切れている` : wc.isLoading() ? '通信: 読み込み中' : `通信: 終わっていないもの ${network.pending()} 件`;
+      last = [report.detail, idleDetail].filter(Boolean).join('; ');
+      if (report.met && (!network || quiet) && !wc.isWaitingForResponse()) {
         const elapsed = ((Date.now() - started) / 1000).toFixed(1);
         return `${surface.line()}\nwait: 条件が成り立った（${elapsed} 秒後）\n${last}`;
       }
@@ -654,12 +725,23 @@ async function pageSummary(cdp: Cdp, wc: WebContents): Promise<string> {
   }
 }
 
-async function checkWait(
-  cdp: Cdp,
-  conditions: { text?: string; selector?: string; js?: string; gone: boolean },
-  label: string | undefined,
-): Promise<{ met: boolean; detail: string }> {
+interface WaitConditions {
+  text?: string;
+  selector?: string;
+  js?: string;
+  url?: string;
+  gone: boolean;
+}
+
+async function checkWait(cdp: Cdp, conditions: WaitConditions, label: string | undefined): Promise<{ met: boolean; detail: string }> {
   const results: { present: boolean; label: string }[] = [];
+  if (conditions.url !== undefined) {
+    const now = cdp.wc.getURL();
+    results.push({ present: matchesPattern(conditions.url, now), label: `url ${conditions.url}: 今は ${now}` });
+  }
+  if (conditions.text === undefined && conditions.selector === undefined && conditions.js === undefined) {
+    return { met: conditions.gone ? results.every((r) => !r.present) : results.every((r) => r.present), detail: results.map((r) => r.label).join('; ') };
+  }
   try {
     // ページが移るとフレームも変わるので、毎回引き直す。
     const frame = await frameByLabel(cdp, label);

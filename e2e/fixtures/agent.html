@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="img-src 'self'">
+<title>エージェント</title>
+<h1>エージェントの試し</h1>
+<button id="outside">外のボタン</button>
+<form id="signup">
+  <h2>登録</h2>
+  <label>名前 <input id="name"></label>
+  <label>住所 <input id="address"></label>
+  <button type="button">登録する</button>
+</form>
+<a href="/download">ファイルを落とす</a>
+<button id="later" onclick="setTimeout(() => { location.hash = 'done'; }, 300)">あとで移る</button>
+<button id="fetch" onclick="fetch('/slow').then((r) => r.text()).then((t) => { document.getElementById('got').textContent = t; })">遅い通信</button>
+<p id="got"></p>
+<img src="http://localhost:1/blocked.png" alt="止められる画像">

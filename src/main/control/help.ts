@@ -8,7 +8,7 @@ export const pageHelp = `
 本物の入力（click・hover・drag・press・type・wheel）と screenshot は、窓に出ているタブにだけ効く。
 
 ページを読む
-  snapshot [--limit N] [--role <役割>] [--name <部分一致>]
+  snapshot [--limit N] [--role <役割>] [--name <部分一致>] [--in <CSSセレクタ>]
                          操作できる要素を番号つきで一覧する（Chromium のアクセシビリティツリーから。
                          shadow DOM の中も出る）。見出しも併せて出る。開いているダイアログやメニューの中身を
                          「（手前の層: …）」の下に先に出し、「（ここからページ）」から残りを出す。
@@ -16,6 +16,7 @@ export const pageHelp = `
                          iframe の中（別のサイトも）は、frame 1、frame 1.2 などの行の下に字下げして続く。
                          同じ役割と名前の要素が並ぶ所は、[3] button "削除" （行: りんご）のように、いちばん近い行や項目の
                          地の文を添える。--role button や --name 保存 で絞ると、当てはまる行だけを出す（番号は絞らないときと同じ）。
+                         --in form や --in '#main' は、主フレームでセレクタに当たる最初の要素の中（中の見出しと iframe も）だけを出す。
                          番号はページ全体の通しで、ページが移るか次の snapshot を取るまで使える
   snapshot --diff [--limit N]
                          前に（絞らずに）取った snapshot と比べ、足された行（+ 今の番号つき）と消えた行（-）だけを出す。
@@ -32,16 +33,26 @@ export const pageHelp = `
   eval [--frame <フレーム>] <JavaScript>
                          式の値、または return した値を JSON で返す（ページの CSP に邪魔されない）
   wait                   読み込みが終わるのを待つ
-  wait [--text <文字列>] [--selector <CSSセレクタ>] [--js <式>] [--gone] [--timeout 秒] [--frame <フレーム>]
+  wait [--text <文字列>] [--selector <CSSセレクタ>] [--js <式>] [--url <パターン>] [--idle] [--gone] [--timeout 秒] [--frame <フレーム>]
                          条件が成り立つまで待つ。複数並べるとすべてが成り立つまで。--gone は逆で、消えるまで。
+                         --url は主フレームのアドレス（* を含めば glob、なければ部分一致。例: --url '*/done*'）。
+                         --idle は読み込みが終わり、通信が 500ms 途切れるまで（EventSource と WebSocket は数えない）。
+                         click・press・fill などの間に始まった通信は数えるが、open などの読み込みの間に始まって
+                         読み込みの後まで続く通信は数えられない。
                          --timeout は既定 10 秒、最大 100 秒。読み込みの途中でも、中の枠が読み込み中でも確かめる。
                          時間切れは失敗で、最後に見えた状態と、操作できる要素の数・本文の字数・読み込みの様子を出す
+  wait --download [--timeout 秒]
+                         まだ受け取っていないダウンロードが終わるのを待ち、保存先を返す（始まっていなければ始まるのも待つ。
+                         --timeout の既定は 30 秒）。click の返事に「ダウンロードが始まった」と出たら使う。一覧は downloads
   scroll [down|up|top|bottom|pagedown|pageup|<番号>] [画素]
                          ページをスクロールする。番号なら、その要素を画面の中へ
-  screenshot [--full] [--on <番号>] [--hidpi] <保存先>
+  screenshot [--full] [--on <番号>] [--hidpi] [--annotate] [--compare <前の画像>] <保存先>
                          見えている所を PNG で撮る。--full はページの下まで全部、--on はその要素だけ。
                          CSS の画素で撮るので、画像の中の位置をそのまま click x,y に渡せる。
-                         --hidpi は端末の画素（Retina で 2 倍）で細かく撮る。返事に撮れた大きさと画素の単位が出る
+                         --hidpi は端末の画素（Retina で 2 倍）で細かく撮る。返事に撮れた大きさと画素の単位が出る。
+                         --annotate は見えている要素を枠で囲み、直前の snapshot の番号を描く（取っていなければ取る。
+                         撮る間だけページに層を足す）。--compare は前に撮った画像と画素で比べ、違う画素の数と範囲を返し、
+                         違う所を赤く塗った画像を <保存先>.diff.png に書く
 
 cookie と保存データ（選んでいるページのもの）
   cookies [list|set <名前> <値> [--domain d] [--path p] [--http-only] [--secure] [--same-site lax|strict|none] [--expires <秒後>]|delete <名前>|clear]
@@ -65,6 +76,7 @@ cookie と保存データ（選んでいるページのもの）
   drag <番号|x,y> <番号|x,y>
                          押したまま元から先へ動かして離す。HTML5 のドラッグ＆ドロップも落とせる
   fill <番号> <文字列>     入力欄に文字列を入れる（値を入れて input と change を起こす）。select 要素なら選択肢を選ぶ
+  fill <番号>=<文字列>…    複数の欄にまとめて入れる。例: fill 3=山田 5='東京都 港区' 7=
   upload <番号> <ファイル>…
                          ファイルを選ぶ欄（input type=file）にファイルを入れる。絶対パスで指す。
                          欄を click すると OS の選ぶ窓が出て触れなくなるので、押さずにこれを使う
@@ -101,7 +113,8 @@ cookie と保存データ（選んでいるページのもの）
 記録
   logs [--limit N] [--clear]
                          console 出力、未処理の例外、読み込み失敗（時系列）。
-                         console と例外は開発用の実体（HANE_INSTANCE が default 以外）だけ
+                         console と例外は開発用の実体（HANE_INSTANCE が default 以外）だけ。
+                         後ろに DevTools の Issues（CSP の違反、mixed content、cookie が送られないわけ、label のない入力欄など）を続ける
   requests --reload       記録を始めてページを読み直し、通信が落ち着いたら記録を出す
   requests --start        今から記録する（ページを触った後に requests で読む）
   requests [--stop] [--failed] [--url <部分一致>] [--type <種類,…>] [--limit N] [--json]

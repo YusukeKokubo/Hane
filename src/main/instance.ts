@@ -16,6 +16,12 @@ export const sleepDelays: SleepDelays | undefined = sleepMs > 0 ? { idle: sleepM
 const wasteMs = instance !== 'default' ? Number(process.env.HANE_WASTE_INTERVAL_MS) : NaN;
 export const wasteTiming = wasteMs > 0 ? { interval: wasteMs, window: wasteMs * 3 } : { interval: wasteIntervalMs, window: wasteWindowMs };
 
+/** ダウンロードの保存先。通し確認では ~/Downloads を汚さないよう、HANE_DOWNLOADS_DIR で変える。普段使いの実体では効かない。 */
+export function downloadsDir(): string {
+  const dir = instance !== 'default' ? process.env.HANE_DOWNLOADS_DIR : undefined;
+  return dir || app.getPath('downloads');
+}
+
 /**
  * 窓を出す。見せずに動かすときは、透明でマウスも素通しの窓を、前に出さずに出す。
  * 出さないままだと Chromium がページを隠れたものと扱い、描画が止まり、時計も絞られ、撮れもしない。

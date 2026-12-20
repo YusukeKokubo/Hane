@@ -13,6 +13,7 @@ import { pageCommand, untilDialog } from './control/pageCommands.ts';
 import { helpFor, nearCommands, pageHelp } from './control/help.ts';
 import type { Page } from './page.ts';
 import { statsText } from './control/stats.ts';
+import { downloadsText } from './control/downloads.ts';
 import { openSettings, settingsContents } from './settings.ts';
 import { clearSiteData, readMarkdown, writePDF } from './pageActions.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
@@ -62,7 +63,9 @@ const help = `命令:
   new [URL]                タブを足す
   select <番号|名札>       今の組の n 番目か、その名札のタブを選ぶ
   close [番号|名札|popup-N]  タブか小窓を閉じる（省くと選んでいるタブ）
-  back | forward | reload  戻る・進む・読み込み直す（読み込み終わるまで待つ）
+  back | forward | reload [--hard]
+                           戻る・進む・読み込み直す（読み込み終わるまで待つ）。--hard はキャッシュを使わずに読み込み直す
+  downloads                ダウンロードの一覧（新しい順。状態、受け取った大きさ、保存先）
   ui-eval <JS>             窓まわりの画面で JS を走らせる
   groups                   組の一覧（[ ] が今の組、^ がバーに並べている組）
   group <名前>             組を切り替える（「グループなし」で組に入っていないタブ）
@@ -144,7 +147,10 @@ function run(context: ControlContext, args: string[]): Reply {
     case 'forward':
     case 'reload': {
       const page = requirePage(w);
-      w.command({ type: name });
+      const hard = rest[0] === '--hard';
+      if (rest.length > (name === 'reload' && hard ? 1 : 0)) throw new Error(`${name} に余分な引数がある: ${rest.join(' ')}`);
+      if (hard) page.webContents.reloadIgnoringCache();
+      else w.command({ type: name });
       return loaded(w, page);
     }
     case 'ui-eval':
@@ -174,6 +180,8 @@ function run(context: ControlContext, args: string[]): Reply {
       if (!reveal()) return `窓はもう見えている\n${uiText(w, context.buildTime)}`;
       w.window.focus();
       return uiText(w, context.buildTime);
+    case 'downloads':
+      return downloadsText(w.downloads);
     case 'groups':
       return groupsText(w);
     case 'stats':

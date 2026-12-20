@@ -107,7 +107,7 @@ export class HaneWindow {
   private readonly hooks: WindowHooks;
 
   readonly profile: Profile;
-  private readonly downloads: Downloads;
+  readonly downloads: Downloads;
 
   constructor(context: { profile: Profile; downloads: Downloads }, saved: SavedWindow | undefined, hooks: WindowHooks) {
     this.profile = context.profile;

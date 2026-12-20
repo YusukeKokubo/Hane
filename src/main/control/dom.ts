@@ -90,6 +90,12 @@ export async function countInteractive(cdp: Cdp): Promise<number> {
   return formatSnapshot(await loadFrames(cdp), Number.MAX_SAFE_INTEGER).refs.length;
 }
 
+/** 直前の snapshot の番号の控え。取っていないか、その後にページが移っていれば undefined。 */
+export async function currentRefs(cdp: Cdp): Promise<Ref[] | undefined> {
+  const taken = refsOf.get(cdp.wc);
+  return taken && taken.entry === (await currentEntry(cdp)) ? taken.refs : undefined;
+}
+
 export async function refOf(cdp: Cdp, number: number): Promise<Ref> {
   const taken = refsOf.get(cdp.wc);
   if (!taken) throw new ControlError('番号を振っていない。先に snapshot を取ること。');

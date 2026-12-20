@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ControlError, hoistTab, tabIndex, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
+import { ControlError, fillPairs, hoistTab, tabIndex, tabRef, takeFlag, takeOption, takePageOptions } from '../src/main/control/args.ts';
 import { helpFor, nearCommands } from '../src/main/control/help.ts';
 import { parsePageKey, typedStrokes } from '../src/main/control/keys.ts';
 import { PageLog } from '../src/main/control/log.ts';
@@ -36,6 +36,16 @@ test('引数: タブは番号でも名札でも指せ、当てはまらなけれ
   assert.throws(() => tabIndex(ids, '@cccc'), /今の組にない/);
   assert.throws(() => tabIndex(ids, '@bbbb'), /2 個ある/);
   assert.throws(() => tabIndex(ids, 'x'), /番号か名札/);
+});
+
+test('fill: 番号=値 を並べればまとめて入れ、そうでなければ一つの欄の書き方', () => {
+  assert.deepEqual(fillPairs(['3=山田 太郎', '5=', '7=a=b']), [
+    { number: 3, value: '山田 太郎' },
+    { number: 5, value: '' },
+    { number: 7, value: 'a=b' },
+  ]);
+  assert.equal(fillPairs(['3', 'a=b']), undefined);
+  assert.throws(() => fillPairs(['3=a', 'b']), /番号=値/);
 });
 
 test('help: 一つの命令の説明だけを抜き、打ち間違いには近い名前を返す', () => {
@@ -140,6 +150,29 @@ test('snapshot: 手前の層を先に出し、iframe の中は字下げして通
   const cut = formatSnapshot(root, 2);
   assert.equal(cut.refs.length, 2);
   assert.equal(cut.skipped, 2);
+});
+
+test('snapshot --in: 要素の中だけを、中の見出しと iframe も含めて出し、番号は変えない', () => {
+  const inner = ax([
+    ['r2', 'RootWebArea', 'inner', { childIds: ['ib'] }],
+    ['ib', 'button', '中'],
+  ]);
+  const nodes = ax([
+    ['root', 'RootWebArea', 'page', { childIds: ['top', 'form', 'fr2'] }],
+    ['top', 'button', '外'],
+    ['form', 'form', '', { childIds: ['h', 'name', 'fr'] }],
+    ['h', 'heading', '登録', { properties: [prop('level', 2)] }],
+    ['name', 'textbox', '名前'],
+    ['fr', 'Iframe', '中の枠'],
+    ['fr2', 'Iframe', '外の枠'],
+  ]);
+  const child = (label: string): FrameDump => ({ frame: { label, frameId: `T${label}`, chain: [`T${label}`], url: 'https://b/' }, nodes: inner, children: new Map() });
+  const root: FrameDump = { frame: { label: '', frameId: 'F', chain: [], url: 'https://a/' }, nodes, children: new Map([['fr', child('1')], ['fr2', child('2')]]) };
+  const form = nodes.find((n) => n.nodeId === 'form')!.backendDOMNodeId!;
+  const scoped = formatSnapshot(root, 100, { within: form });
+  assert.deepEqual(scoped.lines, ['## 登録', '[2] textbox "名前"', 'frame 1 "中の枠" — https://b/', '  [3] button "中"']);
+  assert.equal(scoped.refs.length, 4);
+  assert.deepEqual(formatSnapshot(root, 100, { within: form, role: 'button' }).lines, ['frame 1 "中の枠" — https://b/', '  [3] button "中"']);
 });
 
 test('キー: 文字、大文字、記号、修飾、名前つき', () => {

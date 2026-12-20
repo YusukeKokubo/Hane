@@ -121,6 +121,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `historyNewTab.ts`: 新しいタブに出す提案
   - `historyImport.ts`: Swift 版の履歴の引き継ぎ
   - `markdown.ts`: ページの本文を Markdown にする。関数を文字列にしてページの中に送るので、関数の外の名前を参照しない
+  - `imageDiff.ts`: 二枚の画像の画素の比較（`screenshot --compare`）
   - `keepa.ts`: Amazon の商品ページの URL から、Keepa の価格グラフの URL を作る
   - `permissions.ts`: ページからの権限リクエストのルール。害のないものは聞かずに許可し、カメラ・通知・クリップボードの読み取りなどはユーザーに聞いてサイトごとに記録し、未知のものは拒否する
 - `src/main` — main プロセス。
@@ -151,6 +152,10 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
     - `route.ts`: 通信を止める・差し替える（Fetch ドメイン。決まりがある間だけ attach する）
     - `storage.ts`: cookie（Electron のセッションの API）と localStorage・sessionStorage
     - `tracing.ts` と `perfSummary.ts`: パフォーマンスのトレースと JS ヒープのスナップショット、その要約（要約は純粋な部分）
+    - `downloads.ts`: `downloads` と `wait --download`
+    - `idle.ts`: `wait --idle` のための通信の見張り。click などの命令の初めから数え、通信が途切れたら外す
+    - `issues.ts`: DevTools の Issues（`logs` の後ろに出す。`Audits.enable` でそれまでに溜まったものを読む）
+    - `shots.ts`: `screenshot --annotate` と `--compare`（比べるのは `src/shared/imageDiff.ts`）
     - `emulate.ts`、`stats.ts`
 - `src/preload`
   - `ui.ts`: UI に `window.hane` だけを公開する

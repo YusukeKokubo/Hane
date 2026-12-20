@@ -3,12 +3,13 @@ import { app, shell, type DownloadItem, type Session } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DownloadView } from '../shared/protocol.ts';
+import { downloadsDir } from './instance.ts';
 
 /** 一覧に残す数。古いものから落とす（ファイルは消さない）。 */
 const keep = 20;
 
 export class Downloads {
-  private readonly entries: { view: DownloadView; item: DownloadItem }[] = [];
+  private readonly entries: { view: DownloadView; item: DownloadItem; started: number }[] = [];
   private readonly onChange: () => void;
   private readonly sessions = new WeakSet<Session>();
   private next = 0;
@@ -25,6 +26,16 @@ export class Downloads {
 
   views(): DownloadView[] {
     return this.entries.map((e) => ({ ...e.view }));
+  }
+
+  /** 次に始まるダウンロードの番号。命令の前後で比べて、始まったものを知る。 */
+  nextId(): number {
+    return this.next;
+  }
+
+  /** 始まった時刻つきの一覧（新しい順）。 */
+  timedViews(): (DownloadView & { started: number })[] {
+    return this.entries.map((e) => ({ ...e.view, started: e.started }));
   }
 
   open(id: string): void {
@@ -52,10 +63,10 @@ export class Downloads {
   }
 
   private start(item: DownloadItem): void {
-    const file = uniquePath(app.getPath('downloads'), item.getFilename());
+    const file = uniquePath(downloadsDir(), item.getFilename());
     item.setSavePath(file);
     const view: DownloadView = { id: String(this.next++), filename: path.basename(file), path: file, received: 0, total: item.getTotalBytes(), state: 'progressing' };
-    this.entries.unshift({ view, item });
+    this.entries.unshift({ view, item, started: Date.now() });
     if (this.entries.length > keep) this.entries.length = keep;
     item.on('updated', (_e, state) => {
       view.received = item.getReceivedBytes();

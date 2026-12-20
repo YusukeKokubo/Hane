@@ -27,6 +27,17 @@ function serve(request: http.IncomingMessage, response: http.ServerResponse): vo
     response.writeHead(301, { location: `http://127.0.0.1:${port}/form.html` }).end();
     return;
   }
+  if (pathname === '/download') {
+    // 開かずに保存させるファイル。
+    response.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="hane-e2e.txt"' });
+    response.end('downloaded by hane e2e\n');
+    return;
+  }
+  if (pathname === '/slow') {
+    // 少し遅れて返す。wait --idle が終わるのを待つ通信。
+    setTimeout(() => response.writeHead(200, { 'content-type': 'text/plain' }).end('slow'), 800);
+    return;
+  }
   if (pathname === '/hang') {
     // 返事を終えない。中の枠がいつまでも読み込み中のページ（通話や広告）を作る。
     response.writeHead(200, { 'content-type': types['.html'] });

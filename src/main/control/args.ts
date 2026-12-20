@@ -67,3 +67,13 @@ export function hoistTab(args: string[]): string[] {
   if (args[0] !== '--tab' || args.length < 3) return args;
   return [args[2]!, '--tab', args[1]!, ...args.slice(3)];
 }
+
+/** `fill 3=山田 5=東京` の並び。最初の引数が `番号=` で始まらなければ undefined（一つの欄に入れる書き方）。 */
+export function fillPairs(args: string[]): { number: number; value: string }[] | undefined {
+  if (!/^\d+=/.test(args[0] ?? '')) return undefined;
+  return args.map((arg) => {
+    const match = /^(\d+)=(.*)$/s.exec(arg);
+    if (!match) throw new ControlError(`番号=値 の形で並べること（値に空白を含むなら '5=山田 太郎' のように引用する）: ${arg}`);
+    return { number: Number(match[1]), value: match[2]! };
+  });
+}
