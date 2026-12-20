@@ -17,13 +17,13 @@ export function ProfileNamer(props: { onClose: () => void }) {
           }}
         >
           <label>
-            新しいプロファイルの名前（ログインやブックマークを分けて、別の窓で開く）
+            新しいプロファイルの名前（ログイン情報やブックマークを分けて、別のウインドウで開きます）
             <input name="name" />
           </label>
           <div class="buttons">
-            <DialogClose type="button">やめる</DialogClose>
+            <DialogClose type="button">キャンセル</DialogClose>
             <button type="submit" class="primary">
-              作って開く
+              作成して開く
             </button>
           </div>
         </form>

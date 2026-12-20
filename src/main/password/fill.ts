@@ -67,7 +67,7 @@ export class PasswordFill {
     this.pending = undefined;
     const url = target?.url() ?? '';
     const host = pageHost(url);
-    if (!target || !host) return this.set({ kind: 'failed', message: 'このページにはログインを入れられません。' });
+    if (!target || !host) return this.set({ kind: 'failed', message: 'このページにはログイン情報を入力できません。' });
     this.set({ kind: 'working' });
     try {
       const items = candidates(await this.source.logins(), new URL(url).hostname);
@@ -137,7 +137,7 @@ export class PasswordFill {
       if (Array.isArray(filled) && filled.length > 0) this.set({ kind: 'idle' });
       // 選んだログインが思っていたものと違うことがある（ホストが合う別のログインが一件だけあった、など）。
       else if (password === '') this.set({ kind: 'failed', message: noPassword(item.title) });
-      else this.set({ kind: 'failed', message: 'このページにログインの入力欄が見つかりません。入れる場所を教えてください（⌥⌘\\）。' });
+      else this.set({ kind: 'failed', message: 'このページにログインの入力欄が見つかりません。入力欄を登録してください（⌥⌘\\）。' });
     } catch (error) {
       this.set({ kind: 'failed', message: messageOf(error) });
     }
@@ -165,7 +165,7 @@ export class PasswordFill {
    */
   private async teach(credentials: Credentials, title: string, target: FillTarget, url: string): Promise<void> {
     const site = siteFor(url);
-    if (!site) return this.set({ kind: 'failed', message: 'このページでは入れる場所を教われません。' });
+    if (!site) return this.set({ kind: 'failed', message: 'このページでは入力欄を登録できません。' });
     const host = pageHost(url)!;
     this.teachingTarget = target;
     this.set({ kind: 'teaching', title });

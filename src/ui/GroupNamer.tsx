@@ -10,12 +10,12 @@ export function GroupNamer(props: { naming: GroupNaming; onClose: () => void }) 
   // 頼みごとは出している間に変わらない（変われば作り直される）ので、最初に一度だけ読む。
   const naming = props.naming;
   const renaming = naming.kind === 'rename';
-  const message = renaming ? '' : naming.moving !== undefined ? `「${naming.tabTitle ?? ''}」を連れて、作ったグループへ移ります。` : '作ったグループへ移ります。';
+  const message = renaming ? '' : naming.moving !== undefined ? `「${naming.tabTitle ?? ''}」を新しいグループへ移動し、そのグループに切り替えます。` : '作成後、そのグループに切り替えます。';
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogBackdrop class="backdrop dim" />
       <DialogContent class="popover alert">
-        <DialogTitle class="title">{renaming ? 'グループの名前を変える' : '新しいグループ'}</DialogTitle>
+        <DialogTitle class="title">{renaming ? 'グループ名を変更' : '新しいグループ'}</DialogTitle>
         <Show when={message}>
           <DialogDescription>{message}</DialogDescription>
         </Show>
@@ -35,7 +35,7 @@ export function GroupNamer(props: { naming: GroupNaming; onClose: () => void }) 
           <div class="buttons">
             <DialogClose type="button">キャンセル</DialogClose>
             <button type="submit" class="primary">
-              {renaming ? '変える' : '作る'}
+              {renaming ? '変更' : '作成'}
             </button>
           </div>
         </form>

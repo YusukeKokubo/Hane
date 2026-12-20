@@ -69,12 +69,12 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
             { label: '新しいプロファイル…', accelerator: 'CmdOrCtrl+N', click: newProfile },
           ],
         },
-        { label: 'アドレスを開く', accelerator: 'CmdOrCtrl+L', click: on((w) => w.focusAddress()) },
+        { label: 'アドレスバーを選択', accelerator: 'CmdOrCtrl+L', click: on((w) => w.focusAddress()) },
         { label: '1Password で入力', accelerator: 'CmdOrCtrl+\\', click: on((w) => w.fillPassword()) },
-        { label: '1Password で入れる場所を教える…', accelerator: 'Alt+CmdOrCtrl+\\', click: on((w) => w.teachPassword()) },
-        { id: ids.forgetPlaces, label: 'このサイトで教えた入れる場所を忘れる', click: on((w) => w.forgetPasswordPlaces()) },
-        { label: 'このサイトの権限の答えを忘れる', click: on((w) => w.forgetPermissions()) },
-        { label: 'このサイトの cookie とデータを消す…', click: onPage((w, wc) => confirmClearSiteData(w.window, wc)) },
+        { label: '1Password の入力欄を登録…', accelerator: 'Alt+CmdOrCtrl+\\', click: on((w) => w.teachPassword()) },
+        { id: ids.forgetPlaces, label: 'このサイトで登録した入力欄を削除', click: on((w) => w.forgetPasswordPlaces()) },
+        { label: 'このサイトの権限設定をリセット', click: on((w) => w.forgetPermissions()) },
+        { label: 'このサイトの cookie とデータを消去…', click: onPage((w, wc) => confirmClearSiteData(w.window, wc)) },
         { type: 'separator' },
         { label: '印刷…', accelerator: 'CmdOrCtrl+P', click: onPage((_, wc) => printPage(wc)) },
         { label: 'PDF として書き出す…', accelerator: 'Alt+CmdOrCtrl+P', click: onPage((w, wc) => savePDFAs(w.window, wc)) },
@@ -83,7 +83,7 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
         { type: 'separator' },
         { label: 'タブを閉じる', accelerator: 'CmdOrCtrl+W', click: on((w) => w.closeTab()) },
         { label: 'ウインドウを閉じる', accelerator: 'Shift+CmdOrCtrl+W', click: on((w) => w.window.close()) },
-        { label: '閉じたタブを開き直す', accelerator: 'Shift+CmdOrCtrl+T', click: on((w) => w.reopenClosedTab()) },
+        { label: '閉じたタブを再度開く', accelerator: 'Shift+CmdOrCtrl+T', click: on((w) => w.reopenClosedTab()) },
       ],
     },
     {
@@ -115,18 +115,18 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
       label: 'ブックマーク',
       submenu: [
         { label: 'このページをブックマーク', accelerator: 'CmdOrCtrl+D', click: on((w) => w.pinSelected(false)) },
-        { label: 'このページをこの組に固定', accelerator: 'Shift+CmdOrCtrl+D', click: on((w) => w.pinSelected(true)) },
+        { label: 'このページをこのグループに固定', accelerator: 'Shift+CmdOrCtrl+D', click: on((w) => w.pinSelected(true)) },
       ],
     },
     {
       label: '広告ブロック',
       submenu: [
         // 選ぶ操作はページの中で拾うのでメニューからは始められないが、やり方をここで見せる。
-        { label: '⌥右クリックで要素を選んで隠す', enabled: false },
+        { label: '⌥ + 右クリックで要素を選んで非表示にする', enabled: false },
         { type: 'separator' },
         {
           id: ids.unhide,
-          label: 'このサイトで隠した要素を元に戻す',
+          label: 'このサイトで非表示にした要素を元に戻す',
           click: on((w) => {
             const page = w.selectedPage();
             // 当てた CSS はページに残るので、読み込み直して外す。
@@ -138,14 +138,14 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
     {
       label: '表示',
       submenu: [
-        { label: '読み込み直す', accelerator: 'CmdOrCtrl+R', click: on((w) => w.command({ type: 'reload' })) },
-        { label: 'キャッシュを使わずに読み込み直す', accelerator: 'Shift+CmdOrCtrl+R', click: on((w) => w.selectedPage()?.webContents.reloadIgnoringCache()) },
-        { label: '止める', accelerator: 'CmdOrCtrl+.', click: on((w) => w.command({ type: 'stop' })) },
+        { label: '再読み込み', accelerator: 'CmdOrCtrl+R', click: on((w) => w.command({ type: 'reload' })) },
+        { label: 'キャッシュを使わずに再読み込み', accelerator: 'Shift+CmdOrCtrl+R', click: on((w) => w.selectedPage()?.webContents.reloadIgnoringCache()) },
+        { label: '読み込みを中止', accelerator: 'CmdOrCtrl+.', click: on((w) => w.command({ type: 'stop' })) },
         { type: 'separator' },
         { label: 'フルスクリーンにする', accelerator: 'Ctrl+CmdOrCtrl+F', click: on((w) => w.window.setFullScreen(!w.window.isFullScreen())) },
         { type: 'separator' },
         { label: '開発者ツール', accelerator: 'Alt+CmdOrCtrl+I', click: on((w) => w.selectedPage()?.webContents.toggleDevTools()) },
-        { label: '窓まわりの開発者ツール', click: on((w) => w.ui.webContents.openDevTools({ mode: 'detach' })) },
+        { label: 'ブラウザ UI の開発者ツール', click: on((w) => w.ui.webContents.openDevTools({ mode: 'detach' })) },
       ],
     },
     {
@@ -172,7 +172,7 @@ export function installMenu({ front, windows, profiles, newProfile, makeDefaultB
         { role: 'zoom', label: '拡大/縮小' },
         { type: 'separator' },
         { role: 'front', label: 'すべてを手前に移動' },
-        { label: 'すべての窓を閉じる', accelerator: 'Alt+CmdOrCtrl+W', click: () => windows().forEach((w) => w.window.close()) },
+        { label: 'すべてのウインドウを閉じる', accelerator: 'Alt+CmdOrCtrl+W', click: () => windows().forEach((w) => w.window.close()) },
       ],
     },
   ];

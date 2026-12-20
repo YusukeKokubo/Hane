@@ -154,7 +154,7 @@ export function pickScript(host: string, title: string, assigned: { selector: st
     style(overlay, { position: "fixed", inset: "0", "z-index": "2147483647", "pointer-events": "none" });
     const root = overlay.attachShadow({ mode: "closed" });
     const banner = document.createElement("div");
-    banner.textContent = "入れる欄をクリック — " + title + "（Esc で終わる）";
+    banner.textContent = "入力する欄をクリック — " + title + "（Esc で終了）";
     style(banner, { position: "fixed", left: "50%", bottom: "16px", transform: "translateX(-50%)",
       padding: "6px 12px", "border-radius": "8px", background: "rgba(0,0,0,0.8)", color: "white",
       font: "13px -apple-system, sans-serif" });

@@ -19,7 +19,7 @@ export function PasswordFillButton(props: { fill: PasswordFillView; enabled: boo
         fallback={
           <button
             class={{ teaching: props.fill.kind === 'teaching' }}
-            title={props.fill.kind === 'teaching' ? `入れる場所を教わるのを終える（${props.fill.title}）` : '1Password のログインを入れる (⌘\\)'}
+            title={props.fill.kind === 'teaching' ? `入力欄の登録を終了（${props.fill.title}）` : '1Password でログイン情報を入力 (⌘\\)'}
             disabled={!props.enabled && props.fill.kind !== 'teaching'}
             onClick={() => send({ type: 'passwordFill' })}
           >
@@ -27,7 +27,7 @@ export function PasswordFillButton(props: { fill: PasswordFillView; enabled: boo
           </button>
         }
       >
-        <span class="spinner" title="1Password に尋ねています" />
+        <span class="spinner" title="1Password に問い合わせています" />
       </Show>
       <Show when={showsPanel()}>
         <div class="backdrop" onMouseDown={() => send({ type: 'passwordDismiss' })} />

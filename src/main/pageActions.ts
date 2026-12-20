@@ -29,7 +29,7 @@ export async function readMarkdown(wc: WebContents): Promise<string> {
 export async function clearSiteData(wc: WebContents): Promise<{ origin: string; cookies: number }> {
   const url = wc.getURL();
   const { origin, protocol } = new URL(url);
-  if (protocol !== 'http:' && protocol !== 'https:') throw new Error('Web のページではない');
+  if (protocol !== 'http:' && protocol !== 'https:') throw new Error('Web ページではありません');
   const ses = wc.session;
   const cookies = await ses.cookies.get({ url });
   await Promise.all(cookies.map((c) => ses.cookies.remove(`${c.secure ? 'https' : 'http'}://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`, c.name)));
@@ -65,7 +65,7 @@ async function report(parent: BaseWindow, message: string, error: unknown): Prom
 
 export async function savePDFAs(parent: BaseWindow, wc: WebContents): Promise<void> {
   const file = await askSavePath(parent, wc, 'pdf', 'PDF');
-  if (file) await writePDF(wc, file).catch((e) => report(parent, 'PDF に書き出せなかった', e));
+  if (file) await writePDF(wc, file).catch((e) => report(parent, 'PDF に書き出せませんでした', e));
 }
 
 export async function saveFullImageAs(parent: BaseWindow, wc: WebContents): Promise<void> {
@@ -75,7 +75,7 @@ export async function saveFullImageAs(parent: BaseWindow, wc: WebContents): Prom
     // hanectl の screenshot --full --hidpi と同じ撮り方。
     fs.writeFileSync(file, (await withCdp(wc, (cdp) => capture(cdp, { full: true, hidpi: true }))).png);
   } catch (e) {
-    await report(parent, 'ページを画像にできなかった', e);
+    await report(parent, 'ページを画像にできませんでした', e);
   }
 }
 
@@ -83,7 +83,7 @@ export async function copyMarkdown(parent: BaseWindow, wc: WebContents): Promise
   try {
     clipboard.writeText(await readMarkdown(wc));
   } catch (e) {
-    await report(parent, '本文を読めなかった', e);
+    await report(parent, '本文を取得できませんでした', e);
   }
 }
 
@@ -97,11 +97,11 @@ export async function confirmClearSiteData(parent: BaseWindow, wc: WebContents):
   if (!host) return;
   const { response } = await dialog.showMessageBox(parent, {
     type: 'warning',
-    message: `${host} の cookie と保存データを消しますか？`,
-    detail: 'このサイトからはログアウトし、ページを読み直します。権限の答えと履歴は残ります。',
-    buttons: ['キャンセル', '消す'],
+    message: `${host} の cookie と保存データを消去しますか？`,
+    detail: 'このサイトからログアウトし、ページを再読み込みします。権限の設定と履歴は残ります。',
+    buttons: ['キャンセル', '消去'],
     defaultId: 0,
     cancelId: 0,
   });
-  if (response === 1) await clearSiteData(wc).catch((e) => report(parent, 'データを消せなかった', e));
+  if (response === 1) await clearSiteData(wc).catch((e) => report(parent, 'データを消去できませんでした', e));
 }

@@ -67,7 +67,7 @@ export class Permissions {
     const { response } = await dialog.showMessageBox(parent, {
       type: 'question',
       message: `${new URL(site).host} が${permissionLabel(key)}を求めています`,
-      detail: '答えはこのサイトについて覚えます。「ファイル」メニューの「このサイトの権限の答えを忘れる」で取り消せます。',
+      detail: 'この選択はサイトごとに記憶されます。「ファイル」メニューの「このサイトの権限設定をリセット」で取り消せます。',
       buttons: ['許可しない', '許可'],
       defaultId: 0,
       cancelId: 0,

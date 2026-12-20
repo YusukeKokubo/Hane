@@ -258,7 +258,7 @@ test('タブを足し、選び、閉じて、開き直せる', () => {
   assert.match(hane('tabs').split('\n')[0]!, /^\*/);
   hane('close', String(count));
   assert.equal(hane('tabs').split('\n').length, count - 1);
-  hane('menu', '閉じたタブを開き直す');
+  hane('menu', '閉じたタブを再度開く');
   hane('wait', '--text', '二枚目のページ');
   assert.equal(hane('tabs').split('\n').length, count);
 });
@@ -359,8 +359,8 @@ test('裏で CPU を食い続けるページを帯と stats に出し、一覧�
     shown = button();
   }
   assert.match(shown, /⚡︎\d/);
-  assert.match(hane('stats'), /見ていないのに CPU を食っているページ[^\n]*\n\s+\d+%\s+回り続ける\s+裏のタブ/);
-  hane('ui-click', numberOf(hane('ui-snapshot'), '見ていないのに CPU を食っているページ'));
+  assert.match(hane('stats'), /見ていないのに CPU を食っているページ[^\n]*\n\s+\d+%\s+回り続ける\s+バックグラウンドのタブ/);
+  hane('ui-click', numberOf(hane('ui-snapshot'), 'バックグラウンドで CPU を使っているページ'));
   hane('ui-click', numberOf(hane('ui-snapshot'), '回り続ける'));
   assert.match(hane('tab'), /^\*.*回り続ける/);
   hane('close');

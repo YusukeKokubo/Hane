@@ -48,7 +48,7 @@ export function startPicker(onConfirm: (selector: string) => void): void {
     const label = document.createElement('code');
     style(label, { font: '11px ui-monospace, monospace', 'max-width': '360px', overflow: 'hidden', 'text-overflow': 'ellipsis' });
     panel.append(label);
-    const buttons: [string, () => void][] = [['親へ ↑', up], ['子へ ↓', down], ['隠す ⏎', confirm], ['やめる Esc', stop]];
+    const buttons: [string, () => void][] = [['親要素 ↑', up], ['子要素 ↓', down], ['非表示 ⏎', confirm], ['キャンセル Esc', stop]];
     for (const [text, act] of buttons) {
       const button = document.createElement('button');
       button.textContent = text;

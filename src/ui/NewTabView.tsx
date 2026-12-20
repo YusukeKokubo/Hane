@@ -38,8 +38,8 @@ export function NewTabView(props: { data?: NewTabData }) {
             </Show>
             <Show when={data().frequent.length > 0}>
               <section>
-                <h2>よく行く</h2>
-                <p class="note">開いた回数（打って開いたものは重く）と、最近かどうかで並べています</p>
+                <h2>よく開くページ</h2>
+                <p class="note">開いた回数（アドレスバーに入力して開いたものを重視）と、最近開いたかどうかで並べています</p>
                 <div class="grid sites">
                   <For each={data().frequent}>{(site) => <SiteCard site={site} />}</For>
                 </div>
@@ -47,7 +47,7 @@ export function NewTabView(props: { data?: NewTabData }) {
             </Show>
             <Show when={data().unfinished.length > 0}>
               <section class="card">
-                <h3>読みかけ</h3>
+                <h3>読みかけのページ</h3>
                 <For each={data().unfinished}>
                   {(e) => (
                     <a title={e.url} onClick={() => open(e.url)}>
@@ -72,7 +72,7 @@ function Habits(props: { habits: Habit[] }) {
       <div class="habits-head">
         <div>
           <h1>{greeting()}</h1>
-          <p class="note">{kind()}のこの時間は、たいていこれを開いています</p>
+          <p class="note">{kind()}のこの時間は、よくこれらのページを開いています</p>
         </div>
         <button onClick={() => window.hane.send({ type: 'openAll', urls: props.habits.map((h) => h.entry.url) })}>まとめて開く</button>
       </div>

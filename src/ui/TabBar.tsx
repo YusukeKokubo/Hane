@@ -114,7 +114,7 @@ function BookmarkStrip(props: { bookmarks: BookmarkView[]; pinned: boolean; sele
       {/* 末尾への落とし先を兼ねる仕切り。ブックマークがまだなくても、ここへタブを落とせば最初の1件になる。 */}
       <div
         class={['strip-end', { empty: props.bookmarks.length === 0, 'drop-target': end.over() }]}
-        title={props.bookmarks.length === 0 ? (props.pinned ? 'タブを落とすと、このグループに固定' : 'タブを落とすと、すべてのグループに固定') : undefined}
+        title={props.bookmarks.length === 0 ? (props.pinned ? 'タブをドロップすると、このグループに固定します' : 'タブをドロップすると、すべてのグループに固定します') : undefined}
         onDragOver={end.onDragOver}
         onDragLeave={end.onDragLeave}
         onDrop={end.onDrop}

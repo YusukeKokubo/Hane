@@ -68,12 +68,12 @@ export function App() {
               <Show
                 when={state().selected?.loading}
                 fallback={
-                  <button title="読み込み直す (⌘R)" disabled={!state().selected || state().selected?.kind === 'blank'} onClick={() => send({ type: 'reload' })}>
+                  <button title="再読み込み (⌘R)" disabled={!state().selected || state().selected?.kind === 'blank'} onClick={() => send({ type: 'reload' })}>
                     ↻
                   </button>
                 }
               >
-                <button title="止める" onClick={() => send({ type: 'stop' })}>
+                <button title="読み込みを中止" onClick={() => send({ type: 'stop' })}>
                   ×
                 </button>
               </Show>

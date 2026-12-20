@@ -499,7 +499,7 @@ export class HaneWindow {
         checked: field.key === current,
         click: () => resolve({ kind: 'field', field }),
       }));
-      if (current !== undefined) items.push({ type: 'separator' }, { label: 'この欄には入れない', click: () => resolve({ kind: 'unassign' }) });
+      if (current !== undefined) items.push({ type: 'separator' }, { label: 'この欄には入力しない', click: () => resolve({ kind: 'unassign' }) });
       const zoom = wc.getZoomFactor();
       Menu.buildFromTemplate(items).popup({
         window: this.window,
@@ -670,7 +670,7 @@ export class HaneWindow {
             { label: 'すべてのグループに固定', enabled: canPin, click: () => this.pinTab(id, false) },
           ]),
       {
-        label: 'グループへ移す',
+        label: 'グループへ移動',
         submenu: [
           ...(this.store.currentGroupId !== UNGROUPED
             ? ([
@@ -681,7 +681,7 @@ export class HaneWindow {
           ...others.map((g) => ({ label: g.name, click: () => this.moveToGroup(id, g.id) })),
           ...(others.length > 0 ? ([{ type: 'separator' }] satisfies MenuItemConstructorOptions[]) : []),
           {
-            label: '新しいグループへ移す…',
+            label: '新しいグループへ移動…',
             click: () => this.send({ type: 'askGroupName', naming: { kind: 'create', moving: id, tabTitle: tab.title } }),
           },
         ],
@@ -696,10 +696,10 @@ export class HaneWindow {
     const group = this.store.groups.find((g) => g.id === id);
     if (!group) return;
     this.popup([
-      { label: group.showsInBar ? 'バーから外す' : 'バーに出す', click: () => this.command({ type: 'setShowsInBar', id, shows: !group.showsInBar }) },
-      { label: '名前を変える…', click: () => this.send({ type: 'askGroupName', naming: { kind: 'rename', id, name: group.name } }) },
+      { label: group.showsInBar ? 'バーに表示しない' : 'バーに表示', click: () => this.command({ type: 'setShowsInBar', id, shows: !group.showsInBar }) },
+      { label: '名前を変更…', click: () => this.send({ type: 'askGroupName', naming: { kind: 'rename', id, name: group.name } }) },
       { type: 'separator' },
-      { label: 'グループを解く（タブはグループなしへ）', click: () => this.command({ type: 'removeGroup', id }) },
+      { label: 'グループを解除（タブは「グループなし」へ移動）', click: () => this.command({ type: 'removeGroup', id }) },
     ]);
   }
 
@@ -718,7 +718,7 @@ export class HaneWindow {
       // バーはアイコンだけで戻すボタンを置かないので、戻す手はここに出す。
       { label: `${host} に戻す`, enabled: away, click: () => void page?.load(bookmark.url) },
       {
-        label: 'アドレスを今のページにする',
+        label: 'URL を現在のページに変更',
         enabled: away,
         click: () => {
           const url = page?.info().url;
@@ -779,7 +779,7 @@ export class HaneWindow {
     if (params.isEditable) {
       section([{ role: 'undo', label: '取り消す' }, { role: 'redo', label: 'やり直す' }]);
       section([
-        { role: 'cut', label: '切り取り' },
+        { role: 'cut', label: 'カット' },
         { role: 'copy', label: 'コピー' },
         { role: 'paste', label: 'ペースト' },
         { role: 'selectAll', label: 'すべてを選択' },
@@ -796,7 +796,7 @@ export class HaneWindow {
       section([
         { label: '戻る', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
         { label: '進む', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
-        { label: '読み込み直す', click: () => wc.reload() },
+        { label: '再読み込み', click: () => wc.reload() },
       ]);
     }
     section([{ label: '要素を調べる', click: () => wc.inspectElement(params.x, params.y) }]);

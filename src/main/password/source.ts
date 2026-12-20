@@ -10,8 +10,8 @@ export interface LoginSource {
   credentials(item: LoginItem): Promise<Credentials>;
 }
 
-const missing = '1Password CLI（op）が見つかりません。brew install 1password-cli で入れ、1Password の設定の「開発者」で CLI との連携を入れてください。';
-const notConnected = '1Password とつながっていません。1Password の設定の「開発者」で「1Password CLI と連携」を入れてください。';
+const missing = '1Password CLI（op）が見つかりません。brew install 1password-cli でインストールし、1Password の設定の「開発者」で CLI との連携をオンにしてください。';
+const notConnected = '1Password に接続できません。1Password の設定の「開発者」で「1Password CLI と連携」をオンにしてください。';
 
 /** op の置き場。アプリは Finder や Raycast から起きると PATH に Homebrew が入らないので、決め打ちで探す。 */
 const candidatePaths = ['/opt/homebrew/bin/op', '/usr/local/bin/op'];

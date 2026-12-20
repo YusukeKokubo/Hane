@@ -14,11 +14,11 @@ export function WasteButton(props: { waste: WasteView[] }) {
     <Show when={props.waste.length > 0}>
       <div class="waste">
         <Popover open={open()} onOpenChange={(next) => setOpen(next)}>
-          <PopoverTrigger title="見ていないのに CPU を食っているページ" aria-label="見ていないのに CPU を食っているページ">
+          <PopoverTrigger title="バックグラウンドで CPU を使っているページ" aria-label="バックグラウンドで CPU を使っているページ">
             ⚡︎{props.waste.length}
           </PopoverTrigger>
-          <PopoverContent class="waste-panel" aria-label="見ていないのに CPU を食っているページ" side="bottom" align="end" sideOffset={4}>
-            <div class="note">30 秒ならした CPU（一コアで 100%）</div>
+          <PopoverContent class="waste-panel" aria-label="バックグラウンドで CPU を使っているページ" side="bottom" align="end" sideOffset={4}>
+            <div class="note">30 秒間の平均 CPU 使用率（1 コアで 100%）</div>
             <For each={props.waste}>
               {(w) => (
                 <button

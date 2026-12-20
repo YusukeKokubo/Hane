@@ -25,7 +25,7 @@ export function watchWaste(windows: () => readonly HaneWindow[], changed: () => 
       windowId: w.profile.id,
       id: page.id,
       title: page.title,
-      where: `${page.shown ? '別の窓に出ている' : '裏のタブ'}${all.length > 1 ? `（${w.profile.name}）` : ''}`,
+      where: `${page.shown ? '別のウインドウに表示中' : 'バックグラウンドのタブ'}${all.length > 1 ? `（${w.profile.name}）` : ''}`,
       percent: Math.round(percent),
     }));
     if (JSON.stringify(next) === JSON.stringify(current)) return;

@@ -96,24 +96,24 @@ export function GroupSwitcher(props: { state: UiState; askName: (naming: GroupNa
             <MenuSeparator class="separator" />
           </Show>
           <ActionRow
-            title="今のタブで新しいグループを作る…"
+            title="現在のタブで新しいグループを作成…"
             icon={<NewStackIcon />}
             disabled={!selectedTab()}
             onSelect={() => props.askName({ kind: 'create', moving: selectedTab()?.id, tabTitle: selectedTab()?.title })}
           />
-          <ActionRow title="空のグループを作る…" icon={<PlusSquareIcon />} onSelect={() => props.askName({ kind: 'create' })} />
+          <ActionRow title="空のグループを作成…" icon={<PlusSquareIcon />} onSelect={() => props.askName({ kind: 'create' })} />
           <Show when={current()}>
             {(c) => (
               <>
                 <MenuSeparator class="separator" />
                 <ActionRow
-                  title={c().showsInBar ? `「${c().name}」をバーから外す` : `「${c().name}」をバーに出す`}
+                  title={c().showsInBar ? `「${c().name}」をバーに表示しない` : `「${c().name}」をバーに表示`}
                   icon={<PinIcon off={c().showsInBar} />}
                   keepOpen
                   onSelect={() => send({ type: 'setShowsInBar', id: c().id, shows: !c().showsInBar })}
                 />
-                <ActionRow title="名前を変える…" icon={<PencilIcon />} onSelect={() => props.askName({ kind: 'rename', id: c().id, name: c().name })} />
-                <ActionRow title="グループを解く（タブはグループなしへ）" icon={<UngroupIcon />} onSelect={() => send({ type: 'removeGroup', id: c().id })} />
+                <ActionRow title="名前を変更…" icon={<PencilIcon />} onSelect={() => props.askName({ kind: 'rename', id: c().id, name: c().name })} />
+                <ActionRow title="グループを解除（タブは「グループなし」へ移動）" icon={<UngroupIcon />} onSelect={() => send({ type: 'removeGroup', id: c().id })} />
               </>
             )}
           </Show>

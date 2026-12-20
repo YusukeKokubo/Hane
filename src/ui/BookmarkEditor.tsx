@@ -31,11 +31,11 @@ export function BookmarkEditor(props: { bookmark: BookmarkView; onClose: () => v
             <input name="title" defaultValue={props.bookmark.title} />
           </label>
           <label>
-            アドレス
+            URL
             <input name="url" defaultValue={props.bookmark.url} spellcheck={false} />
           </label>
           <div class="buttons">
-            <PopoverClose type="button">やめる</PopoverClose>
+            <PopoverClose type="button">キャンセル</PopoverClose>
             <button type="submit" class="primary">
               保存
             </button>

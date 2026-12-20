@@ -31,7 +31,7 @@ export function DownloadsButton(props: { downloads: DownloadView[] }) {
                   <div class="actions">
                     <Switch>
                       <Match when={d.state === 'progressing'}>
-                        <button onClick={() => send({ type: 'downloadCancel', id: d.id })}>止める</button>
+                        <button onClick={() => send({ type: 'downloadCancel', id: d.id })}>キャンセル</button>
                       </Match>
                       <Match when={true}>
                         <Show when={d.state === 'completed'}>
@@ -46,7 +46,7 @@ export function DownloadsButton(props: { downloads: DownloadView[] }) {
             </For>
             <hr />
             <button class="clear" onClick={() => send({ type: 'downloadsClear' })}>
-              終わったものを一覧から消す
+              完了したものを一覧から消去
             </button>
           </PopoverContent>
         </Popover>
@@ -62,9 +62,9 @@ function describe(d: DownloadView): string {
     case 'completed':
       return size(d.total || d.received);
     case 'cancelled':
-      return '止めた';
+      return 'キャンセル済み';
     case 'interrupted':
-      return '途中で切れた';
+      return '中断';
   }
 }
 

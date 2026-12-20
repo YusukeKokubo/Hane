@@ -29,7 +29,7 @@ function render(view: SettingsView): void {
       name.textContent = site;
       const remove = document.createElement('button');
       remove.textContent = '⊖';
-      remove.title = '一覧から外す';
+      remove.title = '一覧から削除';
       remove.addEventListener('click', () => void send({ type: 'keyNavSite', site, disabled: false }));
       item.append(name, remove);
       return item;
