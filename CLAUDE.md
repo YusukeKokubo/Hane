@@ -23,7 +23,7 @@ npm run build       # esbuild で dist/ にまとめる（1 秒かからない�
 SOLID_DEV=1 npm run build  # UI に Solid の開発版を使う。リアクティブな値の読み書きの誤りを UI の console に出す
 npm run typecheck   # tsc で型チェックする（build は型チェックしない）
 npm test            # node:test で src/shared の純粋な部分をテストする
-npm run e2e         # ウィンドウを表示しない使い捨てのインスタンス（e2e）を hanectl で操作する E2E テスト（16 秒ほど）。main プロセスの結合部分を確かめる
+npm run e2e         # ウィンドウを表示しない使い捨てのインスタンス（e2e）を hanectl で操作する E2E テスト（1 分ほど）。main プロセスの結合部分を確かめる
 scripts/bundle.sh [--install] [--run]  # build/ に Hane.app を作る。--install で ~/Applications に置く
 scripts/update-agent.sh install|uninstall  # Electron を latest に追従させるジョブを launchd に登録・解除する（1 時間おき）
 scripts/update-electron.sh [--force]       # そのジョブの本体。ログは ~/Library/Logs/hane-electron-update.log

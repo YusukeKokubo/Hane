@@ -385,6 +385,11 @@ test('押した後の変化を snapshot --diff で読み、要素の中身と当
 test('通信を差し替え・止め、記録を HAR で書き出し、cookie と storage を読み書きできる', () => {
   hane('open', `${site}/devtools.html`);
   hane('route', '/data.json', '--body', '{"v":1}');
+  // 別のサイトの iframe（別のプロセス）の通信にも効く。
+  hane('open', `${site}/cross.html`);
+  hane('wait', '--js', 'true', '--frame', '1');
+  assert.equal(evaluate('return (async () => (await fetch("/data.json")).status + ":" + await (await fetch("/data.json")).text())()', '--frame', '1'), '200:{"v":1}');
+  hane('open', `${site}/devtools.html`);
   const go = numberOf(hane('snapshot'), '読む');
   hane('requests', '--start');
   hane('click', go);
@@ -412,11 +417,20 @@ test('通信を差し替え・止め、記録を HAR で書き出し、cookie �
   assert.match(hane('storage', 'local', 'clear'), /1 個消した/);
 });
 
-test('User-Agent と動きを減らす設定を真似て、元に戻せる', () => {
-  hane('emulate', '--ua', 'HaneTest/1', '--reduced-motion');
-  assert.deepEqual(evaluate('[navigator.userAgent, matchMedia("(prefers-reduced-motion: reduce)").matches]'), ['HaneTest/1', true]);
+test('User-Agent、動きを減らす設定、位置、足す頭を真似て、元に戻せる', () => {
+  hane('permission', site, 'geolocation', 'allow');
+  hane('emulate', '--ua', 'HaneTest/1', '--reduced-motion', '--geo', '35.0,137.1', '--headers', '{"x-hane":"1"}');
+  const read = `return (async () => [
+    navigator.userAgent,
+    matchMedia("(prefers-reduced-motion: reduce)").matches,
+    await new Promise((ok) => navigator.geolocation.getCurrentPosition((p) => ok([p.coords.latitude, p.coords.longitude]), () => ok(null), { timeout: 3000 })),
+    (await fetch("/headers").then((r) => r.json()))["x-hane"] ?? null,
+  ])()`;
+  assert.deepEqual(evaluate(read), ['HaneTest/1', true, [35, 137.1], '1']);
   hane('emulate', '--reset');
-  assert.deepEqual(evaluate('[navigator.userAgent === "HaneTest/1", matchMedia("(prefers-reduced-motion: reduce)").matches]'), [false, false]);
+  const [ua, reduced, , header] = evaluate(read) as unknown[];
+  assert.deepEqual([ua === 'HaneTest/1', reduced, header], [false, false, null]);
+  hane('permission', site, 'geolocation', 'forget');
 });
 
 test('読み直しながらパフォーマンスを記録して要約し、JS ヒープを書き出せる', () => {
@@ -427,6 +441,11 @@ test('読み直しながらパフォーマンスを記録して要約し、JS �
   assert.match(trace, /50ms を超えるタスク: [1-9]/);
   assert.match(trace, /devtools\.html/);
   assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents.length > 100);
+  // 読み直さずに、始めてから止めるまでの間を測る。
+  hane('trace', 'start');
+  evaluate('(() => { const until = performance.now() + 80; while (performance.now() < until) {} return 1; })()');
+  assert.match(hane('trace', 'stop'), /50ms を超えるタスク: [1-9]/);
+  assert.match(fails('trace', 'stop'), /記録していない/);
   const heap = path.join(dataDir(instance), 'e2e.heapsnapshot');
   assert.match(hane('heap', heap), /オブジェクト \d+ 個、自分の大きさの合計/);
 });

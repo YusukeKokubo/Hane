@@ -24,10 +24,6 @@ interface Tracing {
 
 const tracings = new WeakMap<WebContents, Tracing>();
 
-export function isTracing(wc: WebContents): boolean {
-  return tracings.has(wc);
-}
-
 export async function startTrace(wc: WebContents): Promise<void> {
   if (tracings.has(wc)) throw new ControlError('もう記録している。trace stop で止めること。');
   const cdp = await Cdp.open(wc, holder);
