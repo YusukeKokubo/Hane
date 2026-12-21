@@ -7,7 +7,7 @@ import { judgePermission, permissionSite, type SavedPermissions } from '../share
 import { UNGROUPED } from '../shared/tabs.ts';
 import { adblockText } from './adblock/index.ts';
 import { controlSocket, headless, instance, reveal } from './instance.ts';
-import { batchCommands, hoistTab, tabIndex, tabRef } from './control/args.ts';
+import { batchCommands, hoistTab, integer, tabIndex, tabRef, takeOption } from './control/args.ts';
 import { openPopups } from './popups.ts';
 import { certErrorsCommand, credentialsCommand, watchTrust } from './control/trust.ts';
 import { pageCommand, untilDialog } from './control/pageCommands.ts';
@@ -20,6 +20,8 @@ import { clearSiteData, readMarkdown, writePDF } from './pageActions.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
 import type { KeyNav } from './keynav/index.ts';
 import type { HaneWindow } from './window.ts';
+import { activity, withCommand } from './activity.ts';
+import { activityLine, maskArgs } from '../shared/activity.ts';
 
 export interface ControlContext {
   front(): HaneWindow | undefined;
@@ -34,18 +36,28 @@ export function startControlServer(context: ControlContext): void {
   fs.rmSync(controlSocket, { force: true });
   const server = net.createServer((socket) => {
     let buffer = '';
+    // hanectl が答えを待たずに終わったら（時間切れや Ctrl-C）、走っている命令に知らせる。打ち込みはそこで止まる。
+    const abort = new AbortController();
+    let replied = false;
+    socket.on('close', () => {
+      if (!replied) abort.abort();
+    });
+    socket.on('error', () => {});
     socket.on('data', async (chunk) => {
       buffer += chunk.toString('utf8');
       const newline = buffer.indexOf('\n');
       if (newline < 0) return;
       const { args } = JSON.parse(buffer.slice(0, newline)) as { args: string[] };
+      const entry = activity.begin(args, selectedTabText(context));
       let reply: { ok: boolean; text: string };
       try {
-        reply = { ok: true, text: await run(context, args) };
+        reply = { ok: true, text: await withCommand(`hanectl ${maskArgs(args).join(' ')}`, abort.signal, () => run(context, args)) };
       } catch (error) {
         reply = { ok: false, text: error instanceof Error ? error.message : String(error) };
       }
-      socket.end(JSON.stringify(reply) + '\n');
+      activity.end(entry, reply.ok, reply.text);
+      replied = true;
+      if (!socket.destroyed) socket.end(JSON.stringify(reply) + '\n');
     });
   });
   server.listen(controlSocket);
@@ -80,6 +92,10 @@ const help = `命令:
   stats                    プロセスごとのメモリと CPU（30 秒ならし）、それぞれが描いているページ（別のサイトの iframe も）と
                            その JS ヒープ・DOM の数、見ていないのに CPU を食っているページ
   history [件数]           最近の履歴（既定は10件。回数と見ていた秒数つき）
+  activity [--limit N] [--tab <名札|popup-N>]
+                           hanectl で走らせた命令（時刻、選ばれていたタブ、かかった時間、結果。走っているものは実行中）と、
+                           タブと小窓の開閉（きっかけつき: hanectl の命令、keynav のキー、ページ、メニュー、窓の画面）を古い順に
+                           （既定は最後の30件）。打った文字列とパスワードは長さだけ。本体が終わるまでメモリにだけ持つ
   suggest <文字>           アドレスバーの補完の候補（* は打った続きとして補えるもの）
   adblock                  広告ブロックの様子（ルールの数、準備ができているか、止めた通信、隠した要素）
   permissions              今のプロファイルで覚えている、サイトごとの権限の答え
@@ -126,6 +142,7 @@ function run(context: ControlContext, args: string[]): Reply {
   }
   if (name === 'batch') return batch(context, rest);
   if (name === 'clipboard') return clipboardCommand(rest);
+  if (name === 'activity') return activityCommand([...rest]);
   if (name === 'credentials') return credentialsCommand(rest);
   if (name === 'cert-errors') return certErrorsCommand(rest, instance !== 'default');
   const w = context.front();
@@ -261,9 +278,13 @@ async function batch(context: ControlContext, args: string[]): Promise<string> {
   const out: string[] = [];
   for (const [i, command] of commands.entries()) {
     out.push(`$ ${command.map((a) => (/[\s'"]/.test(a) || a === '' ? JSON.stringify(a) : a)).join(' ')}`);
+    const entry = activity.begin(command, selectedTabText(context));
     try {
-      out.push(await run(context, command));
+      const reply = await run(context, command);
+      activity.end(entry, true, reply);
+      out.push(reply);
     } catch (error) {
+      activity.end(entry, false, error instanceof Error ? error.message : String(error));
       out.push(`失敗: ${error instanceof Error ? error.message : String(error)}`);
       const left = commands.length - i - 1;
       if (left > 0) out.push(`（失敗したので、残りの ${left} 個は走らせていない）`);
@@ -313,6 +334,22 @@ function loaded(w: HaneWindow, page: Page | undefined): Promise<string> {
 function permissionsText(saved: SavedPermissions): string {
   const lines = Object.entries(saved).flatMap(([site, answers]) => Object.entries(answers).map(([key, decision]) => `${decision.padEnd(5)}  ${site}  ${key}`));
   return lines.join('\n') || '（覚えている答えはない）';
+}
+
+/** 命令を受けたときに選ばれていたタブ。記録に添える。 */
+function selectedTabText(context: ControlContext): string | undefined {
+  const w = context.front();
+  const id = w?.store.selectedId();
+  if (!w || id === undefined) return undefined;
+  const url = w.pageOf(id)?.webContents.getURL();
+  return url ? `${tabRef(id)} ${url}` : tabRef(id);
+}
+
+function activityCommand(args: string[]): string {
+  const limit = takeOption(args, '--limit');
+  const tab = takeOption(args, '--tab');
+  if (args.length) throw new Error(`activity に余分な引数がある: ${args.join(' ')}`);
+  return activity.recent(limit === undefined ? 30 : integer(limit, '--limit'), tab).map((e) => activityLine(e)).join('\n') || '（記録なし）';
 }
 
 function requirePage(w: HaneWindow) {

@@ -3,6 +3,7 @@ import { Menu, type MenuItemConstructorOptions, type WebContents } from 'electro
 import { hiddenCount, unhideSite } from './adblock/index.ts';
 import type { KeyNav } from './keynav/index.ts';
 import { confirmClearSiteData, copyMarkdown, printPage, saveFullImageAs, savePDFAs } from './pageActions.ts';
+import { withCause } from './activity.ts';
 import type { HaneWindow } from './window.ts';
 
 export interface MenuContext {
@@ -21,7 +22,7 @@ const ids = { forgetPlaces: 'forget-password-places', keyNavSite: 'keynav-site',
 export function installMenu({ front, windows, profiles, newProfile, makeDefaultBrowser, openSettings, keyNav }: MenuContext): void {
   const on = (action: (w: HaneWindow) => void) => () => {
     const w = front();
-    if (w) action(w);
+    if (w) withCause('メニュー', () => action(w));
   };
   const onPage = (action: (w: HaneWindow, wc: WebContents) => unknown) =>
     on((w) => {

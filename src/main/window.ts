@@ -28,6 +28,8 @@ import type { Downloads } from './downloads.ts';
 import { wasteViews } from './waste.ts';
 import { permissionSite } from '../shared/permissions.ts';
 import { Page } from './page.ts';
+import { recordTab, withCause } from './activity.ts';
+import { tabRef } from './control/args.ts';
 import type { Profile } from './profiles.ts';
 import { PasswordFill, type FieldChoice, type FillTarget } from './password/fill.ts';
 import type { Field } from './password/logins.ts';
@@ -174,6 +176,10 @@ export class HaneWindow {
   // MARK: 操作
 
   command(command: UiCommand): void {
+    withCause('窓の画面の操作', () => this.handleCommand(command));
+  }
+
+  private handleCommand(command: UiCommand): void {
     switch (command.type) {
       case 'navigate': {
         const url = resolveAddress(command.text);
@@ -397,6 +403,7 @@ export class HaneWindow {
       page = this.livePage(id);
       void page.load(url);
     }
+    recordTab('opened', tabRef(id), url ?? '');
     this.afterSelection();
     if (!url && (options.select ?? true)) this.focusAddress();
     return page;
@@ -413,6 +420,7 @@ export class HaneWindow {
       this.contents.set(created, { kind: 'blank' });
       this.visitSources.set(created, 'bookmark');
       void this.livePage(created).load(this.store.bookmarkOfPage(created)!.url);
+      recordTab('opened', tabRef(created), this.store.bookmarkOfPage(created)!.url);
     }
     this.afterSelection();
   }
@@ -424,10 +432,18 @@ export class HaneWindow {
 
   closeTab(id = this.store.selectedId()): void {
     if (id === undefined) return;
+    recordTab('closed', tabRef(id), this.urlOf(id));
     this.remember(id);
     this.store.close(id);
     this.dropContent(id);
     this.afterSelection();
+  }
+
+  /** タブの URL。眠っているタブは覚えている URL、まっさらなタブは空。 */
+  private urlOf(id: string): string {
+    const content = this.contents.get(id);
+    if (content?.kind === 'live') return content.page.webContents.getURL();
+    return content?.kind === 'asleep' ? content.url : '';
   }
 
   selectedPage(): Page | undefined {
@@ -602,6 +618,7 @@ export class HaneWindow {
       this.store.pageOfBookmark(closed.bookmarkId) === undefined &&
       this.store.openBookmark(closed.bookmarkId, id) !== undefined;
     if (!attached) this.store.restoreTab(id, closed.groupId ?? this.store.currentGroupId, closed.index);
+    recordTab('reopened', tabRef(id), closed.saved.url);
     this.afterSelection();
   }
 
@@ -804,7 +821,14 @@ export class HaneWindow {
   }
 
   private popup(template: MenuItemConstructorOptions[]): void {
-    Menu.buildFromTemplate(template).popup({ window: this.window });
+    // 項目で開け閉めしたタブを、右クリックメニューがきっかけだったと記録する。
+    const caused = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] =>
+      items.map((item) => ({
+        ...item,
+        click: item.click && ((...args) => withCause('右クリックメニュー', () => item.click!(...args))),
+        submenu: Array.isArray(item.submenu) ? caused(item.submenu) : item.submenu,
+      }));
+    Menu.buildFromTemplate(caused(template)).popup({ window: this.window });
   }
 
   private tabView(id: string, groupId: string): TabView {
@@ -834,7 +858,8 @@ export class HaneWindow {
         this.viewingChanged();
         this.emit();
       },
-      onOpen: (url, disposition) => this.newTab(url, { after: id, select: disposition !== 'background-tab', source: 'link' }),
+      onOpen: (url, disposition) =>
+        withCause(`ページのリンクか window.open（${disposition}）`, () => this.newTab(url, { after: id, select: disposition !== 'background-tab', source: 'link' })),
       onContextMenu: (params) => this.pageMenu(id, page, params),
       onFullScreen: () => {
         if (page === this.shown) this.layout();

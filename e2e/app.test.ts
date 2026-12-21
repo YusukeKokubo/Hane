@@ -756,6 +756,61 @@ test('ソースマップで元の場所を添え、trace に文書の取得・�
   assert.match(diff, /^-.*投げる/m);
 });
 
+test('type は途中でフォーカスが外れたら止め、打つ間はキー操作を効かせない。paste は一度に貼り、activity に命令とタブの開閉が残る', () => {
+  // 閉じたタブを一つ作っておく。キー操作が効けば、打った X で開き直され、x で閉じる。
+  hane('new', `${site}/second.html`);
+  hane('close');
+  const tabsBefore = hane('tabs');
+  hane('open', `${site}/typing.html?blur=3`);
+  const box = numberOf(hane('snapshot'), '本文');
+  const stopped = fails('type', '--on', box, 'abcXxdef');
+  assert.match(stopped, /8 文字のうち 3 文字まで送って止めた: 入力欄からフォーカスが外れた/);
+  assert.equal(evaluate('document.getElementById("box").value'), 'abc');
+  // 入力欄の外で打っても、タブは開きも閉じもしない。
+  hane('type', 'Xx');
+  const refs = (tabs: string) => tabs.match(/@\w+/g);
+  assert.deepEqual(refs(hane('tabs')), refs(tabsBefore));
+  assert.match(fails('type', 'a'.repeat(2001)), /打つキーが多すぎる（2001 個。2000 個まで）.*paste/);
+
+  // hanectl が答えを待たずに終わったら、打ち込みはそこで止まる。
+  hane('open', `${site}/typing.html`);
+  const box2 = numberOf(hane('snapshot'), '本文');
+  assert.throws(() => execFileSync(process.execPath, [path.join(root, 'dist', 'hanectl.cjs'), 'type', '--on', box2, 'x'.repeat(1000)], { env, stdio: 'ignore', timeout: 1500 }));
+  const typed = Number(evaluate('document.getElementById("box").value.length'));
+  assert.ok(typed > 0 && typed < 1000, `${typed} 文字入った`);
+  const later = Number(evaluate('new Promise((r) => setTimeout(() => r(document.getElementById("box").value.length), 500))'));
+  assert.equal(later, typed, '時間切れの後も打ち続けている');
+
+  // paste は本物の paste イベントで一度に貼り、クリップボードを元に戻す（持ち主のものと共有なので、文字を控えて戻す）。
+  const before = hane('clipboard');
+  try {
+    hane('clipboard', 'write', 'もとの字');
+    hane('eval', 'document.getElementById("box").value = ""');
+    const file = path.join(os.tmpdir(), `hane-e2e-paste-${process.pid}.txt`);
+    fs.writeFileSync(file, 'line1\nline2\nあいう\n');
+    assert.match(hane('paste', '--on', box2, '--file', file), /^pasted 16 characters/);
+    fs.rmSync(file);
+    assert.equal(evaluate('document.getElementById("box").value'), 'line1\nline2\nあいう\n');
+    assert.equal(evaluate('document.getElementById("pasted").textContent'), 'paste:true:16\n');
+    assert.equal(hane('clipboard'), 'もとの字');
+  } finally {
+    hane('clipboard', 'write', before);
+  }
+
+  // キー操作で開き直したタブは、きっかけつきで activity に残る。打った文字列は長さだけ。
+  hane('eval', 'document.activeElement.blur()');
+  hane('press', 'X');
+  const log = hane('activity', '--limit', '100');
+  assert.match(log, /hanectl type --on \d+ <8 文字>  \[@\w+ [^\]]*typing\.html\?blur=3\]  [\d.]+秒  失敗: 8 文字のうち 3 文字まで/);
+  assert.match(log, /hanectl type --on \d+ <1000 文字> .* 失敗: 1000 文字のうち \d+ 文字まで送って止めた: hanectl が答えを待たずに終わった/);
+  assert.match(log, /タブを閉じた @\w+ [^\n]*second\.html（きっかけ: hanectl close）/);
+  assert.match(log, /閉じたタブを開き直した @\w+ [^\n]*second\.html（きっかけ: keynav のキー（reopenClosedTab））/);
+  assert.match(log, /hanectl paste --on \d+ --file \S+hane-e2e-paste-\d+\.txt .* → pasted 16 characters/);
+  assert.match(log, /hanectl clipboard  \[[^\]]*\]  [\d.]+秒  → <4 文字の返事>/);
+  assert.doesNotMatch(log, /abcXxdef|もとの字|hanectl activity/);
+  hane('close');
+});
+
 test('restart は前のプロセスが消えるのを待って起こし直し、start は動いていれば何もしない', () => {
   const pid = (text: string) => text.match(/^pid (\d+)/m)?.[1];
   const before = pid(hane('ui'));

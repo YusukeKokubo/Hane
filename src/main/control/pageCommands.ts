@@ -32,6 +32,9 @@ import { instance } from '../instance.ts';
 import { loadState, saveState } from './state.ts';
 import { startCoverage, startProfiler, stopCoverage, stopProfiler } from './profiling.ts';
 import { withOriginalPlaces } from './sourceMap.ts';
+import { activity, commandSignal } from '../activity.ts';
+import { tabEventText } from '../../shared/activity.ts';
+import { suspendKeyNavigation } from '../keynav/index.ts';
 
 export interface PageCommandContext {
   w: HaneWindow;
@@ -40,12 +43,12 @@ export interface PageCommandContext {
 }
 
 const pageNames = new Set([
-  'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'wheel', 'screenshot',
+  'snapshot', 'text', 'choose', 'inspect', 'eval', 'wait', 'scroll', 'click', 'hover', 'drag', 'fill', 'press', 'type', 'paste', 'wheel', 'screenshot',
   'logs', 'requests', 'response', 'cdp', 'emulate', 'upload', 'dialog', 'trace', 'heap', 'route', 'unroute', 'cookies', 'storage', 'init-script',
   'logpoint', 'a11y', 'record', 'mouse', 'key', 'state', 'profiler', 'coverage', 'check', 'uncheck',
 ]);
 /** ページに通信を起こしうる操作。 */
-const actionNames = new Set(['click', 'check', 'uncheck', 'choose', 'drag', 'fill', 'press', 'type', 'upload', 'mouse', 'key']);
+const actionNames = new Set(['click', 'check', 'uncheck', 'choose', 'drag', 'fill', 'press', 'type', 'paste', 'upload', 'mouse', 'key']);
 /** 返事にスクリプトの場所（URL:行:列）が出る命令。ソースマップで元の場所を書き添える。 */
 const placeNames = new Set(['logs', 'inspect', 'profiler', 'trace', 'logpoint']);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
@@ -102,12 +105,22 @@ function openedTabs(w: HaneWindow, before: ReadonlySet<string>): string {
     .join('');
 }
 
+/** 命令の間に起きたタブと小窓の開閉のうち、openedTabs が出さないもの（閉じた、開いてすぐ閉じた、など）。 */
+function tabEvents(w: HaneWindow, mark: number): string {
+  const visible = new Set(w.store.visibleTabs().map((t) => tabRef(t.id)));
+  return activity
+    .since(mark)
+    .flatMap((e) => (e.kind !== 'tab' || ((e.action === 'opened' || e.action === 'reopened') && visible.has(e.tab)) ? [] : [`\n（${tabEventText(e)}）`]))
+    .join('');
+}
+
 async function pageExecute(context: PageCommandContext, name: string, args: string[]): Promise<string> {
   const { w } = context;
   const options = takePageOptions(args);
   if (options.tab?.startsWith('popup-')) return popupExecute(name, args, options);
   const { page, number, id } = target(w, options);
   const before = new Set(w.store.visibleTabs().map((t) => t.id));
+  const activityMark = activity.mark();
   const downloadsBefore = w.downloads.nextId();
   const line = () => {
     const wc = page.webContents;
@@ -123,7 +136,7 @@ async function pageExecute(context: PageCommandContext, name: string, args: stri
     network?.release();
   }
   if (placeNames.has(name)) reply = await withOriginalPlaces(reply, page.webContents.session);
-  return reply + openedTabs(w, before) + (name === 'wait' ? '' : startedDownloads(w.downloads, downloadsBefore));
+  return reply + openedTabs(w, before) + tabEvents(w, activityMark) + (name === 'wait' ? '' : startedDownloads(w.downloads, downloadsBefore));
 }
 
 async function pageRun(w: HaneWindow, page: Page, number: number, line: () => string, name: string, args: string[], options: PageOptions): Promise<string> {
@@ -460,19 +473,53 @@ async function common(cdp: Cdp, surface: Surface, name: string, args: string[], 
       if (args.length === 0) throw new ControlError('キーがない。例: press return、press g g、press --on 3 cmd+a');
       const strokes = args.map((spec) => ({ kind: 'key' as const, key: parsePageKey(spec) }));
       requireShown(surface);
-      if (on !== undefined) await focus(cdp, wc, on);
-      if (surface.page) surface.page.log.failure = undefined;
-      await input.sendStrokes(wc, cdp, strokes);
+      await input.exclusive(wc, async () => {
+        if (on !== undefined) await focus(cdp, wc, on);
+        if (surface.page) surface.page.log.failure = undefined;
+        await input.sendStrokes(wc, cdp, strokes, { signal: commandSignal() });
+      });
       return `sent ${args.join(' ')}\n${await surface.after()}`;
     }
     case 'type': {
       const on = takeOption(args, '--on');
       if (args.length === 0) throw new ControlError("打つ文字列がない。例: type 'hello'、type --on 3 'hello'");
       const text = args.join(' ');
+      const strokes = typedStrokes(text);
+      const keys = strokes.filter((s) => s.kind === 'key').length;
+      if (keys > maxTypedKeys) {
+        throw new ControlError(
+          `打つキーが多すぎる（${keys} 個。${maxTypedKeys} 個まで）。キーは一つ 35ms ほどかかり、hanectl が答えを待つ 120 秒を超えるおそれがある。長い文字列は paste で貼ること`,
+        );
+      }
       requireShown(surface);
-      if (on !== undefined) await focus(cdp, wc, on);
-      await input.sendStrokes(wc, cdp, typedStrokes(text));
-      return `typed ${[...text].length} characters\n${await surface.after()}`;
+      const result = await input.exclusive(wc, async () => {
+        if (on !== undefined) await focus(cdp, wc, on);
+        // ページなら、打つ間はキー操作（keynav）を止め、入力欄からフォーカスが外れたら止める。
+        const resume = surface.page ? suspendKeyNavigation(wc) : undefined;
+        try {
+          const check = surface.page ? await focusWatch(cdp) : undefined;
+          return await input.sendStrokes(wc, cdp, strokes, { signal: commandSignal(), check });
+        } finally {
+          resume?.();
+        }
+      });
+      const total = input.strokeLength(strokes);
+      if (result.stopped) throw new ControlError(`${total} 文字のうち ${result.sent} 文字まで送って止めた: ${result.stopped}`);
+      return `typed ${total} characters\n${await surface.after()}`;
+    }
+    case 'paste': {
+      const on = takeOption(args, '--on');
+      const file = takeOption(args, '--file');
+      if (file !== undefined && args.length > 0) throw new ControlError('--file と文字列は一緒に渡せない');
+      const text = file !== undefined ? fs.readFileSync(file, 'utf8') : args.join(' ');
+      if (text === '') throw new ControlError("貼る文字列がない。例: paste --on 3 'hello'、paste --on 3 --file a.sh、paste --on 3 --stdin < a.sh");
+      requireShown(surface);
+      const lost = await input.exclusive(wc, async () => {
+        if (on !== undefined) await focus(cdp, wc, on);
+        return input.paste(wc, cdp, text, parsePageKey('cmd+v'));
+      });
+      const note = lost.length ? `\n（クリップボードの ${lost.join('、')} は書き戻せなかった）` : '';
+      return `pasted ${[...text].length} characters${note}\n${await surface.after()}`;
     }
     case 'wheel': {
       const count = integer(takeOption(args, '--count') ?? '10', '--count');
@@ -558,6 +605,39 @@ async function locate(cdp: Cdp, wc: WebContents, reference: string | undefined):
 
 function at(located: Located): string {
   return `${Math.round(located.point.x)},${Math.round(located.point.y)}`;
+}
+
+/** 1 文字ずつ打つキーの上限。1 個 35ms ほどなので、hanectl が待つ 120 秒に余裕を持って収まる数。 */
+const maxTypedKeys = 2000;
+
+/** トップのページで、フォーカスのある要素の種類。iframe の中にあれば frame（中までは見えない）。 */
+const focusKindScript = `(() => {
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return 'none';
+  const tag = el.localName;
+  if (tag === 'iframe' || tag === 'frame') return 'frame';
+  if (el.isContentEditable || tag === 'textarea' || tag === 'select') return 'editable';
+  if (tag === 'input' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'color', 'file', 'image', 'hidden'].includes(el.type)) return 'editable';
+  return 'other';
+})()`;
+
+async function focusKind(cdp: Cdp): Promise<string> {
+  const { result } = (await cdp.send('Runtime.evaluate', { expression: focusKindScript, returnByValue: true })) as { result: { value?: string } };
+  return result.value ?? 'none';
+}
+
+/**
+ * 入力欄（か iframe）にフォーカスがある状態で打ち始めたら、キーごとにそれが続いているかを確かめる関数を返す。
+ * 外れたら、残りの文字がページのキー操作として効かないよう止める。初めから入力欄の外なら確かめない（ページ全体でキーを受けるもの）。
+ */
+async function focusWatch(cdp: Cdp): Promise<(() => Promise<string | undefined>) | undefined> {
+  const start = await focusKind(cdp);
+  if (start !== 'editable' && start !== 'frame') return undefined;
+  return async () => {
+    const now = await focusKind(cdp);
+    return now === 'editable' || now === 'frame' ? undefined : '入力欄からフォーカスが外れた';
+  };
 }
 
 async function focus(cdp: Cdp, wc: WebContents, reference: string): Promise<void> {

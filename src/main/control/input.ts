@@ -1,6 +1,6 @@
 // ページへ本物の入力（isTrusted が true）を渡す。マウスとキーは CDP の Input、wheel は webContents.sendInputEvent。
 // どちらも窓に出ているページにしか効かない（裏のタブでは何も起きない）。
-import type { WebContents } from 'electron';
+import { ClipboardItem, clipboard, type WebContents } from 'electron';
 import type { Cdp } from './cdp.ts';
 import type { Point } from './dom.ts';
 import type { Modifier, PageKey, Stroke } from './keys.ts';
@@ -162,16 +162,91 @@ async function sendKey(cdp: Cdp, key: PageKey): Promise<void> {
 }
 
 /**
+ * 同じページへの打ち込み（type・press・paste）は、フォーカスを移すところから一つずつ順に走らせる。
+ * hanectl が時間切れで終わった後に次の命令が来ても、二つの命令の文字が混ざらないように。
+ */
+const typing = new WeakMap<WebContents, Promise<unknown>>();
+
+export function exclusive<T>(wc: WebContents, body: () => Promise<T>): Promise<T> {
+  const previous = typing.get(wc) ?? Promise.resolve();
+  const run = previous.then(body, body);
+  typing.set(wc, run.catch(() => {}));
+  return run;
+}
+
+export interface StrokeOptions {
+  /** 立ったら、次のキーの前で止める（hanectl が答えを待たずに終わったとき）。 */
+  signal?: AbortSignal;
+  /** キーを一つ送るたびに呼び、入力欄からフォーカスが外れていれば止める理由を返す。 */
+  check?: () => Promise<string | undefined>;
+}
+
+export interface StrokeResult {
+  /** 送り終えた文字数。 */
+  sent: number;
+  /** 途中で止めたなら、その理由。 */
+  stopped?: string;
+}
+
+/**
  * キーを順に送る。キーで打てない字（日本語など）は insertText で入れる。
  * どちらも CDP で送る。sendInputEvent のキーは別のプロセスの iframe に届かず、webContents.insertText はその iframe を落とした。
  */
-export async function sendStrokes(wc: WebContents, cdp: Cdp, strokes: Stroke[]): Promise<void> {
+export async function sendStrokes(wc: WebContents, cdp: Cdp, strokes: Stroke[], options: StrokeOptions = {}): Promise<StrokeResult> {
   wc.focus();
+  let sent = 0;
   for (const stroke of strokes) {
+    if (options.signal?.aborted) return { sent, stopped: 'hanectl が答えを待たずに終わった' };
+    if (wc.isDestroyed()) return { sent, stopped: 'ページが閉じた' };
     if (stroke.kind === 'key') await sendKey(cdp, stroke.key);
     else await cdp.send('Input.insertText', { text: stroke.text });
+    sent += stroke.kind === 'key' ? 1 : [...stroke.text].length;
     await sleep(30);
+    const stopped = await options.check?.();
+    if (stopped && sent < strokeLength(strokes)) return { sent, stopped };
   }
   // スクロールやタブの移動が画面に出るのを待つ。
   await sleep(300);
+  return { sent };
+}
+
+export function strokeLength(strokes: Stroke[]): number {
+  return strokes.reduce((n, s) => n + (s.kind === 'key' ? 1 : [...s.text].length), 0);
+}
+
+/**
+ * OS のクリップボードを通して貼り付ける（⌘V）。ページには本物の paste イベントが届く。
+ * クリップボードは持ち主のものと共有なので、貼ったら元に戻す。戻せない形式があれば、その名前を返す。
+ */
+export async function paste(wc: WebContents, cdp: Cdp, text: string, pasteKey: PageKey): Promise<string[]> {
+  const { saved, lost } = await saveClipboard();
+  try {
+    await clipboard.writeText(text);
+    wc.focus();
+    await sendKey(cdp, pasteKey);
+    await sleep(100);
+  } finally {
+    if (saved.length === 0) clipboard.clear();
+    else await clipboard.write(saved).catch(() => lost.push('すべての形式'));
+  }
+  await sleep(200);
+  return lost;
+}
+
+/** 今のクリップボードの中身を、書き換えた後でも書き戻せる形で読む。読めなかった形式の名前も返す。 */
+async function saveClipboard(): Promise<{ saved: ClipboardItem[]; lost: string[] }> {
+  const saved: ClipboardItem[] = [];
+  const lost: string[] = [];
+  for (const item of await clipboard.read()) {
+    const data: Record<string, string | Blob | Electron.ClipboardBookmark> = {};
+    for (const type of item.types) {
+      try {
+        data[type] = await item.getType(type);
+      } catch {
+        lost.push(type);
+      }
+    }
+    if (Object.keys(data).length > 0) saved.push(new ClipboardItem(data));
+  }
+  return { saved, lost };
 }

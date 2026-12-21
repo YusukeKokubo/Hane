@@ -2,9 +2,30 @@
 import { clipboard, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type Session, type WebContents } from 'electron';
 import path from 'node:path';
 import type { HaneWindow } from '../window.ts';
-import { keyNavChannel, parseRequest } from './protocol.ts';
+import { keyNavChannel, parseRequest, type KeyNavRequest } from './protocol.ts';
+import { recordTab, withCause } from '../activity.ts';
+import { tabRef } from '../control/args.ts';
 import { SettingsFile } from './settings.ts';
 import { matchSite, siteFrom } from './sites.ts';
+
+/** hanectl が打ち込んでいる間、キー操作を止めているページ。入れ子に備えて数える。 */
+const suspended = new Map<WebContents, number>();
+let instance: KeyNav | undefined;
+
+/**
+ * hanectl の打ち込みの間、そのページのキー操作を止める。打ち込みの途中でフォーカスが入力欄から外れると、
+ * 打った文字（x や X）がタブを閉じる・開き直すキーとして効いてしまうため。返す関数で元に戻す。
+ */
+export function suspendKeyNavigation(wc: WebContents): () => void {
+  suspended.set(wc, (suspended.get(wc) ?? 0) + 1);
+  wc.send(keyNavChannel.enabled, false);
+  return () => {
+    const count = (suspended.get(wc) ?? 1) - 1;
+    if (count > 0) return void suspended.set(wc, count);
+    suspended.delete(wc);
+    if (!wc.isDestroyed() && instance) wc.send(keyNavChannel.enabled, instance.allowsPage(wc));
+  };
+}
 
 export class KeyNav {
   private readonly settings: SettingsFile;
@@ -15,6 +36,7 @@ export class KeyNav {
   constructor(settingsFile: string, windows: () => readonly HaneWindow[]) {
     this.windows = windows;
     this.settings = new SettingsFile(settingsFile);
+    instance = this;
   }
 
   /** ページのセッションへ preload を入れ、頼みの口を開く。 */
@@ -31,7 +53,7 @@ export class KeyNav {
         this.asked.add(e.sender);
         e.sender.once('destroyed', () => this.asked.delete(e.sender));
       }
-      return this.allows(e.senderFrame!.url);
+      return !suspended.has(e.sender) && this.allows(e.senderFrame!.url);
     });
     ipcMain.on(keyNavChannel.request, (e, raw) => this.receive(e, raw));
   }
@@ -75,10 +97,15 @@ export class KeyNav {
     return this.enabled() && this.disabledSiteFor(url) === undefined;
   }
 
+  /** そのページでキー操作を使うか。hanectl が打ち込んでいる間は使わない。 */
+  allowsPage(wc: WebContents): boolean {
+    return !suspended.has(wc) && this.allows(wc.getURL());
+  }
+
   private push(): void {
     for (const wc of this.asked) {
       if (wc.isDestroyed()) continue;
-      wc.send(keyNavChannel.enabled, this.allows(wc.getURL()));
+      wc.send(keyNavChannel.enabled, this.allowsPage(wc));
     }
   }
 
@@ -94,36 +121,45 @@ export class KeyNav {
     for (const w of this.windows()) {
       const id = w.tabIdOf(e.sender);
       if (id === undefined) continue;
-      switch (request.command) {
-        case 'back':
-        case 'forward':
-        case 'reload':
-          // 頼めるのは選ばれているタブだけ（裏のページのキーは届かないはずだが念のため）。
-          if (w.store.selectedId() === id) w.command({ type: request.command });
-          break;
-        case 'nextTab':
-          w.selectRelative(1);
-          break;
-        case 'previousTab':
-          w.selectRelative(-1);
-          break;
-        case 'closeTab':
-          w.closeTab(id);
-          break;
-        case 'focusAddressBar':
-          w.focusAddress();
-          break;
-        case 'copyURL':
-          clipboard.writeText(e.sender.getURL());
-          break;
-        case 'openTab':
-          w.newTab(request.url, { after: id, select: false });
-          break;
-        case 'reopenClosedTab':
-          w.reopenClosedTab();
-          break;
+      // 止めたと伝える前に押されたキー。
+      if (suspended.has(e.sender)) {
+        recordTab('key-ignored', tabRef(id), e.sender.getURL(), `hanectl の打ち込み中に届いた keynav のキー（${request.command}）`);
+        return;
       }
+      withCause(`keynav のキー（${request.command}）`, () => this.run(w, id, e, request));
       return;
+    }
+  }
+
+  private run(w: HaneWindow, id: string, e: IpcMainEvent, request: KeyNavRequest): void {
+    switch (request.command) {
+      case 'back':
+      case 'forward':
+      case 'reload':
+        // 頼めるのは選ばれているタブだけ（裏のページのキーは届かないはずだが念のため）。
+        if (w.store.selectedId() === id) w.command({ type: request.command });
+        break;
+      case 'nextTab':
+        w.selectRelative(1);
+        break;
+      case 'previousTab':
+        w.selectRelative(-1);
+        break;
+      case 'closeTab':
+        w.closeTab(id);
+        break;
+      case 'focusAddressBar':
+        w.focusAddress();
+        break;
+      case 'copyURL':
+        clipboard.writeText(e.sender.getURL());
+        break;
+      case 'openTab':
+        w.newTab(request.url, { after: id, select: false });
+        break;
+      case 'reopenClosedTab':
+        w.reopenClosedTab();
+        break;
     }
   }
 }

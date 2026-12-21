@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>打ち込み</title>
+<!-- ?blur=N なら、N 文字入ったところで入力欄からフォーカスを外す（入力の途中でフォーカスが外れるページ）。 -->
+<textarea id="box" aria-label="本文" rows="4" cols="40"></textarea>
+<pre id="pasted"></pre>
+<script>
+  const box = document.getElementById('box');
+  const blurAt = Number(new URLSearchParams(location.search).get('blur') || 0);
+  box.addEventListener('input', () => {
+    if (blurAt && box.value.length >= blurAt) box.blur();
+  });
+  box.addEventListener('paste', (e) => {
+    document.getElementById('pasted').textContent += `paste:${e.isTrusted}:${e.clipboardData.getData('text/plain').length}\n`;
+  });
+</script>
