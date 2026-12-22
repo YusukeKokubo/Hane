@@ -651,7 +651,8 @@ test('mouse と key は押す・離すを別々に送り、押したままの修
     const frames = fs.readdirSync(dir).filter((f) => /^frame-\d+\.jpg$/.test(f));
     assert.ok(frames.length >= 2, stopped);
     assert.match(stopped, new RegExp(`${frames.length} 枚`));
-    if (/一覧の画像/.test(stopped)) assert.ok(fs.existsSync(path.join(dir, 'sheet.jpg')) && fs.existsSync(path.join(dir, 'record.mp4')));
+    // ffmpeg がないときの断りにも「一覧の画像」と出るので、保存先を書いた行かどうかをコロンまで見て分ける。
+    if (/一覧の画像: /.test(stopped)) assert.ok(fs.existsSync(path.join(dir, 'sheet.jpg')) && fs.existsSync(path.join(dir, 'record.mp4')));
     else assert.match(stopped, /ffmpeg が見つからない/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
