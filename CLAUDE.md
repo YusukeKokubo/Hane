@@ -27,6 +27,7 @@ npm run e2e         # ウィンドウを表示しない使い捨てのインス�
 scripts/bundle.sh [--install] [--run]  # build/ に Hane.app を作る。--install で ~/Applications に置く
 scripts/update-agent.sh install|uninstall  # Electron を latest に追従させるジョブを launchd に登録・解除する（1 時間おき）
 scripts/update-electron.sh [--force]       # そのジョブの本体。ログは ~/Library/Logs/hane-electron-update.log
+scripts/feedback.sh < フィードバック.md  # hanectl の使い勝手のフィードバックを受け取り、直すセッションを背面（claude --bg）に立ち上げる
 scripts/bench.sh [--no-build] [--runs N] [URL…]  # 決まった手順で負荷をかけてメモリ・CPU・wakeup 回数を測り、前回の結果と並べる（3 回で 6 分ほど）
 ```
 
@@ -181,7 +182,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - ほかに `AddressBar.tsx`、`GroupNamer.tsx`、`icons.tsx`、`BookmarkEditor.tsx`、`Downloads.tsx`、`PasswordFill.tsx`、`ProfileNamer.tsx`、`NewTabView.tsx`
   - ページに重なるもの（ui-sdk のポップアップも含む）は `useOverlay` を使う。重なっている数を数え、main には最初の一つが出たときと、すべて消えたときだけ通知する
 - `src/hanectl` — コマンドを送るだけの CLI。
-- `scripts/` — `bundle.sh`、`package.mjs`、`update-electron.sh` と `update-agent.sh`（Electron の追従）、`bench.sh` と `procstat.swift`（外部からの計測）。
+- `scripts/` — `bundle.sh`、`package.mjs`、`update-electron.sh` と `update-agent.sh`（Electron の追従）、`bench.sh` と `procstat.swift`（外部からの計測）、`feedback.sh`（hanectl スキルを使ったセッションが最後に呼ぶ。直すセッションはコミットまでで止まり、main に入れるかはユーザーが決める）。
 - `resources/` — `filters/`（広告ブロックのフィルタリスト）、`AppIcon.icon`（アプリアイコン）。
 
 色は `ui.css` の CSS 変数にまとめ、macOS の外観（ライト・ダーク）に合わせる。
