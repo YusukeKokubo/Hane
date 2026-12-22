@@ -49,6 +49,8 @@ const pageNames = new Set([
 ]);
 /** ページに通信を起こしうる操作。 */
 const actionNames = new Set(['click', 'check', 'uncheck', 'choose', 'drag', 'fill', 'press', 'type', 'paste', 'upload', 'mouse', 'key']);
+/** 本物のマウスとキーを送る操作。 */
+const inputNames = new Set(['click', 'check', 'uncheck', 'choose', 'hover', 'drag', 'press', 'type', 'paste', 'wheel', 'mouse', 'key']);
 /** 返事にスクリプトの場所（URL:行:列）が出る命令。ソースマップで元の場所を書き添える。 */
 const placeNames = new Set(['logs', 'inspect', 'profiler', 'trace', 'logpoint']);
 const uiNames = new Set(['ui-snapshot', 'ui-click', 'ui-hover', 'ui-fill', 'ui-press', 'ui-type']);
@@ -305,6 +307,7 @@ async function uiExecute(context: PageCommandContext, name: string, args: string
 /** ページと画面に共通の命令。 */
 async function common(cdp: Cdp, surface: Surface, name: string, args: string[], options: PageOptions): Promise<string> {
   const wc = surface.wc;
+  if (surface.shown && inputNames.has(name)) await firstFrame(cdp);
   switch (name) {
     case 'snapshot': {
       const within = takeOption(args, '--in');
@@ -575,6 +578,17 @@ function target(w: HaneWindow, options: PageOptions): { page: Page; number: numb
 /** 本物の入力と撮影は、窓に出ているものにしか効かない（裏のタブでは入力は何も起こさず、撮影は返ってこない）。 */
 function requireShown(surface: Surface): void {
   if (!surface.shown) throw new ControlError(`画面に出ているタブにしか本物の入力を渡せず、撮れもしない。${surface.showHint}`);
+}
+
+const firstFrameTimeout = 2000;
+
+/**
+ * ページが描画を始めるまで待つ。開いた直後のページは、最初のフレームを描くまで入力を黙って捨てるため。
+ * 最小化した窓などでは描画が来ないので、2 秒で諦めて先へ進む。
+ */
+async function firstFrame(cdp: Cdp): Promise<void> {
+  const frames = 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))';
+  await Promise.race([cdp.send('Runtime.evaluate', { expression: frames, awaitPromise: true }).catch(() => {}), sleep(firstFrameTimeout)]);
 }
 
 // MARK: 読み込みを待つ

@@ -819,6 +819,15 @@ test('restart は前のプロセスが消えるのを待って起こし直し、
   assert.match(hane('start'), new RegExp(`もう動いている（pid ${after}）`));
 });
 
+test('起こした直後に開いたページへ打っても、最初のフレームを待つので文字が落ちない', async () => {
+  hane('quit');
+  await new Promise((r) => setTimeout(r, 500));
+  hane('new', `${site}/typing.html`);
+  hane('type', '--on', 'css=#box', 'abcdefgh');
+  assert.equal(evaluate('document.getElementById("box").value'), 'abcdefgh');
+  hane('close');
+});
+
 test('終えて起こし直すと、タブは眠ったまま戻り、選ぶと起きる', async () => {
   hane('open', `${site}/second.html`);
   hane('new', `${site}/form.html`);
