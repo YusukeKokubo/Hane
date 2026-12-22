@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron';
 import fs from 'node:fs';
 import { ControlError } from './args.ts';
+import { processIds } from '../frames.ts';
 import { Cdp } from './cdp.ts';
 import { compareHeaps, heapComparisonText, heapText, summarizeHeap, summarizeTrace, traceText, type TraceEvent } from './perfSummary.ts';
 
@@ -58,7 +59,7 @@ export async function stopTrace(wc: WebContents, file: string | undefined): Prom
     throw error;
   }
   off();
-  const pids = pagePids(wc);
+  const pids = new Set(processIds(wc));
   const summary = summarizeTrace(events, pids.size > 0 ? pids : undefined);
   let nodes: Map<number, string>;
   try {
@@ -88,12 +89,6 @@ async function describeNodes(cdp: Cdp, ids: number[]): Promise<Map<number, strin
     } catch {}
   }
   return out;
-}
-
-function pagePids(wc: WebContents): Set<number> {
-  const pids = new Set<number>([wc.getOSProcessId()]);
-  for (const frame of wc.mainFrame.framesInSubtree) if (frame.osProcessId) pids.add(frame.osProcessId);
-  return pids;
 }
 
 /** compare は前に同じページで書き出したスナップショット。あれば要約の代わりに、間に増えたものを出す。 */

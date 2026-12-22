@@ -23,6 +23,7 @@ import { makeNewTab } from '../shared/historyNewTab.ts';
 import { uiChannel, type BookmarkView, type Rect, type TabView, type UiCommand, type UiEvent, type UiState } from '../shared/protocol.ts';
 import { nextSleepCheck, pageBytes, shouldSleep } from '../shared/sleep.ts';
 import { TabStore, UNGROUPED, type TabStoreData } from '../shared/tabs.ts';
+import { processIds } from './frames.ts';
 import { headless, instance, instanceDir, present, sleepDelays } from './instance.ts';
 import type { Downloads } from './downloads.ts';
 import { wasteViews } from './waste.ts';
@@ -1108,9 +1109,4 @@ export class HaneWindow {
 function sameDestination(a: string, b: string): boolean {
   const normalize = (url: string) => url.replace(/#.*$/, '').replace(/\/$/, '');
   return normalize(a) === normalize(b);
-}
-
-/** ページを描いているプロセス。別のサイトの iframe は別のプロセスになる。 */
-function processIds(wc: WebContents): number[] {
-  return [...new Set([wc.getOSProcessId(), ...wc.mainFrame.framesInSubtree.map((frame) => frame.osProcessId)])];
 }

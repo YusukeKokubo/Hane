@@ -130,6 +130,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `profiles.ts`: プロファイル一つにウィンドウ一つ。保存先は `profiles/<id>/`。初回に Swift 版から引き継ぐ
   - `window.ts`: ウィンドウ一つ分。UI から通知されたツールバーの高さ（`chromeHeight`）の下に、選択中のタブのページを配置する。ページを表示している間は UI をツールバーの高さまで縮める（ウィンドウ全体を覆う透明な UI は GPU メモリを使うため）。ポップアップなどページに重なるものを表示している間と、空のタブの間だけ、`overlay` で UI をウィンドウ全体に広げて前面に出す。タブのスリープ、閉じたタブの復元、右クリックメニューもここにある
   - `page.ts`: `WebContentsView` 一つ分。サイズを指定した window.open は、opener 付きの小さなウィンドウで開く。alert / confirm は Electron の内部 IPC `-run-dialog` を横取りして保留し、ダイアログはウィンドウの UI が表示する。hanectl の `dialog` からも応答できる
+  - `frames.ts`: ページを描いているプロセスとフレーム。プロセスが落ちたフレームは読むだけで例外になるので、`framesInSubtree` を直接使わずここを通す
   - `menu.ts`
   - `downloads.ts`: アプリ全体で一つ
   - `adblock/`: `@ghostery/adblocker-electron` を main.cjs と preload-adblock.cjs にバンドルし、`onBeforeRequest`・`onHeadersReceived`・IPC を直接つなぐ。`MutationObserver` は無効にしてある

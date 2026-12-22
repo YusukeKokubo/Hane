@@ -3,6 +3,7 @@
 import { app, webContents, type WebContents } from 'electron';
 import type { HaneWindow } from '../window.ts';
 import { withCdp } from './cdp.ts';
+import { liveFrames } from '../frames.ts';
 import { popupOf } from '../popups.ts';
 import { cpuPercent, wasteViews } from '../waste.ts';
 
@@ -57,7 +58,7 @@ export async function statsText(w: HaneWindow): Promise<string> {
     const detail = stats ? `  JS ヒープ ${mb(stats.heapUsed)}/${mb(stats.heapTotal)}  DOM ${stats.nodes}  listener ${stats.listeners}` : '';
     add(wc.getOSProcessId(), `${label(w, wc)}${detail}`);
     // 別のサイトの iframe は別のプロセスで描かれる。
-    for (const frame of wc.mainFrame.framesInSubtree) {
+    for (const frame of liveFrames(wc)) {
       if (frame.osProcessId !== wc.getOSProcessId()) add(frame.osProcessId, `iframe ${frame.url}（${label(w, wc).replace(/ {2}.*/, '')} の中）`);
     }
   }

@@ -370,6 +370,28 @@ test('裏で CPU を食い続けるページを帯と stats に出し、一覧�
   hane('close');
 });
 
+test('ページや iframe のプロセスが落ちても、無駄遣いの計測と stats は動き続け、読み直すと戻る', async () => {
+  hane('new', `${site}/cross.html`);
+  hane('wait', '--js', 'true', '--frame', '1');
+  const pids = () => {
+    const processes = hane('stats').split(/\n(?= {2}\S)/);
+    const pidOf = (pattern: RegExp) => Number(processes.find((p) => pattern.test(p))?.match(/ pid (\d+)/)?.[1]);
+    return { page: pidOf(/\n\s+\*\d+\. /), iframe: pidOf(/\n\s+iframe http:\/\/localhost/) };
+  };
+  const { page, iframe } = pids();
+  assert.ok(page > 0 && iframe > 0 && page !== iframe, `page ${page} iframe ${iframe}`);
+  // 計測（0.3 秒おき）が何度か回るのを待つ。例外が出ると、エラーのダイアログで本体が止まる。
+  process.kill(iframe, 'SIGKILL');
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.ok(Number.isNaN(pids().iframe));
+  process.kill(page, 'SIGKILL');
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.ok(Number.isNaN(pids().page));
+  hane('reload');
+  assert.ok(pids().page > 0);
+  hane('close');
+});
+
 test('押した後の変化を snapshot --diff で読み、要素の中身と当たっている CSS を inspect で読める', () => {
   hane('open', `${site}/devtools.html`);
   const snapshot = hane('snapshot');
