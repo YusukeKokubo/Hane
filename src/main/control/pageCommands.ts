@@ -126,6 +126,7 @@ async function pageExecute(context: PageCommandContext, name: string, args: stri
   const downloadsBefore = w.downloads.nextId();
   const line = () => {
     const wc = page.webContents;
+    if (wc.isDestroyed()) return `${tabRef(id)}（タブは閉じた）`;
     return `${w.selectedPage() === page ? '*' : ' '}${number}. ${wc.getTitle() || wc.getURL()}  ${wc.getURL()}  ${tabRef(id)}`;
   };
   // 押した後に wait --idle を打たれても、押した間に始まった通信を数えられるよう、先に数え始める。
@@ -599,9 +600,10 @@ async function settled(surface: Surface): Promise<string> {
   // 操作から読み込み開始までに少し間があるので、先に一拍おく。
   await sleep(250);
   const deadline = Date.now() + loadTimeout;
-  while (wc.isLoading() && Date.now() < deadline) await sleep(100);
+  if (wc.isDestroyed()) return surface.line();
+  while (!wc.isDestroyed() && wc.isLoading() && Date.now() < deadline) await sleep(100);
   if (surface.page?.log.failure) throw new ControlError(`読み込みに失敗: ${surface.page.log.failure}\n${surface.line()}`);
-  return surface.line() + (wc.isLoading() ? '\n（まだ読み込み中。`wait` で続きを待てる）' : '');
+  return surface.line() + (!wc.isDestroyed() && wc.isLoading() ? '\n（まだ読み込み中。`wait` で続きを待てる）' : '');
 }
 
 // MARK: 位置と操作

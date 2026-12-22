@@ -4,6 +4,7 @@ import type { Cookie, WebContents } from 'electron';
 import fs from 'node:fs';
 import { getDomain } from 'tldts-experimental';
 import { ControlError } from './args.ts';
+import { requireAlive } from '../frames.ts';
 import { cookieDetails, siteCookies } from './storage.ts';
 import { instance } from '../instance.ts';
 
@@ -24,6 +25,7 @@ function pageUrl(wc: WebContents): URL {
 }
 
 export async function saveState(wc: WebContents, file: string): Promise<string> {
+  requireAlive(wc);
   const url = pageUrl(wc);
   // ログインは accounts.example.com のような別のサブドメインの cookie を使うことが多いので、登録できるドメインごと集める。
   const domain = getDomain(url.hostname) ?? url.hostname;

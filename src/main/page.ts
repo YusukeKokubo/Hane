@@ -1,5 +1,5 @@
 // WebContentsView を一つ持つページ。変化はまとめて onChange で知らせる。
-import { WebContentsView, type ContextMenuParams, type NavigationEntry, type Session } from 'electron';
+import { WebContentsView, type ContextMenuParams, type NavigationEntry, type Session, type WebContents } from 'electron';
 import { PageLog, watchPage } from './control/log.ts';
 import { instance } from './instance.ts';
 import { addPopup } from './popups.ts';
@@ -22,6 +22,8 @@ export interface PageHooks {
   onDialog(dialog: PageDialog, signal: AbortSignal): void;
   /** ページが全画面に入った・出た。窓の全画面は Electron がするが、ページを窓いっぱいに広げるのは窓の役目。 */
   onFullScreen(): void;
+  /** ページが window.close() で自分を閉じる。呼ばれている間はまだ読めて、戻ると破棄される。 */
+  onClose(): void;
 }
 
 /** ページが出して答えを待っている alert / confirm。答えるまでページは止まっている。 */
@@ -33,6 +35,9 @@ export interface PageDialog {
 
 export class Page {
   readonly view: WebContentsView;
+  /** view.webContents は破棄されると undefined になるので、破棄された後も isDestroyed で確かめられるよう持っておく。 */
+  readonly webContents: WebContents;
+  private closing = false;
   private favicon: string | undefined;
   /** hanectl logs 用の記録。console は開発用の実体だけで溜める。 */
   readonly log = new PageLog();
@@ -45,7 +50,7 @@ export class Page {
     this.view = new WebContentsView({
       webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    const wc = this.view.webContents;
+    const wc = (this.webContents = this.view.webContents);
     watchPage(wc, this.log, instance !== 'default');
     const changed = () => hooks.onChange();
     wc.on('did-start-loading', changed);
@@ -95,6 +100,12 @@ export class Page {
       hooks.onDialog(dialog, abort.signal);
       for (const waiter of this.dialogWaiters) waiter(dialog);
     });
+    // 型にはないが、window.close() のときも、こちらから wc.close() を呼んだときも、破棄の前に届く。
+    internal.on('close', () => {
+      if (this.closing) return;
+      this.closing = true;
+      hooks.onClose();
+    });
     // ページが移るなどして Chromium の側で取り消された。答える先はもうない。
     internal.on('-cancel-dialogs', () => {
       this.dialog = undefined;
@@ -112,12 +123,8 @@ export class Page {
     wc.on('did-create-window', (window) => addPopup(window, wc));
   }
 
-  get webContents() {
-    return this.view.webContents;
-  }
-
   info(): PageInfo {
-    const wc = this.view.webContents;
+    const wc = this.webContents;
     return {
       url: wc.getURL(),
       title: wc.getTitle(),
@@ -137,7 +144,7 @@ export class Page {
   }
 
   load(url: string): Promise<void> {
-    return this.view.webContents.loadURL(url).catch(() => {});
+    return this.webContents.loadURL(url).catch(() => {});
   }
 
   /** 眠らせる前に取っておいた履歴を戻す。スクロール位置や入力も pageState に入っている。 */
@@ -145,17 +152,18 @@ export class Page {
     // Electron は戻した履歴を、webContents が持つ User-Agent の上書きで読ませる。その上書きにはクライアントヒントの中身がないので、
     // navigator.userAgentData.brands も Sec-CH-UA も空になり（そのタブで先へ移っても続く）、Google のログインが「安全でないブラウザ」と断る。
     // 上書きを空にすると、新しいタブと同じ User-Agent と brands で読む。
-    this.view.webContents.setUserAgent('');
-    return this.view.webContents.navigationHistory.restore({ entries, index }).catch(() => {});
+    this.webContents.setUserAgent('');
+    return this.webContents.navigationHistory.restore({ entries, index }).catch(() => {});
   }
 
   history(): { entries: NavigationEntry[]; index: number } {
-    const nav = this.view.webContents.navigationHistory;
+    const nav = this.webContents.navigationHistory;
     return { entries: nav.getAllEntries(), index: nav.getActiveIndex() };
   }
 
   destroy(): void {
-    const wc = this.view.webContents;
-    if (!wc.isDestroyed()) wc.close();
+    if (this.closing) return;
+    this.closing = true;
+    if (!this.webContents.isDestroyed()) this.webContents.close();
   }
 }

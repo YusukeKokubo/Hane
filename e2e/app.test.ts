@@ -387,8 +387,27 @@ test('ページや iframe のプロセスが落ちても、無駄遣いの計測
   process.kill(page, 'SIGKILL');
   await new Promise((r) => setTimeout(r, 1000));
   assert.ok(Number.isNaN(pids().page));
+  // 落ちたページへの命令は、返事を待ち続けずに断る。
+  assert.match(hane('tab'), /落ちている/);
+  for (const args of [['text'], ['snapshot'], ['eval', '1'], ['click', '1'], ['read'], ['state', 'save', path.join(downloadsDir, 'state.json')]]) {
+    assert.match(fails(...args), /プロセスが落ちている/);
+  }
   hane('reload');
   assert.ok(pids().page > 0);
+  hane('close');
+});
+
+test('ページが window.close() で自分を閉じると、タブも閉じて、開き直せる', async () => {
+  hane('new', `${site}/second.html`);
+  hane('new', `${site}/close.html`);
+  assert.match(hane('click', numberOf(hane('snapshot'), '閉じる')), /タブは閉じた/);
+  // 閉じたページを計測や保存（1 秒後）が読んでいないかも見る。
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.doesNotMatch(hane('tabs'), /close\.html/);
+  assert.match(hane('tab'), /second\.html/);
+  hane('menu', '閉じたタブを再度開く');
+  assert.match(hane('tab'), /close\.html/);
+  hane('close');
   hane('close');
 });
 

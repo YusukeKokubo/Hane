@@ -19,6 +19,7 @@ import { openSettings, settingsContents } from './settings.ts';
 import { clearSiteData, readMarkdown, writePDF } from './pageActions.ts';
 import { keyNavControl, keyNavHelp } from './keynav/control.ts';
 import type { KeyNav } from './keynav/index.ts';
+import { requireAlive } from './frames.ts';
 import type { HaneWindow } from './window.ts';
 import { activity, withCommand } from './activity.ts';
 import { activityLine, maskArgs } from '../shared/activity.ts';
@@ -240,10 +241,10 @@ function run(context: ControlContext, args: string[]): Reply {
       return new Promise((resolve) => setTimeout(() => resolve(tabText(w)), 100));
     }
     case 'read':
-      return readMarkdown(requirePage(w).webContents);
+      return readMarkdown(requireLivePage(w).webContents);
     case 'pdf': {
       if (!arg) throw new Error('保存先がない。例: pdf /tmp/a.pdf');
-      return writePDF(requirePage(w).webContents, arg).then(() => `${arg}（${fs.statSync(arg).size} バイト）`);
+      return writePDF(requireLivePage(w).webContents, arg).then(() => `${arg}（${fs.statSync(arg).size} バイト）`);
     }
     case 'clear-site-data': {
       const page = requirePage(w);
@@ -358,6 +359,12 @@ function requirePage(w: HaneWindow) {
   return page;
 }
 
+function requireLivePage(w: HaneWindow) {
+  const page = requirePage(w);
+  requireAlive(page.webContents);
+  return page;
+}
+
 function waitLoad(wc: WebContents, timeout = 30_000): Promise<void> {
   return new Promise((resolve) => {
     // 読み込みが始まる前に呼ばれることがあるので、一拍おいてから見る。
@@ -409,7 +416,7 @@ function tabLines(w: HaneWindow, onlySelected: boolean): string {
   const lines = visible
     .map((t, i) => {
       const mark = t.id === state.selectedId ? '*' : ' ';
-      const kind = t.kind === 'live' ? '' : ` (${t.kind === 'blank' ? 'まっさら' : '眠り'})`;
+      const kind = t.kind === 'live' ? (w.pageOf(t.id)?.webContents.isCrashed() ? ' (落ちている。reload で戻る)' : '') : ` (${t.kind === 'blank' ? 'まっさら' : '眠り'})`;
       return { selected: t.id === state.selectedId, line: `${mark}${i + 1}. ${t.title}${kind}${t.url ? `  ${t.url}` : ''}  ${tabRef(t.id)}` };
     })
     .filter((t) => !onlySelected || t.selected);

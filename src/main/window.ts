@@ -865,6 +865,7 @@ export class HaneWindow {
       onFullScreen: () => {
         if (page === this.shown) this.layout();
       },
+      onClose: () => withCause('ページの window.close()', () => this.closeTab(id)),
       onDialog: (asked, signal) => {
         // 窓を見せていない間は押す人がいないので、箱を出さずに hanectl の答えを待つ。
         if (headless) return;

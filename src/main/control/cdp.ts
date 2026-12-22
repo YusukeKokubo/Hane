@@ -3,6 +3,7 @@
 // 別のサイトの iframe は別のプロセス（別のターゲット）なので、付けたらすぐ自動で session を張り、frames に控える。
 import type { WebContents } from 'electron';
 import { ControlError } from './args.ts';
+import { requireAlive } from '../frames.ts';
 
 type Listener = (params: any, sessionId: string) => void;
 
@@ -95,6 +96,7 @@ export class Cdp {
 
   /** 付けて holder に持たせる。持たせるのを待ちの前にするので、ほかの命令の release で外れない。 */
   static async open(wc: WebContents, holder: string): Promise<Cdp> {
+    requireAlive(wc);
     const existing = sessions.get(wc);
     if (existing) {
       existing.hold(holder);
@@ -132,9 +134,22 @@ let nextUse = 0;
 export async function withCdp<T>(wc: WebContents, body: (cdp: Cdp) => Promise<T>): Promise<T> {
   const holder = `use ${nextUse++}`;
   const cdp = await Cdp.open(wc, holder);
+  // 命令の途中でプロセスが落ちると、送った分の返事はもう来ない。
+  let onGone!: () => void;
+  const gone = new Promise<never>((_, reject) => {
+    onGone = () => {
+      try {
+        requireAlive(wc);
+      } catch (error) {
+        reject(error);
+      }
+    };
+  });
+  wc.on('render-process-gone', onGone);
   try {
-    return await body(cdp);
+    return await Promise.race([body(cdp), gone]);
   } finally {
+    wc.off('render-process-gone', onGone);
     cdp.release(holder);
   }
 }
