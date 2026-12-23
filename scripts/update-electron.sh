@@ -17,7 +17,25 @@ FORCE=0
 
 log() { echo "$(date '+%F %T') $*"; }
 notify() { osascript -e "display notification \"$2\" with title \"$1\"" >/dev/null 2>&1 || true; }
+# 閉じて眠っている Mac も、保守のために画面を点けずに短く起きる（DarkWake）。その間も launchd はこれを回すが、
+# 全画面や窓の切り替えが効かず、途中でまた眠るので、通し確認が Electron と関係なく落ちる。
+screen_off() {
+    state="$(pmset -g systemstate 2>/dev/null)" || return 1
+    case "$state" in
+    *Graphics*) return 1 ;;
+    *Capabilities*) return 0 ;;
+    *) return 1 ;; # 読めない形なら、更新が止まったままにならないよう回す
+    esac
+}
+last_sleep() { sysctl -n kern.sleeptime 2>/dev/null || true; }
+# 入れて確かめる間だけ、始める前の値を入れておく。
+slept_before=""
 fail() {
+    # 途中で眠ったあとの失敗は版のせいにせず、次の回にやり直す。
+    if [ -n "$slept_before" ] && [ "$(last_sleep)" != "$slept_before" ]; then
+        log "途中で Mac が眠ったので次の回にやり直す: $*"
+        exit 0
+    fi
     log "失敗: $*"
     [ -n "${latest:-}" ] && echo "$latest" >"$FAILED"
     notify "Hane の更新に失敗" "$* （~/Library/Logs/hane-electron-update.log）"
@@ -62,6 +80,10 @@ if [ "$FORCE" = 0 ]; then
     [ "$latest" = "$installed" ] && [ "$latest" = "$locked" ] && exit 0
     [ "$latest" = "$(cat "$FAILED" 2>/dev/null)" ] && exit 0
 fi
+if [ "$FORCE" = 0 ] && screen_off; then
+    log "electron@$latest が出ているが、画面が消えているので次の回にする"
+    exit 0
+fi
 log "入っている版 ${installed}、main の版 ${locked}、最新 $latest"
 
 if git -C "$REPO" diff --quiet HEAD -- package.json package-lock.json; then :; else
@@ -75,6 +97,13 @@ fi
 git -C "$WORKTREE" checkout --quiet --force --detach "$base" || fail "作業ツリーを main にそろえられなかった"
 cd "$WORKTREE"
 
+# 入れて確かめる間は、放っておいても眠らないようにする（蓋を閉じれば眠る）。
+# 確認が固まったときに点けっぱなしにならないよう、1 時間で切る。
+slept_before="$(last_sleep)"
+caffeinate -di -t 3600 &
+awake=$!
+trap 'kill "$awake" 2>/dev/null || true' EXIT
+
 $NPM ci --no-audit --no-fund >/dev/null || fail "npm ci が通らなかった"
 $NPM install --save-dev --no-audit --no-fund "electron@$latest" >/dev/null || fail "electron@$latest を入れられなかった"
 # allowScripts で Electron 本体の取り込みが止まるので、手で取ってくる。
@@ -86,6 +115,10 @@ npm test >/dev/null 2>&1 || fail "electron@$latest でテストが通らなか�
 HANE_E2E_INSTANCE=update-check npm run e2e >"$E2E_LOG" 2>&1 \
     || fail "electron@$latest で通し確認（npm run e2e）が通らなかった（出力は ~/Library/Logs/hane-electron-update-e2e.log）"
 log "electron@$latest で型・テスト・通し確認が通った"
+# このあと Hane が終わるのを何日も待つことがあるので、眠れるように戻す。
+kill "$awake" 2>/dev/null || true
+trap - EXIT
+slept_before=""
 
 # main がこの間に依存を変えていたら、そちらを潰さないようにコミットは次の回へ回す。
 if ! git diff --quiet -- package.json package-lock.json; then
