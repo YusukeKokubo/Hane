@@ -31,7 +31,7 @@ scripts/feedback.sh < フィードバック.md  # hanectl の使い勝手のフ�
 scripts/bench.sh [--no-build] [--runs N] [URL…]  # 決まった手順で負荷をかけてメモリ・CPU・wakeup 回数を測り、前回の結果と並べる（3 回で 6 分ほど）
 ```
 
-Electron（Chromium）はセキュリティのため、常に npm の latest（メジャーバージョンも含む）に追従させる。`update-electron.sh` は main ブランチのコピーの作業ツリー（`~/Library/Caches/hane-electron-update`）でバージョンを上げ、型チェック・テスト・E2E テスト（`npm run e2e`）が通るのを確かめて、`package.json` と lock ファイルだけを main にコミットして push する（手で足した未 push のコミットがあるときや、GitHub の main が先に進んでいるときは push せずに通知し、次の回にまた試す）。そのあと普段使いのインスタンスが終了するのを待って、`~/Applications` の Hane.app を入れ替える。手元の作業中の変更は普段使いの Hane には入らない。テストが通らなかったバージョンは `~/Library/Caches/hane-electron-update.failed` に記録され、通知は一度だけ出る。E2E テストの出力は `~/Library/Logs/hane-electron-update-e2e.log` に残る。直したらそのファイルを消すか、`--force` を付けて実行する。
+Electron（Chromium）はセキュリティのため、常に npm の latest（メジャーバージョンも含む）に追従させる。`update-electron.sh` は main ブランチのコピーの作業ツリー（`~/Library/Caches/hane-electron-update`）でバージョンを上げ、型チェック・テスト・E2E テスト（`npm run e2e`）が通るのを確かめて、`package.json` と lock ファイルだけを main にコミットして push する（手で足した未 push のコミットがあるときや、GitHub の main が先に進んでいるときは push せずに通知し、次の回にまた試す）。そのあと普段使いのインスタンスが終了するのを待って、`~/Applications` の Hane.app を入れ替える。手元の作業中の変更は普段使いの Hane には入らない。テストが通らなかったバージョンは `~/Library/Caches/hane-electron-update.failed` に記録され、通知は一度だけ出る。画面が消えているとき（スリープ中に短く起きたときを含む）は実行せず、確認の途中で Mac がスリープしたときの失敗は記録せずに、次の回にやり直す。E2E テストの出力は `~/Library/Logs/hane-electron-update-e2e.log` に残る。直したらそのファイルを消すか、`--force` を付けて実行する。
 
 ## 進め方
 
