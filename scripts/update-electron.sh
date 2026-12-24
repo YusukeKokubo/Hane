@@ -10,6 +10,10 @@ WORKTREE="$HOME/Library/Caches/hane-electron-update"
 APP="$HOME/Applications/Hane.app"
 # 通らなかった版を覚えておき、同じ版で毎時間作り直して知らせ続けないようにする。
 FAILED="$HOME/Library/Caches/hane-electron-update.failed"
+# 用意ができて Hane の終了を待っている間、その版を書いておく。「Hane について」が読む。
+READY="$HOME/Library/Caches/hane-electron-update.ready"
+# 待っている途中で Mac の電源が落ちるなどして残ったものは、もう待っていないので消す。
+rm -f "$READY"
 # 通し確認の出力。落ちたときに、どのテストで落ちたかを見る。毎回上書きする。
 E2E_LOG="$HOME/Library/Logs/hane-electron-update-e2e.log"
 FORCE=0
@@ -149,6 +153,8 @@ running() { pgrep -f "^$APP/Contents/MacOS/Hane" >/dev/null; }
 if running; then
     notify "Hane の更新" "Chromium（Electron ${latest}）を用意した。Hane を終えると入れ替わる"
     log "終わるのを待つ"
+    echo "$latest" >"$READY"
+    trap 'rm -f "$READY"' EXIT
     while running; do sleep 5; done
     # 待つ間（何日にもなる）に手で bundle.sh --install していれば、それは新しい main から組んだもの。
     # ここで組むのは待ち始めた頃の main の写しなので、入れると手で入れた直しを古い版へ戻してしまう。

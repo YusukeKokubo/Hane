@@ -1,5 +1,6 @@
 // メニューとキーボードショートカット。押されたら前面の窓へ頼む。
 import { Menu, type MenuItemConstructorOptions, type WebContents } from 'electron';
+import { showAbout } from './about.ts';
 import { hiddenCount, unhideSite } from './adblock/index.ts';
 import type { KeyNav } from './keynav/index.ts';
 import { confirmClearSiteData, copyMarkdown, printPage, saveFullImageAs, savePDFAs } from './pageActions.ts';
@@ -40,7 +41,7 @@ export function installMenu({ front, windows, profiles, newWindow, newProfile, m
     {
       role: 'appMenu',
       submenu: [
-        { role: 'about' },
+        { label: 'Hane について', click: () => void showAbout() },
         { type: 'separator' },
         { label: '設定…', accelerator: 'CmdOrCtrl+,', click: openSettings },
         { label: '既定のブラウザにする', click: makeDefaultBrowser },
