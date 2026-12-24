@@ -133,6 +133,7 @@ bin/hanectl quit              # ビルドし直したら quit してから操作
   - `frames.ts`: ページを描いているプロセスとフレーム。プロセスが落ちたフレームは読むだけで例外になるので、`framesInSubtree` を直接使わずここを通す。落ちたページへのスクリプトや CDP の命令は返事が来ないので、`requireAlive` で先に断る
   - `errors.ts`: main プロセスで捕まえていない例外を記録して知らせる。Electron の既定のダイアログは、閉じるまで main プロセスを止めるため使わない
   - `menu.ts`
+  - `about.ts`: 「Hane について」。Electron と Chromium のバージョンと、更新が必要かを出す。開くたびに npm の latest を調べ、`update-electron.sh` が `~/Library/Caches/hane-electron-update.ready`（Hane の終了待ち）と `.failed` に書いたバージョンと合わせて判定する（`src/shared/electronUpdate.ts`）
   - `downloads.ts`: アプリ全体で一つ
   - `adblock/`: `@ghostery/adblocker-electron` を main.cjs と preload-adblock.cjs にバンドルし、`onBeforeRequest`・`onHeadersReceived`・IPC を直接つなぐ。`MutationObserver` は無効にしてある
   - `keynav/`
